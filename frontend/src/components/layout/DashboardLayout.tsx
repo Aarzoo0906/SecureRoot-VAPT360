@@ -1,0 +1,52 @@
+import { useState, type ReactNode } from "react";
+import type { PageKey } from "../../types";
+import { findNavItem } from "../navigation/navigation";
+import { useBackendHealth } from "../../hooks/useBackendHealth";
+import { Sidebar } from "./Sidebar";
+import { Topbar } from "./Topbar";
+
+interface DashboardLayoutProps {
+  currentPage: PageKey;
+  onNavigate: (page: PageKey) => void;
+  children: ReactNode;
+}
+
+/** Application shell: sidebar + topbar + scrollable content area. */
+export function DashboardLayout({ currentPage, onNavigate, children }: DashboardLayoutProps) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const health = useBackendHealth();
+
+  const navItem = findNavItem(currentPage);
+  const title = navItem?.label ?? "Dashboard";
+  const breadcrumbs =
+    currentPage === "dashboard" ? ["VAPT360", "Dashboard"] : ["VAPT360", title];
+
+  return (
+    <div className="flex min-h-screen bg-surface-base">
+      <Sidebar
+        currentPage={currentPage}
+        onNavigate={onNavigate}
+        collapsed={collapsed}
+        onToggleCollapse={() => setCollapsed((value) => !value)}
+        mobileOpen={mobileOpen}
+        onCloseMobile={() => setMobileOpen(false)}
+      />
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Topbar
+          title={title}
+          breadcrumbs={breadcrumbs}
+          onOpenMobileNav={() => setMobileOpen(true)}
+          health={health}
+        />
+        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          <div className="mx-auto w-full max-w-[1400px]">{children}</div>
+        </main>
+        <footer className="border-t border-border px-6 py-3 text-[11px] text-text-dim">
+          SecureRoot VAPT360 v0.1.0 (development) · SecureRoot Risk Advisory LLP
+        </footer>
+      </div>
+    </div>
+  );
+}
