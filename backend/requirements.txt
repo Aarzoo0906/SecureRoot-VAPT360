@@ -17,3 +17,34 @@ typing_extensions==4.16.0
 uvicorn==0.54.0
 watchfiles==1.3.0
 websockets==17.3
+
+# --- Day 3: database layer ---
+SQLAlchemy==2.1.6
+alembic==1.20.1
+psycopg[binary]==3.3.6
+pydantic-settings==2.16.2
+# transitive (alembic)
+Mako==1.4.3
+MarkupSafe==3.0.4
+tzdata==2026.6
+
+# --- Day 4: authentication ---
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.1.0
+PyJWT==2.15.1
+email-validator==2.3.0
+# transitive
+cffi==2.1.1
+pycparser==3.12
+dnspython==2.9.1
+
+# --- test tooling ---
+pytest==9.2.0
+httpx==0.28.1
+httpcore==1.0.9
+certifi==2026.10.23
+iniconfig==2.3.1
+packaging==26.3
+pluggy==1.7.0
+Pygments==2.21.0
+colorama==0.4.6

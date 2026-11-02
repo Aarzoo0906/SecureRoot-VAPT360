@@ -24,6 +24,58 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    networks:
+      - internal
+
+  # Scan worker (Day 10). Opt-in: `docker compose --profile worker up -d`.
+  # It is not started by default and contains no scanner binaries; the only
+  # implemented adapter is the synthetic mock. Controls below are enforced
+  # by the container runtime; see backend/README.md "Worker isolation".
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.worker
+    container_name: vapt360-worker
+    profiles: ["worker"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Explicit allowlist instead of env_file: the worker never issues or
+    # verifies tokens, so it is not given JWT_SECRET_KEY or any other API-only
+    # setting. Values come from the root .env (POSTGRES_*) with safe defaults.
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      # Inside the compose network the database is reachable by service name.
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      QUEUE_BACKEND: database
+      WORKER_LEASE_SECONDS: ${WORKER_LEASE_SECONDS:-900}
+      WORKER_POLL_INTERVAL_SECONDS: ${WORKER_POLL_INTERVAL_SECONDS:-5}
+      WORKER_HEARTBEAT_SECONDS: ${WORKER_HEARTBEAT_SECONDS:-30}
+      EXECUTION_MAX_DURATION_SECONDS: ${EXECUTION_MAX_DURATION_SECONDS:-3600}
+      EXECUTION_STDOUT_LIMIT_BYTES: ${EXECUTION_STDOUT_LIMIT_BYTES:-5242880}
+      EXECUTION_STDERR_LIMIT_BYTES: ${EXECUTION_STDERR_LIMIT_BYTES:-1048576}
+      EXECUTION_GRACE_SECONDS: ${EXECUTION_GRACE_SECONDS:-10}
+      # Empty: no scanner executable can be started.
+      SCANNER_EXECUTABLES: ${SCANNER_EXECUTABLES:-}
+    user: "vapt"
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: ${WORKER_MEMORY_LIMIT:-1g}
+    cpus: ${WORKER_CPU_LIMIT:-1.0}
+    # Database access only; scanner egress is granted per adapter later.
+    networks:
+      - internal
+
+networks:
+  internal:
+    name: vapt360_internal
 
 volumes:
   vapt360_postgres_data:

@@ -1,0 +1,322 @@
+import uuid
+
+import pytest
+
+from app.models.asset import Asset
+from app.models.client import Client
+from app.models.enums import AssetType, ScanModule
+from app.models.project import Project
+from app.models.scan_job import ScanJob
+
+ASSETS = "/api/v1/assets"
+
+
+def project_assets(project_id) -> str:
+    return f"/api/v1/projects/{project_id}/assets"
+
+
+EXPECTED_KEYS = {
+    "id", "project_id", "name", "asset_type", "target", "description",
+    "attributes", "is_in_scope", "created_at", "updated_at",
+}
+
+DOMAIN = {"name": "Shop", "asset_type": "domain", "target": "Shop.Example.COM."}
+IP = {"name": "Edge", "asset_type": "ip_address", "target": "203.0.113.10"}
+CIDR = {"name": "LAN", "asset_type": "network_range", "target": "10.20.0.0/24"}
+API = {"name": "Orders API", "asset_type": "api", "target": "https://api.example.com/v2",
+       "attributes": {"spec_url": "https://api.example.com/openapi.json"}}
+MOBILE = {"name": "Banking app", "asset_type": "mobile_application", "target": "com.example.banking",
+          "attributes": {"platform": "Android", "file_name": "banking-1.4.2.apk", "version": "1.4.2"}}
+CLOUD = {"name": "Prod AWS", "asset_type": "cloud_account", "target": "123456789012",
+         "attributes": {"provider": "aws", "region": "ap-south-1"}}
+
+
+@pytest.fixture
+def project(db, admin) -> Project:
+    client = Client(name="Asset Co", created_by_id=admin.id)
+    db.add(client)
+    db.flush()
+    p = Project(client_id=client.id, name="Inventory project", created_by_id=admin.id)
+    db.add(p)
+    db.commit()
+    return p
+
+
+@pytest.fixture
+def asset(db, project) -> Asset:
+    a = Asset(project_id=project.id, name="Existing", asset_type=AssetType.DOMAIN,
+              target="existing.example.com")
+    db.add(a)
+    db.commit()
+    return a
+
+
+def _create(client, project, body, headers):
+    return client.post(project_assets(project.id), json=body, headers=headers)
+
+
+# 1-6. One of each category ---------------------------------------------------
+def test_create_domain_normalised(client, project, admin_headers):
+    r = _create(client, project, DOMAIN, admin_headers)
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert set(body) == EXPECTED_KEYS
+    assert body["target"] == "shop.example.com"
+    assert body["project_id"] == str(project.id)
+    assert body["attributes"] == {}
+
+
+def test_create_ip_v4_and_v6(client, project, admin_headers):
+    assert _create(client, project, IP, admin_headers).status_code == 201
+    r = _create(client, project, {**IP, "name": "v6", "target": "2001:DB8:0:0::1"}, admin_headers)
+    assert r.status_code == 201
+    assert r.json()["target"] == "2001:db8::1"
+
+
+def test_create_cidr_v4_and_v6(client, project, admin_headers):
+    r = _create(client, project, CIDR, admin_headers)
+    assert r.status_code == 201 and r.json()["target"] == "10.20.0.0/24"
+    r6 = _create(client, project, {**CIDR, "name": "v6", "target": "2001:db8::/32"}, admin_headers)
+    assert r6.status_code == 201 and r6.json()["target"] == "2001:db8::/32"
+
+
+def test_create_api(client, project, admin_headers):
+    r = _create(client, project, API, admin_headers)
+    assert r.status_code == 201, r.text
+    assert r.json()["attributes"]["spec_url"] == "https://api.example.com/openapi.json"
+    # HTTP is permitted for internal lab targets.
+    r2 = _create(client, project, {**API, "name": "Lab", "target": "http://10.0.0.5:8080/api"}, admin_headers)
+    assert r2.status_code == 201
+
+
+def test_create_mobile(client, project, admin_headers):
+    r = _create(client, project, MOBILE, admin_headers)
+    assert r.status_code == 201, r.text
+    assert r.json()["attributes"] == {"platform": "android", "file_name": "banking-1.4.2.apk", "version": "1.4.2"}
+
+
+def test_create_cloud(client, project, admin_headers):
+    r = _create(client, project, CLOUD, admin_headers)
+    assert r.status_code == 201, r.text
+    assert r.json()["attributes"]["provider"] == "aws"
+    azure = {"name": "Azure", "asset_type": "cloud_account",
+             "target": "3F2504E0-4F89-11D3-9A0C-0305E82C3301", "attributes": {"provider": "azure"}}
+    r2 = _create(client, project, azure, admin_headers)
+    assert r2.status_code == 201 and r2.json()["target"] == "3f2504e0-4f89-11d3-9a0c-0305e82c3301"
+    gcp = {"name": "GCP", "asset_type": "cloud_account", "target": "secureroot-prod-1", "attributes": {"provider": "gcp"}}
+    assert _create(client, project, gcp, admin_headers).status_code == 201
+
+
+# Registration is not authorisation ------------------------------------------
+def test_registration_does_not_approve_or_create_scans(client, db, project, admin_headers):
+    r = _create(client, project, DOMAIN, admin_headers)
+    assert r.status_code == 201
+    assert r.json()["is_in_scope"] is False
+    stored = db.get(Asset, uuid.UUID(r.json()["id"]))
+    assert stored.is_in_scope is False
+    assert db.query(ScanJob).filter_by(asset_id=stored.id).count() == 0
+
+
+def test_is_in_scope_not_writable(client, project, asset, admin_headers):
+    assert _create(client, project, {**DOMAIN, "is_in_scope": True}, admin_headers).status_code == 422
+    assert client.patch(f"{ASSETS}/{asset.id}", json={"is_in_scope": True}, headers=admin_headers).status_code == 422
+
+
+# 7-9. Roles --------------------------------------------------------------------
+def test_analyst_cannot_create(client, project, analyst_headers):
+    assert _create(client, project, DOMAIN, analyst_headers).status_code == 403
+
+
+def test_analyst_lists_and_reads(client, project, asset, analyst_headers):
+    listing = client.get(project_assets(project.id), headers=analyst_headers)
+    assert listing.status_code == 200
+    assert [a["id"] for a in listing.json()] == [str(asset.id)]
+    detail = client.get(f"{ASSETS}/{asset.id}", headers=analyst_headers)
+    assert detail.status_code == 200 and set(detail.json()) == EXPECTED_KEYS
+
+
+# 10-11. Updates -----------------------------------------------------------------
+def test_admin_partial_update(client, asset, admin_headers):
+    r = client.patch(f"{ASSETS}/{asset.id}", json={"description": "Customer portal"}, headers=admin_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["description"] == "Customer portal"
+    assert r.json()["target"] == "existing.example.com"  # untouched
+
+    r2 = client.patch(f"{ASSETS}/{asset.id}", json={"target": "NEW.example.com"}, headers=admin_headers)
+    assert r2.status_code == 200 and r2.json()["target"] == "new.example.com"
+
+
+def test_update_revalidates_against_stored_type(client, asset, admin_headers):
+    bad = client.patch(f"{ASSETS}/{asset.id}", json={"target": "10.0.0.1"}, headers=admin_headers)
+    assert bad.status_code == 422  # a domain asset cannot take an IP target
+    assert client.patch(f"{ASSETS}/{asset.id}", json={"asset_type": "ip_address"}, headers=admin_headers).status_code == 422
+    assert client.patch(f"{ASSETS}/{asset.id}", json={}, headers=admin_headers).status_code == 422
+
+
+def test_update_attributes_validated(client, db, project, admin_headers):
+    created = _create(client, project, MOBILE, admin_headers).json()
+    bad = client.patch(f"{ASSETS}/{created['id']}", json={"attributes": {"platform": "windows"}}, headers=admin_headers)
+    assert bad.status_code == 422
+    ok = client.patch(f"{ASSETS}/{created['id']}", json={"attributes": {"platform": "ios", "file_name": "app.ipa"}}, headers=admin_headers)
+    assert ok.status_code == 200 and ok.json()["attributes"] == {"platform": "ios", "file_name": "app.ipa"}
+
+
+def test_analyst_cannot_update(client, asset, analyst_headers):
+    assert client.patch(f"{ASSETS}/{asset.id}", json={"name": "x"}, headers=analyst_headers).status_code == 403
+
+
+# 12-13. Deletion ----------------------------------------------------------------
+def test_delete_without_history(client, db, asset, admin_headers):
+    r = client.delete(f"{ASSETS}/{asset.id}", headers=admin_headers)
+    assert r.status_code == 204 and r.content == b""
+    assert db.get(Asset, asset.id) is None
+
+
+def test_delete_with_history_rejected(client, db, project, asset, admin_headers):
+    db.add(ScanJob(project_id=project.id, asset_id=asset.id, module=ScanModule.WEB, scanner="zap-baseline"))
+    db.commit()
+    r = client.delete(f"{ASSETS}/{asset.id}", headers=admin_headers)
+    assert r.status_code == 409
+    assert "assessment history" in r.json()["detail"]
+    assert db.get(Asset, asset.id) is not None
+    assert db.query(ScanJob).filter_by(asset_id=asset.id).count() == 1
+
+
+def test_analyst_cannot_delete(client, asset, analyst_headers):
+    assert client.delete(f"{ASSETS}/{asset.id}", headers=analyst_headers).status_code == 403
+
+
+# 14-16. Missing / invalid ids -------------------------------------------------
+def test_missing_project_404(client, admin_headers):
+    missing = uuid.uuid4()
+    assert client.post(project_assets(missing), json=DOMAIN, headers=admin_headers).status_code == 404
+    assert client.get(project_assets(missing), headers=admin_headers).status_code == 404
+
+
+def test_missing_asset_404(client, admin_headers):
+    missing = uuid.uuid4()
+    assert client.get(f"{ASSETS}/{missing}", headers=admin_headers).status_code == 404
+    assert client.patch(f"{ASSETS}/{missing}", json={"name": "x"}, headers=admin_headers).status_code == 404
+    assert client.delete(f"{ASSETS}/{missing}", headers=admin_headers).status_code == 404
+
+
+def test_invalid_uuid_422(client, admin_headers):
+    assert client.get(f"{ASSETS}/nope", headers=admin_headers).status_code == 422
+    assert client.get(project_assets("nope"), headers=admin_headers).status_code == 422
+
+
+# 17-21. Validation per type -----------------------------------------------------
+@pytest.mark.parametrize("target", [
+    "https://shop.example.com", "shop.example.com/path", "shop.example.com:443",
+    "*.example.com", "-bad.example.com", "localhost", "example", "192.168.1.1", "a@b.example.com",
+])
+def test_invalid_domains_rejected(client, project, admin_headers, target):
+    assert _create(client, project, {**DOMAIN, "target": target}, admin_headers).status_code == 422
+
+
+@pytest.mark.parametrize("target", ["256.1.1.1", "10.0.0", "2001:db8::zzz", "10.0.0.0/24", "example.com"])
+def test_invalid_ips_rejected(client, project, admin_headers, target):
+    assert _create(client, project, {**IP, "target": target}, admin_headers).status_code == 422
+
+
+@pytest.mark.parametrize("target", ["10.0.0.1/24", "10.0.0.0/33", "10.0.0.0", "2001:db8::1/32", "abc/24"])
+def test_invalid_cidrs_rejected(client, project, admin_headers, target):
+    assert _create(client, project, {**CIDR, "target": target}, admin_headers).status_code == 422
+
+
+@pytest.mark.parametrize("target", [
+    "ftp://api.example.com", "api.example.com/v2", "https://user:pw@api.example.com",
+    "https://api.example.com/#frag", "https://api.example.com:99999", "https://", "javascript:alert(1)",
+])
+def test_invalid_api_urls_rejected(client, project, admin_headers, target):
+    assert _create(client, project, {**API, "target": target, "attributes": {}}, admin_headers).status_code == 422
+
+
+def test_invalid_api_spec_url_rejected(client, project, admin_headers):
+    body = {**API, "attributes": {"spec_url": "file:///etc/passwd"}}
+    assert _create(client, project, body, admin_headers).status_code == 422
+
+
+@pytest.mark.parametrize("attrs, target", [
+    ({"provider": "digitalocean"}, "123456789012"),
+    ({}, "123456789012"),
+    ({"provider": "aws"}, "12345"),
+    ({"provider": "azure"}, "not-a-guid"),
+    ({"provider": "gcp"}, "Bad_Project"),
+    ({"provider": "aws", "region": "../x"}, "123456789012"),
+])
+def test_invalid_cloud_rejected(client, project, admin_headers, attrs, target):
+    body = {**CLOUD, "attributes": attrs, "target": target}
+    assert _create(client, project, body, admin_headers).status_code == 422
+
+
+@pytest.mark.parametrize("attrs, target", [
+    ({"platform": "android", "file_name": "../../etc/passwd"}, "com.example.app"),
+    ({"platform": "android", "file_name": "C:\\apps\\bank.apk"}, "com.example.app"),
+    ({"platform": "android", "file_name": "bank.exe"}, "com.example.app"),
+    ({"platform": "blackberry"}, "com.example.app"),
+    ({}, "com.example.app"),
+    ({"platform": "ios"}, "not a package"),
+])
+def test_invalid_mobile_rejected(client, project, admin_headers, attrs, target):
+    body = {**MOBILE, "attributes": attrs, "target": target}
+    assert _create(client, project, body, admin_headers).status_code == 422
+
+
+def test_reserved_types_not_registrable(client, project, admin_headers):
+    for t in ("web_application", "host", "kubernetes_cluster", "other", "server"):
+        r = _create(client, project, {"name": "x", "asset_type": t, "target": "x.example.com"}, admin_headers)
+        assert r.status_code == 422, t
+
+
+# 22-23. Unexpected / injected fields -----------------------------------------
+def test_unexpected_fields_rejected(client, project, admin_headers):
+    for extra in ({"id": str(uuid.uuid4())}, {"created_at": "2026-01-01T00:00:00Z"}, {"bogus": 1}):
+        assert _create(client, project, {**DOMAIN, **extra}, admin_headers).status_code == 422, extra
+
+
+def test_body_project_id_rejected(client, db, project, admin_headers):
+    other = Project(client_id=project.client_id, name="Other project")
+    db.add(other)
+    db.commit()
+    r = _create(client, project, {**DOMAIN, "project_id": str(other.id)}, admin_headers)
+    assert r.status_code == 422
+
+
+def test_secret_like_attributes_rejected(client, project, admin_headers):
+    for key in ("api_key", "aws_secret_access_key", "password", "access_token"):
+        body = {**CLOUD, "attributes": {"provider": "aws", key: "AKIA..."}}
+        assert _create(client, project, body, admin_headers).status_code == 422, key
+
+
+def test_attribute_limits(client, project, admin_headers):
+    too_many = {f"k{i}": "v" for i in range(21)}
+    assert _create(client, project, {**DOMAIN, "attributes": too_many}, admin_headers).status_code == 422
+    nested = {"nested": {"a": 1}}
+    assert _create(client, project, {**DOMAIN, "attributes": nested}, admin_headers).status_code == 422
+    long_value = {"note": "x" * 501}
+    assert _create(client, project, {**DOMAIN, "attributes": long_value}, admin_headers).status_code == 422
+
+
+# Duplicates --------------------------------------------------------------------
+def test_duplicate_target_in_project_conflict(client, db, project, asset, admin_headers):
+    dup = _create(client, project, {**DOMAIN, "target": "EXISTING.example.com"}, admin_headers)
+    assert dup.status_code == 409
+    other = Project(client_id=project.client_id, name="Other project")
+    db.add(other)
+    db.commit()
+    assert _create(client, other, {**DOMAIN, "target": "existing.example.com"}, admin_headers).status_code == 201
+
+
+# 24-25. Exposure and authentication -------------------------------------------
+def test_responses_do_not_expose_sensitive_data(client, project, asset, admin_headers):
+    text = client.get(f"{ASSETS}/{asset.id}", headers=admin_headers).text
+    assert "password" not in text and "@example.com" not in text and "created_by" not in text
+
+
+def test_unauthenticated_401(client, project, asset):
+    assert client.get(project_assets(project.id)).status_code == 401
+    assert client.post(project_assets(project.id), json=DOMAIN).status_code == 401
+    assert client.get(f"{ASSETS}/{asset.id}").status_code == 401
+    assert client.patch(f"{ASSETS}/{asset.id}", json={"name": "x"}).status_code == 401
+    assert client.delete(f"{ASSETS}/{asset.id}").status_code == 401

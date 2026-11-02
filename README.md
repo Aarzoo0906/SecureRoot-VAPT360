@@ -26,17 +26,31 @@ The platform enables security analysts to manage clients, projects, assets, scan
 | ORM                       | SQLAlchemy              |
 | Database                  | PostgreSQL              |
 | Migrations                | Alembic                 |
-| Background Jobs           | Redis, RQ               |
+| Background Jobs           | PostgreSQL-backed queue (`scan_jobs` table, `FOR UPDATE SKIP LOCKED`); Redis/RQ reserved for later |
 | Containerization          | Docker Compose          |
 | Reporting                 | Jinja2, WeasyPrint      |
 | AI Integration (Optional) | Anthropic Claude API    |
 
 ## Quick Start (Local Development)
 
-> **Current state (Day 2):** the dashboard displays **demonstration data only**.
-> No scanner integrations are configured, no database is connected to the API,
-> and there is no authentication yet. PostgreSQL runs via Docker Compose so it is
-> ready for the Day 3 database integration, but the backend does not use it yet.
+> **Current state (Days 1–10 checkpoint).**
+>
+> **Implemented (backend, `/api/v1`):** JWT authentication with Argon2id and
+> admin/analyst/viewer roles; clients, projects and a validated asset
+> inventory; written-authorization records, scope entries and immutable,
+> versioned scope approvals; scan profiles and a scan-job lifecycle on a
+> PostgreSQL-backed queue; a scanner adapter contract and registry; an
+> independently run worker with lease-based claiming, authorization
+> revalidation, a safe process runner and an append-only audit log. 300+
+> tests run against an isolated test database.
+>
+> **Not implemented:** no scanner integration exists. Every real adapter
+> (ZAP, Nuclei, MobSF, Nmap, Prowler, Kubescape, Greenbone import, OpenAPI
+> checks) is registered as *planned* and refuses to run; the only runnable
+> adapter is a synthetic mock used by tests. No findings are ingested, no
+> reports are generated, and the dashboard still shows **demonstration data
+> only**. Self-registration is off by default; create the first admin with the
+> CLI (see [backend/README.md](backend/README.md)).
 
 All commands below are for **Windows PowerShell**.
 
@@ -62,9 +76,9 @@ Copy-Item backend\.env.example backend\.env
 Copy-Item frontend\.env.example frontend\.env
 ```
 
-Edit `.env` and set a password of your own for `POSTGRES_PASSWORD`. All `.env`
-files are git-ignored; never commit real credentials. The `backend\.env` values
-are placeholders for Day 3 and are not read by the API yet.
+Edit `.env` and set a password of your own for `POSTGRES_PASSWORD`, then put the
+same user, password and port into `DATABASE_URL` in `backend\.env`. All `.env`
+files are git-ignored; never commit real credentials.
 
 ### 4. Start PostgreSQL
 
@@ -79,15 +93,26 @@ Data persists in the named volume `vapt360_postgres_data`. The host port is
 `POSTGRES_PORT=5433` (or any free port) in `.env` and run `docker compose up -d`
 again. Use the same port in `backend\.env` `DATABASE_URL`.
 
-### 5. Start the FastAPI backend
+### 5. Install the backend and run database migrations
 
 ```powershell
 cd backend
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+alembic upgrade head       # create / update the schema in PostgreSQL
+alembic current            # should print the latest revision with "(head)"
+```
+
+Then start the API:
+
+```powershell
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
+
+`GET /health/db` confirms the API can reach PostgreSQL. Schema changes are
+applied only through Alembic; see [backend/README.md](backend/README.md) for
+the database architecture, model reference and migration workflow.
 
 ### 6. Start the React frontend
 

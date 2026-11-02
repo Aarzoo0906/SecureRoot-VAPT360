@@ -1,0 +1,24 @@
+# SecureRoot VAPT360 scan worker image.
+#
+# Deliberately contains no scanner binaries: today the only implemented
+# adapter is the synthetic mock. Real tools are added per adapter in later
+# milestones, each behind the SCANNER_EXECUTABLES allowlist.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+# Non-root user with no shell and no home writable outside /tmp.
+RUN groupadd --system vapt && useradd --system --gid vapt --no-create-home --shell /usr/sbin/nologin vapt
+
+WORKDIR /srv/vapt360
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY app ./app
+COPY alembic ./alembic
+COPY alembic.ini ./
+
+USER vapt
+# Settings come from the environment (compose env_file); nothing is baked in.
+CMD ["python", "-m", "app.workers.scan_worker"]

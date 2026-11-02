@@ -1,25 +1,37 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.api import api_router
+from app.core.config import get_settings
+from app.db.session import engine
+
+settings = get_settings()
+
+# The API cannot run without a signing key. Fail at import time rather than
+# on the first login so a misconfigured deployment never comes up half-working.
+if not settings.jwt_secret_key:
+    raise RuntimeError("JWT_SECRET_KEY must be set to run the API (see backend/.env.example)")
 
 app = FastAPI(
-    title="SecureRoot VAPT360 API",
+    title=settings.app_name,
     description="Centralized Vulnerability Assessment and Penetration Testing Platform",
-    version="0.1.0"
+    version=settings.app_version,
 )
 
-# Frontend development server
-origins = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173"
-]
-
+# Allowed browser origins come from CORS_ORIGINS (backend/.env); the default
+# matches the Vite dev server so local development keeps working unchanged.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=settings.cors_origin_list,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization"]
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
+
+app.include_router(api_router)
 
 
 @app.get("/")
@@ -27,7 +39,7 @@ async def root():
     return {
         "message": "Welcome to SecureRoot VAPT360 API",
         "status": "running",
-        "version": "0.1.0"
+        "version": settings.app_version,
     }
 
 
@@ -35,5 +47,19 @@ async def root():
 async def health_check():
     return {
         "status": "healthy",
-        "application": "SecureRoot VAPT360"
+        "application": "SecureRoot VAPT360",
     }
+
+
+@app.get("/health/db")
+def database_health_check():
+    """Round-trip to PostgreSQL. Never echoes the connection URL or error text."""
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "unavailable", "database": "disconnected"},
+        )
+    return {"status": "healthy", "database": "connected"}
