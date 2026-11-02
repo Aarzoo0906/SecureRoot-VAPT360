@@ -31,6 +31,93 @@ The platform enables security analysts to manage clients, projects, assets, scan
 | Reporting                 | Jinja2, WeasyPrint      |
 | AI Integration (Optional) | Anthropic Claude API    |
 
+## Quick Start (Local Development)
+
+> **Current state (Day 2):** the dashboard displays **demonstration data only**.
+> No scanner integrations are configured, no database is connected to the API,
+> and there is no authentication yet. PostgreSQL runs via Docker Compose so it is
+> ready for the Day 3 database integration, but the backend does not use it yet.
+
+All commands below are for **Windows PowerShell**.
+
+### 1. Prerequisites
+
+* Git
+* Python 3.12+
+* Node.js 22+ (with npm)
+* Docker Desktop (Docker Engine + Docker Compose v2)
+
+### 2. Repository setup
+
+```powershell
+git clone https://github.com/Aarzoo0906/SecureRoot-VAPT360.git
+cd SecureRoot-VAPT360
+```
+
+### 3. Create the local environment files
+
+```powershell
+Copy-Item .env.example .env
+Copy-Item backend\.env.example backend\.env
+Copy-Item frontend\.env.example frontend\.env
+```
+
+Edit `.env` and set a password of your own for `POSTGRES_PASSWORD`. All `.env`
+files are git-ignored; never commit real credentials. The `backend\.env` values
+are placeholders for Day 3 and are not read by the API yet.
+
+### 4. Start PostgreSQL
+
+```powershell
+docker compose up -d
+docker compose ps          # wait until postgres shows "healthy"
+```
+
+Data persists in the named volume `vapt360_postgres_data`. The host port is
+`POSTGRES_PORT` from `.env` (default 5432). If startup fails with
+"port is already allocated", another service owns 5432 on your machine: set
+`POSTGRES_PORT=5433` (or any free port) in `.env` and run `docker compose up -d`
+again. Use the same port in `backend\.env` `DATABASE_URL`.
+
+### 5. Start the FastAPI backend
+
+```powershell
+cd backend
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+### 6. Start the React frontend
+
+Open a second terminal:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+### 7. Access the dashboard
+
+Open <http://localhost:5173>. The topbar indicator shows the live result of
+`GET /health`; it reads "API unreachable" if the backend is not running.
+
+### 8. API documentation
+
+* Swagger UI: <http://127.0.0.1:8000/docs>
+* ReDoc: <http://127.0.0.1:8000/redoc>
+* Health check: <http://127.0.0.1:8000/health>
+
+### 9. Stop services
+
+```powershell
+# stop the dev servers with Ctrl+C in their terminals, then:
+docker compose down          # stop PostgreSQL, keep data
+docker compose down -v       # stop PostgreSQL and delete the data volume
+```
+
 ## Security Assessment Modules
 
 ### 1. Web Application Security

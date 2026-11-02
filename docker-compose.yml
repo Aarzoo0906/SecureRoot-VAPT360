@@ -1,0 +1,30 @@
+# SecureRoot VAPT360 - local development services
+#
+# Day 2 scope: PostgreSQL only. Redis and scanner containers are added in
+# later phases of the 30-day plan. Credentials come from the root .env file
+# (copy .env.example to .env); nothing is hard-coded here.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: vapt360-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      # Host port is configurable; container port stays 5432.
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - vapt360_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  vapt360_postgres_data:
+    name: vapt360_postgres_data
