@@ -1,0 +1,8 @@
+# Keep secrets and host-only files out of the build context entirely.
+.env
+.env.*
+venv/
+tests/
+.pytest_cache/
+**/__pycache__/
+*.pyc

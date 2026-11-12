@@ -8,6 +8,8 @@ import { StatusBadge } from "../ui/StatusBadge";
 interface RecentScansTableProps {
   scans: ScanRecord[];
   onNavigate: (page: PageKey) => void;
+  /** When set, `scans` are real jobs of this project and the demo label is dropped. */
+  live?: { projectName: string | null; state: "loading" | "ready" | "error"; errorMessage?: string };
 }
 
 const columns = [
@@ -21,21 +23,25 @@ const columns = [
   "Action",
 ];
 
-export function RecentScansTable({ scans, onNavigate }: RecentScansTableProps) {
+export function RecentScansTable({ scans, onNavigate, live }: RecentScansTableProps) {
   return (
     <Card>
       <CardHeader
         title="Recent Scan Activity"
-        description="Latest scan jobs across all projects"
+        description={live ? `Latest scan jobs of ${live.projectName ?? "the selected project"} (from the API)` : "Demonstration rows — select a project to see its real scan jobs"}
         action={
           <div className="flex items-center gap-2">
-            <DemoNotice compact />
+            {!live && <DemoNotice compact />}
             <Button size="sm" variant="ghost" onClick={() => onNavigate("scan-history")}>
               View all
             </Button>
           </div>
         }
       />
+      {live?.state === "loading" && <p className="px-5 py-6 text-center text-xs text-text-muted" role="status">Loading scan jobs…</p>}
+      {live?.state === "error" && <p className="px-5 py-3 text-xs text-red-300" role="alert">{live.errorMessage}</p>}
+      {live?.state === "ready" && scans.length === 0 && <p className="px-5 py-6 text-center text-xs text-text-muted">No scan jobs in this project yet.</p>}
+      {(!live || (live.state === "ready" && scans.length > 0)) && (
       <div className="overflow-x-auto">
         <table className="w-full min-w-[840px] text-left text-sm">
           <thead>
@@ -76,6 +82,7 @@ export function RecentScansTable({ scans, onNavigate }: RecentScansTableProps) {
           </tbody>
         </table>
       </div>
+      )}
     </Card>
   );
 }

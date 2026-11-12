@@ -2,6 +2,8 @@
 import os
 import pathlib
 import sys
+import threading
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -65,9 +67,29 @@ def mock_job(db, project_a, approved_asset, mock_profile, admin) -> ScanJob:
     return queue_job(db, project_a, approved_asset, mock_profile, admin)
 
 
+SESSION_LOCK = threading.Lock()
+
+
+def make_worker(db, worker_id="worker-test", *, lease_seconds=120, heartbeat_seconds=30, **kw) -> ScanWorker:
+    """Worker bound to the test transaction. The lease renewer uses the same
+    session as the test (serialised by SESSION_LOCK) because a separate
+    connection could not see rows inside the rolled-back test transaction."""
+
+    def renewer(job_id):
+        def renew() -> bool:
+            with SESSION_LOCK:
+                return scan_job_service.renew_lease(db, job_id, worker_id, lease_seconds=lease_seconds)
+        return renew
+
+    return ScanWorker(
+        worker_id, session_factory=lambda: db, lease_seconds=lease_seconds,
+        heartbeat_seconds=heartbeat_seconds, poll_interval=0.5, lease_renewer=kw.pop("lease_renewer", renewer), **kw,
+    )
+
+
 @pytest.fixture
 def worker(db) -> ScanWorker:
-    return ScanWorker("worker-test", session_factory=lambda: db, lease_seconds=120, poll_interval=0.5)
+    return make_worker(db)
 
 
 def events(db, job_id, event_type=None) -> list[AuditEvent]:
@@ -90,7 +112,7 @@ def test_claim_sets_lease_and_owner(db, mock_job, worker):
 
 def test_duplicate_execution_prevented(db, mock_job, worker):
     scan_job_service.claim_next_job(db, "worker-a", lease_seconds=120)
-    other = ScanWorker("worker-b", session_factory=lambda: db)
+    other = make_worker(db, "worker-b")
     with pytest.raises(RuntimeError):
         other.process_job(db, mock_job)
     with pytest.raises(ConflictError):
@@ -107,13 +129,17 @@ def test_mock_worker_success_end_to_end(db, mock_job, worker, approved_asset):
     assert job.id == mock_job.id and job.status is ScanStatus.COMPLETED
     assert job.started_at and job.finished_at and job.error_message is None
     types = [e.event_type for e in events(db, job.id)]
-    assert types == ["scan_job.queued", "scan_job.claimed", "authorization.revalidated", "execution.started", "execution.completed"]
+    assert types == ["scan_job.queued", "scan_job.claimed", "authorization.revalidated", "execution.started",
+                     "findings.ingested", "execution.completed"]
+    ingested = events(db, job.id, "findings.ingested")[0]
+    assert ingested.metadata_["skipped_synthetic"] == 3 and ingested.metadata_["created_count"] == 0
     done = events(db, job.id, "execution.completed")[0]
     assert done.actor_type == "worker" and done.worker_id == "worker-test" and done.outcome == "success"
     assert done.metadata_["synthetic"] is True and done.metadata_["finding_count"] == 3
     assert "synthetic" in done.detail
     assert events(db, job.id, "scan_job.queued")[0].actor_type == "user"
-    assert db.scalar(select(func.count()).select_from(Finding)) == 0
+    assert db.scalar(select(func.count()).select_from(Finding)) == 0   # synthetic: never stored
+    assert done.metadata_["findings_persisted"] == 0
     assert worker.run_once(db) is None
 
 
@@ -213,8 +239,17 @@ def test_cached_flag_true_is_not_trusted(db, project_a, asset_a, mock_profile, a
 
 def test_unimplemented_adapter_fails_without_execution(db, project_a, approved_asset, admin, worker):
     from app.models.scan_profile import ScanProfile
-    web = db.scalar(select(ScanProfile).where(ScanProfile.key == "web-passive"))
-    job = queue_job(db, project_a, approved_asset, web, admin)
+    # mobile-static is still a planned adapter; it needs an approved mobile asset.
+    planned = db.scalar(select(ScanProfile).where(ScanProfile.key == "mobile-static"))
+    from app.models.asset import Asset
+    from app.models.enums import AssetType
+    from app.models.authorization import Authorization
+    api_asset = Asset(project_id=project_a.id, name="App", asset_type=AssetType.MOBILE_APPLICATION, target="com.example.app")
+    db.add(api_asset); db.commit()
+    auth = db.scalar(select(Authorization).where(Authorization.project_id == project_a.id))
+    scope_service.add_scope_entry(db, auth.id, ScopeEntryCreate(asset_id=api_asset.id, decision=ScopeDecision.INCLUDED), admin)
+    scope_service.approve_scope(db, auth.id, admin)
+    job = queue_job(db, project_a, api_asset, planned, admin)
     worker.run_once(db)
     db.refresh(job)
     assert job.status is ScanStatus.FAILED and "not implemented" in job.error_message
@@ -224,7 +259,7 @@ def test_unimplemented_adapter_fails_without_execution(db, project_a, approved_a
 
 
 def test_unregistered_adapter(db, mock_job):
-    empty = ScanWorker("worker-empty", registry=AdapterRegistry(), session_factory=lambda: db)
+    empty = make_worker(db, "worker-empty", registry=AdapterRegistry())
     job = empty.run_once(db)
     assert job.status is ScanStatus.FAILED and "not registered" in job.error_message
     assert events(db, job.id, "execution.started") == []
@@ -300,7 +335,7 @@ def test_argument_validation():
 
 
 def test_runner_never_uses_shell():
-    source = pathlib.Path("app/workers/execution.py").read_text(encoding="utf-8")
+    source = (pathlib.Path(__file__).resolve().parents[1] / "app" / "workers" / "execution.py").read_text(encoding="utf-8")
     assert "shell=True" not in source and "os.system" not in source
     assert "shell=False," in source and source.count("subprocess.Popen(") == 1
 
@@ -393,7 +428,7 @@ def test_cancel_is_audited(client, db, mock_job, admin, admin_headers):
 
 
 def test_worker_is_not_started_by_api():
-    source = pathlib.Path("app/main.py").read_text(encoding="utf-8")
+    source = (pathlib.Path(__file__).resolve().parents[1] / "app" / "main.py").read_text(encoding="utf-8")
     assert "workers" not in source and "ScanWorker" not in source
 
 
@@ -402,9 +437,167 @@ def test_no_real_scanner_in_registry_runs(db, project_a, approved_asset, admin, 
     import subprocess
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("Popen called")))
     from app.models.scan_profile import ScanProfile
-    for key in ("web-passive", "network-discovery"):
-        profile = db.scalar(select(ScanProfile).where(ScanProfile.key == key))
-        job = queue_job(db, project_a, approved_asset, profile, admin)
-        worker.run_once(db)
-        db.refresh(job)
-        assert job.status is ScanStatus.FAILED and "not implemented" in job.error_message
+    # nmap: implemented, but no executable is allowlisted on the host/tests.
+    profile = db.scalar(select(ScanProfile).where(ScanProfile.key == "network-discovery"))
+    job = queue_job(db, project_a, approved_asset, profile, admin)
+    worker.run_once(db)
+    db.refresh(job)
+    assert job.status is ScanStatus.FAILED and "not allowlisted" in job.error_message, job.error_message
+    # zap: implemented, but the daemon is not configured here; needs an approved web asset.
+    from app.models.asset import Asset
+    from app.models.enums import AssetType
+    from app.models.authorization import Authorization
+    web_asset = Asset(project_id=project_a.id, name="Shop", asset_type=AssetType.WEB_APPLICATION, target="https://shop.example.com")
+    db.add(web_asset); db.commit()
+    auth = db.scalar(select(Authorization).where(Authorization.project_id == project_a.id))
+    scope_service.add_scope_entry(db, auth.id, ScopeEntryCreate(asset_id=web_asset.id, decision=ScopeDecision.INCLUDED), admin)
+    scope_service.approve_scope(db, auth.id, admin)
+    web_profile = db.scalar(select(ScanProfile).where(ScanProfile.key == "web-passive"))
+    job = queue_job(db, project_a, web_asset, web_profile, admin)
+    worker.run_once(db)
+    db.refresh(job)
+    assert job.status is ScanStatus.FAILED and "not configured" in job.error_message, job.error_message
+
+
+# --------------------------------------------------------------------------
+# H1: lease renewal during execution
+# --------------------------------------------------------------------------
+from app.workers.heartbeat import LeaseKeeper  # noqa: E402
+
+
+def test_lease_keeper_renews_until_stopped():
+    calls = []
+    keeper = LeaseKeeper(lambda: calls.append(1) or True, interval_seconds=0.02)
+    with keeper:
+        time.sleep(0.2)
+    assert not keeper.running
+    assert keeper.renewals >= 3 and keeper.renewals == len(calls)
+    settled = len(calls)
+    time.sleep(0.1)
+    assert len(calls) == settled  # no renewals after stop
+    assert not keeper.lost and not keeper.unhealthy
+
+
+def test_lease_keeper_stops_when_ownership_is_lost():
+    answers = iter([True, False, True])
+    keeper = LeaseKeeper(lambda: next(answers), interval_seconds=0.02).start()
+    time.sleep(0.2)
+    assert keeper.lost and not keeper.running and keeper.renewals == 1
+    keeper.stop()
+
+
+def test_lease_keeper_survives_database_errors():
+    state = {"n": 0}
+
+    def flaky():
+        state["n"] += 1
+        if state["n"] <= 3:
+            raise RuntimeError("db down")
+        state.setdefault("unhealthy_seen", keeper.unhealthy)  # observed on the first success
+        return True
+
+    keeper = LeaseKeeper(flaky, interval_seconds=0.02, max_consecutive_failures=3).start()
+    deadline = time.monotonic() + 2
+    while keeper.renewals < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    keeper.stop()
+    assert state["unhealthy_seen"] is True          # flagged after the third failure, kept running
+    assert state["n"] >= 5                           # 3 failures + at least 2 successes
+    assert not keeper.unhealthy and keeper.consecutive_failures == 0 and keeper.renewals >= 2
+    assert not keeper.lost
+    with pytest.raises(ValueError):
+        LeaseKeeper(lambda: True, interval_seconds=0)
+
+
+def test_renew_lease_is_ownership_checked(db, mock_job):
+    assert scan_job_service.renew_lease(db, mock_job.id, "nobody") is False  # queued, nobody owns it
+    scan_job_service.claim_next_job(db, "worker-a", lease_seconds=60)
+    db.refresh(mock_job)
+    before = mock_job.lease_expires_at
+    time.sleep(0.01)
+    assert scan_job_service.renew_lease(db, mock_job.id, "worker-b") is False
+    db.refresh(mock_job)
+    assert mock_job.lease_expires_at == before  # untouched by the wrong worker
+    assert scan_job_service.renew_lease(db, mock_job.id, "worker-a", lease_seconds=600) is True
+    db.refresh(mock_job)
+    assert mock_job.lease_expires_at > before + timedelta(seconds=400)
+    scan_job_service.transition(db, mock_job, ScanStatus.COMPLETED)
+    assert scan_job_service.renew_lease(db, mock_job.id, "worker-a") is False  # terminal
+
+
+def test_stale_worker_cannot_touch_recovered_job(db, mock_job, worker):
+    scan_job_service.claim_next_job(db, "worker-dead", lease_seconds=60)
+    mock_job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db.commit()
+    assert [j.id for j in worker.recover_stale_jobs(db)] == [mock_job.id]
+    assert scan_job_service.renew_lease(db, mock_job.id, "worker-dead") is False
+    with pytest.raises(ConflictError):
+        scan_job_service.heartbeat(db, mock_job, "worker-dead")
+    assert mock_job.status is ScanStatus.FAILED
+
+
+def test_worker_renews_lease_while_adapter_runs(db, mock_job, monkeypatch):
+    """Lease 1 s, heartbeat every 0.05 s, adapter takes 0.6 s: without the
+    keeper the lease would have expired mid-run."""
+    from app.scanners.mock import MockAdapter
+    original = MockAdapter.run
+    observed = {}
+
+    # The keeper now also runs through ingestion and completion (Day 14 fix
+    # 4). The harness renewer shares the test session with the main thread,
+    # which is only safe while the main thread is idle inside adapter.run();
+    # after that the renewer answers without touching the session. The
+    # production renewer has its own session and needs no such guard.
+    def renewer(job_id):
+        def renew() -> bool:
+            if observed.get("adapter_done"):
+                return True
+            with SESSION_LOCK:
+                return scan_job_service.renew_lease(db, job_id, "worker-test", lease_seconds=60)
+        return renew
+
+    worker = make_worker(db, lease_seconds=60, heartbeat_seconds=0.05, lease_renewer=renewer)
+
+    def slow_run(self, job_id, target, config):
+        with SESSION_LOCK:
+            observed["start"] = db.get(ScanJob, job_id).lease_expires_at
+        time.sleep(0.6)
+        with SESSION_LOCK:
+            db.expire_all()
+            observed["during"] = db.get(ScanJob, job_id).lease_expires_at
+            observed["adapter_done"] = True
+        return original(self, job_id, target, config)
+
+    monkeypatch.setattr(MockAdapter, "run", slow_run)
+    job = worker.run_once(db)
+    assert job.status is ScanStatus.COMPLETED
+    assert observed["during"] > observed["start"] + timedelta(seconds=0.3)
+    assert events(db, job.id, "worker.lease_lost") == []
+    assert events(db, job.id, "execution.completed")
+
+
+def test_result_discarded_when_lease_lost_during_run(db, mock_job, worker, monkeypatch):
+    """Simulate another worker recovering the job while the adapter runs."""
+    from app.scanners.mock import MockAdapter
+    original = MockAdapter.run
+
+    def run_and_lose(self, job_id, target, config):
+        row = db.get(ScanJob, job_id)
+        scan_job_service.transition(db, row, ScanStatus.FAILED, error_message="recovered by worker-other")
+        row.worker_id = "worker-other"
+        db.commit()
+        return original(self, job_id, target, config)
+
+    monkeypatch.setattr(MockAdapter, "run", run_and_lose)
+    job = worker.run_once(db)
+    db.refresh(job)
+    assert job.status is ScanStatus.FAILED and job.worker_id == "worker-other"
+    assert job.error_message == "recovered by worker-other"  # owner's state preserved
+    lost = events(db, job.id, "worker.lease_lost")
+    assert len(lost) == 1 and lost[0].metadata_["adapter_status"] == "succeeded"
+    assert events(db, job.id, "execution.completed") == []
+
+
+def test_worker_rejects_heartbeat_longer_than_half_lease(db):
+    with pytest.raises(ValueError):
+        make_worker(db, lease_seconds=100, heartbeat_seconds=60)

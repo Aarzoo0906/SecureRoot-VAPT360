@@ -84,17 +84,13 @@ def build_default_registry() -> AdapterRegistry:
     """Every tool on the roadmap, registered as *planned*. The mock adapter is
     the only implemented one and is synthetic."""
     from app.scanners.mock import MockAdapter
+    from app.scanners.network.nmap import NmapAdapter
+    from app.scanners.api.nuclei import NucleiAdapter
+    from app.scanners.web.zap_baseline import ZapBaselineAdapter
 
     reg = AdapterRegistry()
-    reg.register(_planned(
-        "zap-baseline", "OWASP ZAP baseline", ScanModule.WEB,
-        {AssetType.DOMAIN, AssetType.WEB_APPLICATION}, ExecutionMode.HTTP_API,
-        "Spider and passive scan through the ZAP API.", ">=2.14",
-    ))
-    reg.register(_planned(
-        "nuclei-api", "Nuclei (API templates)", ScanModule.API, {AssetType.API},
-        ExecutionMode.SUBPROCESS, "Rate-limited template checks against an API base URL.", ">=3.0",
-    ))
+    reg.register(ZapBaselineAdapter())  # Day 12: passive baseline via the internal ZAP daemon
+    reg.register(NucleiAdapter())  # Day 13: allowlisted baseline templates via the egress proxy
     reg.register(_planned(
         "openapi-checks", "OpenAPI specification checks", ScanModule.API, {AssetType.API},
         ExecutionMode.IMPORT, "Static conformance checks of a provided OpenAPI document.",
@@ -104,11 +100,7 @@ def build_default_registry() -> AdapterRegistry:
         {AssetType.MOBILE_APPLICATION}, ExecutionMode.HTTP_API,
         "Static analysis of a provided package through the MobSF API.", ">=3.9",
     ))
-    reg.register(_planned(
-        "nmap-discovery", "Nmap discovery", ScanModule.NETWORK,
-        {AssetType.IP_ADDRESS, AssetType.NETWORK_RANGE, AssetType.DOMAIN, AssetType.HOST},
-        ExecutionMode.SUBPROCESS, "Host discovery and port enumeration with fixed, polite options.", ">=7.90",
-    ))
+    reg.register(NmapAdapter())  # Day 11: the first real adapter
     reg.register(_planned(
         "greenbone-import", "Greenbone/OpenVAS report import", ScanModule.NETWORK,
         {AssetType.IP_ADDRESS, AssetType.NETWORK_RANGE, AssetType.DOMAIN, AssetType.HOST},

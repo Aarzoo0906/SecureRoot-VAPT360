@@ -1,10 +1,12 @@
 import type { SeverityCount } from "../../types";
 import { Card, CardHeader } from "../ui/Card";
-import { DemoNotice } from "../ui/DemoNotice";
 import { severityStyles } from "../../utils/severity";
 
 interface SeverityOverviewProps {
   distribution: SeverityCount[];
+  /** Shown under the title; the caller states what the counts are. */
+  caption?: string;
+  state?: "loading" | "ready" | "error";
 }
 
 /**
@@ -12,7 +14,7 @@ interface SeverityOverviewProps {
  * five-bucket bar; if richer charts are required later, Recharts is the
  * lightweight recommendation.
  */
-export function SeverityOverview({ distribution }: SeverityOverviewProps) {
+export function SeverityOverview({ distribution, caption, state = "ready" }: SeverityOverviewProps) {
   const total = distribution.reduce((sum, item) => sum + item.count, 0);
   const max = Math.max(...distribution.map((item) => item.count), 1);
 
@@ -20,8 +22,7 @@ export function SeverityOverview({ distribution }: SeverityOverviewProps) {
     <Card className="flex h-full flex-col">
       <CardHeader
         title="Vulnerability Severity Overview"
-        description={`${total} open findings by severity`}
-        action={<DemoNotice compact />}
+        description={state === "loading" ? "Loading…" : state === "error" ? "Could not load counts" : caption ?? `${total} active findings by severity`}
       />
       <div className="flex-1 px-5 py-4">
         {/* Stacked distribution strip */}

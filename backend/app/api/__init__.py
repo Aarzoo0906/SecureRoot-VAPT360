@@ -6,6 +6,7 @@ from app.api.routes import (
     auth,
     authorizations,
     clients,
+    findings,
     projects,
     scan_jobs,
     scan_profiles,
@@ -28,5 +29,6 @@ api_router.include_router(scan_profiles.router)
 api_router.include_router(scan_jobs.project_scan_jobs_router)
 api_router.include_router(scan_jobs.router)
 api_router.include_router(audit.router)
+api_router.include_router(findings.router)
 
 __all__ = ["api_router"]

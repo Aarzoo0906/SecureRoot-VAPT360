@@ -1,8 +1,9 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ComponentPropsWithRef, ReactNode } from "react";
 
 type Variant = "primary" | "secondary" | "ghost";
 
-interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+/** `ref` is an ordinary prop in React 19, so dialogs can focus a button. */
+interface ButtonProps extends ComponentPropsWithRef<"button"> {
   variant?: Variant;
   size?: "sm" | "md";
   icon?: ReactNode;

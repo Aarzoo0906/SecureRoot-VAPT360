@@ -7,6 +7,7 @@ from app.models.client import Client
 from app.models.enums import (
     AssetType,
     AuthorizationStatus,
+    Confidence,
     FindingStatus,
     ProjectStatus,
     ScanModule,
@@ -16,6 +17,8 @@ from app.models.enums import (
     UserRole,
 )
 from app.models.finding import Finding
+from app.models.finding_occurrence import FindingOccurrence
+from app.models.finding_status_change import FindingStatusChange
 from app.models.project import Project
 from app.models.scan_job import ScanJob
 from app.models.scan_profile import ScanProfile
@@ -32,6 +35,8 @@ __all__ = [
     "ScanProfile",
     "AuditEvent",
     "Finding",
+    "FindingOccurrence",
+    "FindingStatusChange",
     "Authorization",
     "ScopeEntry",
     "ScopeApproval",
@@ -43,5 +48,6 @@ __all__ = [
     "ScanModule",
     "ScanStatus",
     "Severity",
+    "Confidence",
     "FindingStatus",
 ]

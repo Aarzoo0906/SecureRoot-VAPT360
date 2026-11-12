@@ -3,15 +3,10 @@
  *
  * Everything in this file is placeholder content used to design the Day 2
  * dashboard. None of it comes from a scanner, database or API. It will be
- * replaced by backend data once the scan-job and findings APIs exist.
+ * replaced by backend data once the scan-job and statistics APIs exist;
+ * findings already come from the API (Day 14).
  */
-import type {
-  FindingRecord,
-  OverviewStat,
-  ScanRecord,
-  SecurityModule,
-  SeverityCount,
-} from "../types";
+import type { OverviewStat, ScanRecord, SecurityModule } from "../types";
 
 export const DEMO_DATA_NOTICE =
   "Demo data. Values shown are synthetic placeholders, not scanner results.";
@@ -44,51 +39,53 @@ export const overviewStats: OverviewStat[] = [
 ];
 
 /**
- * Integration statuses are deliberately truthful: no scanner has been
- * connected yet. Scanner adapters start on Day 11 of the roadmap.
+ * Integration statuses are NOT demo data: they describe the backend as it is
+ * (backend/app/scanners/registry.py). Integrated = adapter implemented and
+ * tested with a fake process, behind the egress proxy; no live scan of a real
+ * target has been run yet. Planned = registered, refuses to run.
  */
 export const securityModules: SecurityModule[] = [
   {
     key: "web",
     name: "Web Security",
-    description: "Baseline and passive scanning of authorized web applications.",
-    tools: "ZAP + Nuclei",
-    status: "Not configured",
+    description: "Baseline and passive scanning of authorized web applications through the egress proxy.",
+    tools: "OWASP ZAP + Nuclei",
+    status: "Integrated",
   },
   {
     key: "api",
     name: "API Security",
-    description: "OpenAPI import, endpoint inventory and approved baseline checks.",
-    tools: "OpenAPI + ZAP",
-    status: "Not configured",
+    description: "Nuclei API checks are integrated; OpenAPI import and endpoint inventory are still to be built.",
+    tools: "Nuclei (OpenAPI import pending)",
+    status: "In Development",
   },
   {
     key: "mobile",
     name: "Mobile Security",
     description: "Static analysis of authorized APK uploads. IPA where supported.",
     tools: "MobSF",
-    status: "Not configured",
+    status: "Planned",
   },
   {
     key: "network",
     name: "Network Security",
-    description: "Host discovery and service enumeration for approved IP ranges.",
+    description: "Host discovery and service enumeration for approved hosts and ranges.",
     tools: "Nmap",
-    status: "Not configured",
+    status: "Integrated",
   },
   {
     key: "public-cloud",
     name: "Public Cloud",
-    description: "Read-only AWS posture assessment. Azure and GCP are preview only.",
+    description: "Read-only cloud posture assessment.",
     tools: "Prowler",
-    status: "Not configured",
+    status: "Planned",
   },
   {
     key: "private-cloud",
     name: "Private Cloud",
-    description: "Kubernetes posture scanning and VMware inventory or imported results.",
+    description: "Kubernetes posture scanning and VMware inventory via supported import workflows.",
     tools: "Kubescape / VMware",
-    status: "Preview",
+    status: "Planned",
   },
 ];
 
@@ -149,53 +146,5 @@ export const recentScans: ScanRecord[] = [
   },
 ];
 
-export const severityDistribution: SeverityCount[] = [
-  { severity: "Critical", count: 5 },
-  { severity: "High", count: 18 },
-  { severity: "Medium", count: 27 },
-  { severity: "Low", count: 23 },
-  { severity: "Informational", count: 41 },
-];
-
-export const recentFindings: FindingRecord[] = [
-  {
-    id: "VULN-0412",
-    title: "SQL injection in product search parameter",
-    asset: "shop.acme-demo.test",
-    severity: "Critical",
-    module: "Web Security",
-    status: "Open",
-  },
-  {
-    id: "VULN-0409",
-    title: "Broken object level authorization on /orders/{id}",
-    asset: "api.acme-demo.test/v2",
-    severity: "Critical",
-    module: "API Security",
-    status: "In Review",
-  },
-  {
-    id: "VULN-0405",
-    title: "Hardcoded API key in application resources",
-    asset: "northwind-banking.apk",
-    severity: "High",
-    module: "Mobile Security",
-    status: "Confirmed",
-  },
-  {
-    id: "VULN-0398",
-    title: "S3 bucket allows public read access",
-    asset: "AWS 123456789012",
-    severity: "Critical",
-    module: "Public Cloud",
-    status: "Open",
-  },
-  {
-    id: "VULN-0391",
-    title: "Privileged container running in default namespace",
-    asset: "k8s-prod-cluster",
-    severity: "High",
-    module: "Private Cloud",
-    status: "Open",
-  },
-];
+// Severity distribution and recent findings now come from the findings API
+// (src/hooks/useFindingsOverview.ts); no synthetic findings remain here.

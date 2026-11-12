@@ -30,7 +30,12 @@ from app.scanners.schemas import (
     RawOutput,
     ScanTarget,
     SummaryStatistics,
-    compute_fingerprint,
+)
+from app.scanners.identity import (
+    FINGERPRINT_VERSION,
+    compute_correlation_key,
+    compute_finding_fingerprint,
+    normalize_location,
 )
 from app.scanners.severity import map_severity, severity_from_cvss
 
@@ -42,6 +47,7 @@ __all__ = [
     "AdapterRegistry", "DuplicateAdapter", "UnknownAdapter", "registry",
     "AdapterResult", "Confidence", "CvssInfo", "ErrorInfo", "EvidenceReference",
     "ExecutionMode", "ExecutionRequest", "ExecutionStatus", "NormalizedFinding",
-    "RawOutput", "ScanTarget", "SummaryStatistics", "compute_fingerprint",
+    "RawOutput", "ScanTarget", "SummaryStatistics",
+    "FINGERPRINT_VERSION", "compute_correlation_key", "compute_finding_fingerprint", "normalize_location",
     "map_severity", "severity_from_cvss",
 ]

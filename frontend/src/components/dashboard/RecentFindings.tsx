@@ -1,30 +1,36 @@
 import type { FindingRecord, PageKey } from "../../types";
 import { Button } from "../ui/Button";
 import { Card, CardHeader } from "../ui/Card";
-import { DemoNotice } from "../ui/DemoNotice";
 import { SeverityBadge } from "../ui/SeverityBadge";
 import { StatusBadge } from "../ui/StatusBadge";
 
 interface RecentFindingsProps {
   findings: FindingRecord[];
+  state: "loading" | "ready" | "error";
+  errorMessage?: string;
   onNavigate: (page: PageKey) => void;
 }
 
-export function RecentFindings({ findings, onNavigate }: RecentFindingsProps) {
+/** Live data from GET /api/v1/findings (active findings, most severe first). */
+export function RecentFindings({ findings, state, errorMessage, onNavigate }: RecentFindingsProps) {
   return (
     <Card className="flex h-full flex-col">
       <CardHeader
         title="Recent Critical Findings"
-        description="Highest-severity findings awaiting action"
+        description="Highest-severity active findings from completed scans"
         action={
-          <div className="flex items-center gap-2">
-            <DemoNotice compact />
-            <Button size="sm" variant="ghost" onClick={() => onNavigate("vulnerabilities")}>
-              View all
-            </Button>
-          </div>
+          <Button size="sm" variant="ghost" onClick={() => onNavigate("vulnerabilities")}>
+            View all
+          </Button>
         }
       />
+      {state === "loading" && <p className="px-5 py-8 text-center text-xs text-text-muted">Loading findings…</p>}
+      {state === "error" && (
+        <p role="alert" className="px-5 py-8 text-center text-xs text-red-300">{errorMessage ?? "Could not load findings."}</p>
+      )}
+      {state === "ready" && findings.length === 0 && (
+        <p className="px-5 py-8 text-center text-xs text-text-muted">No active findings. Completed scans populate this list.</p>
+      )}
       <ul className="flex-1 divide-y divide-border">
         {findings.map((finding) => (
           <li key={finding.id} className="px-5 py-3.5 hover:bg-surface-raised/50">

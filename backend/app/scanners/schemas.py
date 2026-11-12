@@ -2,19 +2,16 @@
 
 Design rules
 ------------
-* `NormalizedFinding` mirrors the persisted `Finding` model column for column
-  (title, description, severity, status-free, cvss_score, cwe_id, location,
-  evidence, remediation, scanner_reference) and adds what the model does not
-  store yet (confidence, CVE ids, CVSS vector, references, first/last seen,
-  fingerprint). Persisting the extra fields is a later milestone; nothing here
-  changes the database.
+* `NormalizedFinding` is what an adapter reports about one issue. It carries
+  no status and no history: those belong to the persisted `Finding`. Identity
+  (fingerprint, correlation) is computed centrally in `app.scanners.identity`
+  from the fields here; adapters do not compute their own.
 * Nothing in these models may carry secrets, raw command lines or unbounded
   scanner output. Metadata is a flat map of scalars with secret-like keys
   rejected; evidence is *metadata about* evidence, never its content.
 * Absent source data stays absent: no CVSS score, CWE or CVE is ever invented.
 """
 import enum
-import hashlib
 import re
 import uuid
 from datetime import datetime
@@ -22,8 +19,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.models.enums import AssetType, ScanModule, Severity
+from app.models.enums import AssetType, Confidence, ScanModule, Severity
 from app.scanners.errors import ErrorCategory
+from app.scanners.identity import compute_finding_fingerprint
+from app.scanners.inventory import NetworkInventory
 from app.schemas.asset import SECRET_KEY_MARKERS
 
 MAX_METADATA_KEYS = 30
@@ -63,13 +62,6 @@ STATUS_FOR_CATEGORY: dict[ErrorCategory, ExecutionStatus] = {
     ErrorCategory.INVALID_SCANNER_OUTPUT: ExecutionStatus.INVALID_OUTPUT,
     ErrorCategory.UNSUPPORTED_SCANNER_VERSION: ExecutionStatus.UNSUPPORTED_VERSION,
 }
-
-
-class Confidence(str, enum.Enum):
-    CONFIRMED = "confirmed"
-    FIRM = "firm"
-    TENTATIVE = "tentative"
-    UNKNOWN = "unknown"
 
 
 class ExecutionMode(str, enum.Enum):
@@ -169,7 +161,7 @@ class RawOutput(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    format: Literal["json", "xml", "sarif", "text", "csv"]
+    format: Literal["json", "jsonl", "xml", "sarif", "text", "csv"]
     content: str = Field(max_length=MAX_RAW_OUTPUT_BYTES)
     scanner_version: str | None = Field(default=None, max_length=50)
     produced_at: datetime | None = None
@@ -224,6 +216,9 @@ class NormalizedFinding(BaseModel):
     # Where the severity came from; "default" means the scanner gave none and
     # the adapter fell back to informational rather than inventing a rating.
     severity_source: Literal["scanner", "cvss", "default"] = "scanner"
+    # The tool's own label before mapping ("Medium", "2", "info"); None when
+    # the tool gave none. Persisted so the mapping stays auditable.
+    scanner_severity: str | None = Field(default=None, max_length=32)
     confidence: Confidence = Confidence.UNKNOWN
     asset_id: uuid.UUID
     # Endpoint, host:port, file path, resource id... (Finding.location)
@@ -231,6 +226,10 @@ class NormalizedFinding(BaseModel):
     scanner: str = Field(min_length=1, max_length=100)
     # The scanner's own id for this issue type (Finding.scanner_reference).
     scanner_finding_id: str | None = Field(default=None, max_length=255)
+    # What separates two findings of the same rule at the same location when
+    # they are different problems: the affected parameter (ZAP), the matcher
+    # (Nuclei). Part of the fingerprint. Never a value, only a name.
+    identity_extra: str | None = Field(default=None, max_length=100)
     cwe_id: str | None = None
     cve_ids: list[str] = Field(default_factory=list, max_length=50)
     cvss: CvssInfo | None = None
@@ -239,11 +238,21 @@ class NormalizedFinding(BaseModel):
     evidence: list[EvidenceReference] = Field(default_factory=list, max_length=50)
     first_seen: datetime | None = None
     last_seen: datetime | None = None
-    # Stable identity for de-duplication across runs. Computed if omitted.
+    # Stable identity across runs, computed by app.scanners.identity when
+    # omitted (adapters omit it). Persistence recomputes it with the asset's
+    # type and target, so a value supplied here is never authoritative.
     fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     # Opaque pointer into the raw output (array index, XML id...).
     raw_reference: str | None = Field(default=None, max_length=200)
     synthetic: bool = False
+
+    @field_validator("identity_extra")
+    @classmethod
+    def _extra(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = " ".join(value.split())
+        return value or None
 
     @field_validator("cwe_id")
     @classmethod
@@ -289,8 +298,9 @@ class NormalizedFinding(BaseModel):
         if self.cvss is None and self.severity_source == "cvss":
             raise ValueError("severity_source=cvss requires cvss")
         if self.fingerprint is None:
-            self.fingerprint = compute_fingerprint(
-                self.scanner, self.scanner_finding_id, self.asset_id, self.location, self.title
+            self.fingerprint = compute_finding_fingerprint(
+                asset_id=self.asset_id, scanner=self.scanner, rule_id=self.scanner_finding_id,
+                title=self.title, location=self.location, identity_extra=self.identity_extra,
             )
         return self
 
@@ -298,16 +308,6 @@ class NormalizedFinding(BaseModel):
     def cvss_score(self) -> float | None:
         """Convenience matching Finding.cvss_score."""
         return self.cvss.base_score if self.cvss else None
-
-
-def compute_fingerprint(
-    scanner: str, scanner_finding_id: str | None, asset_id: uuid.UUID, location: str | None, title: str
-) -> str:
-    """Deterministic identity of a finding: same scanner issue at the same
-    place on the same asset. Falls back to the title when the scanner gives
-    no issue id."""
-    key = "\x1f".join([scanner, scanner_finding_id or title.strip().lower(), str(asset_id), (location or "").strip().lower()])
-    return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
 # --------------------------------------------------------------------------
@@ -352,6 +352,9 @@ class AdapterResult(BaseModel):
     error: ErrorInfo | None = None
     # Evidence for the run as a whole (raw output artefact, log).
     evidence: list[EvidenceReference] = Field(default_factory=list, max_length=20)
+    # Network inventory observations (hosts, ports, services). Separate from
+    # findings on purpose: an open port is a fact, not a vulnerability.
+    inventory: NetworkInventory | None = None
     synthetic: bool = False
 
     @field_validator("metadata")

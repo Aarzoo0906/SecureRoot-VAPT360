@@ -25,11 +25,12 @@ services:
       retries: 5
       start_period: 10s
     networks:
-      - internal
+      - default   # compose-managed bridge: keeps host port 5433 for the host-run API and tests
+      - db
 
   # Scan worker (Day 10). Opt-in: `docker compose --profile worker up -d`.
-  # It is not started by default and contains no scanner binaries; the only
-  # implemented adapter is the synthetic mock. Controls below are enforced
+  # It is not started by default. Its image holds the allowlisted scanner
+  # binaries (nmap, nuclei) and nothing else. Controls below are enforced
   # by the container runtime; see backend/README.md "Worker isolation".
   worker:
     build:
@@ -56,8 +57,19 @@ services:
       EXECUTION_STDOUT_LIMIT_BYTES: ${EXECUTION_STDOUT_LIMIT_BYTES:-5242880}
       EXECUTION_STDERR_LIMIT_BYTES: ${EXECUTION_STDERR_LIMIT_BYTES:-1048576}
       EXECUTION_GRACE_SECONDS: ${EXECUTION_GRACE_SECONDS:-10}
-      # Empty: no scanner executable can be started.
-      SCANNER_EXECUTABLES: ${SCANNER_EXECUTABLES:-}
+      # Executables the worker may start, by name. Only the image's own
+      # nmap and nuclei; the host/test allowlist stays empty.
+      SCANNER_EXECUTABLES: ${SCANNER_EXECUTABLES:-nmap=/usr/bin/nmap;nuclei=/usr/local/bin/nuclei}
+      # Nuclei (Day 13): vetted templates baked into the image, and the only
+      # way out is the egress proxy. Not overridable from .env on purpose.
+      NUCLEI_TEMPLATES_DIR: /opt/nuclei-templates
+      SCANNER_EGRESS_PROXY_URL: http://egress-proxy:3128
+      SCANNER_ALLOW_PRIVATE_TARGETS: "false"
+      # ZAP daemon (Day 12). The worker only talks to the API; it has no
+      # egress itself. Leave ZAP_API_KEY unset to keep the adapter unavailable.
+      ZAP_API_URL: http://zap:8080
+      ZAP_API_KEY: ${ZAP_API_KEY:-}
+      ZAP_ALLOW_PRIVATE_TARGETS: ${ZAP_ALLOW_PRIVATE_TARGETS:-false}
     user: "vapt"
     read_only: true
     tmpfs:
@@ -69,13 +81,138 @@ services:
     pids_limit: 256
     mem_limit: ${WORKER_MEMORY_LIMIT:-1g}
     cpus: ${WORKER_CPU_LIMIT:-1.0}
-    # Database access only; scanner egress is granted per adapter later.
+    # Database, ZAP control and the egress proxy. All three networks are
+    # `internal`, so the worker has no route to the internet at all; Nuclei
+    # can only send requests through the proxy.
     networks:
-      - internal
+      - db
+      - zap_control
+      - egress_control
+
+  # OWASP ZAP daemon (Day 12). Opt-in: `docker compose --profile zap up -d`.
+  # Internal only: no published port, API key required, active-scan and
+  # scripting components are never called by the worker. It is the only
+  # service that crawls targets, and it has no route to the outside: every
+  # outgoing request goes through `egress-proxy` (network.connection.httpProxy).
+  zap:
+    image: ghcr.io/zaproxy/zaproxy:stable
+    container_name: vapt360-zap
+    profiles: ["zap"]
+    restart: unless-stopped
+    command:
+      - zap.sh
+      - -daemon
+      # No unsolicited requests (update and add-on checks) from ZAP itself.
+      - -silent
+      - -host
+      - 0.0.0.0
+      - -port
+      - "8080"
+      - -config
+      # Empty value: ZAP generates a random key nobody holds, so the daemon
+      # is unusable rather than open. Set ZAP_API_KEY in .env to enable it.
+      - api.key=${ZAP_API_KEY:-}
+      - -config
+      - api.addrs.addr.name=.*
+      - -config
+      - api.addrs.addr.regex=true
+      - -config
+      - api.disablekey=false
+      - -config
+      - spider.maxDuration=10
+      - -config
+      - spider.maxDepth=5
+      - -config
+      - ajaxSpider.maxDuration=0
+      - -config
+      - network.connection.httpProxy.enabled=true
+      - -config
+      - network.connection.httpProxy.host=egress-proxy
+      - -config
+      - network.connection.httpProxy.port=3128
+    environment:
+      ZAP_API_KEY: ${ZAP_API_KEY:-}
+    read_only: true
+    # ZAP's home and work dirs must be owned by uid 1000 (the image's `zap`
+    # user); a tmpfs over an existing image dir would otherwise be root-owned
+    # 0755 and ZAP refuses to start ("home path is not writable").
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+      - /home/zap/.ZAP:size=512m,uid=1000,gid=1000,mode=0700
+      - /zap/wrk:size=128m,uid=1000,gid=1000,mode=0700
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: ${ZAP_MEMORY_LIMIT:-1536m}
+    cpus: ${ZAP_CPU_LIMIT:-1.5}
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import os,urllib.request;r=urllib.request.Request('http://127.0.0.1:8080/JSON/core/view/version/',headers={'X-ZAP-API-Key':os.environ['ZAP_API_KEY']});urllib.request.urlopen(r,timeout=5)\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+    # Control plane from the worker, and the proxy. Both internal. Not on
+    # `db`, so ZAP can never reach PostgreSQL, and not on `scanner_egress`.
+    networks:
+      - zap_control
+      - egress_control
+
+  # Scanner egress proxy (Day 13). Opt-in: `docker compose --profile egress up -d`.
+  # The only container on `scanner_egress`. Default-deny Squid policy in
+  # infra/egress-proxy/squid.conf: ports 80/443 to public addresses only.
+  egress-proxy:
+    build:
+      context: ./infra/egress-proxy
+    container_name: vapt360-egress-proxy
+    profiles: ["egress", "zap", "worker"]
+    restart: unless-stopped
+    user: "proxy"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+      - /var/spool/squid:size=16m,uid=13,gid=13,mode=0750
+      - /var/log/squid:size=16m,uid=13,gid=13,mode=0750
+      - /run:size=1m,uid=13,gid=13,mode=0755
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: ${EGRESS_PROXY_MEMORY_LIMIT:-256m}
+    cpus: ${EGRESS_PROXY_CPU_LIMIT:-0.5}
+    healthcheck:
+      # A complete request the policy refuses (403): proves Squid is answering.
+      test: ["CMD-SHELL", "python3 -c \"import http.client as h;c=h.HTTPConnection('127.0.0.1',3128,timeout=3);c.request('GET','http://127.0.0.1/');assert c.getresponse().status==403\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - egress_control
+      - scanner_egress
 
 networks:
-  internal:
-    name: vapt360_internal
+  # Compose-managed bridge (secureroot-vapt360_default); PostgreSQL only,
+  # solely so its port can be published to the host.
+  default: {}
+  # PostgreSQL <-> worker. `internal`: no gateway, no NAT, no published ports.
+  db:
+    name: vapt360_db
+    internal: true
+  # worker <-> ZAP API. `internal` for the same reason.
+  zap_control:
+    name: vapt360_zap_control
+    internal: true
+  # scanners (worker, ZAP) <-> egress proxy. `internal`: no route out.
+  egress_control:
+    name: vapt360_egress_control
+    internal: true
+  # The only network with a route to the outside. Only `egress-proxy` joins
+  # it; Docker cannot filter destinations, the proxy policy does.
+  scanner_egress:
+    name: vapt360_scanner_egress
 
 volumes:
   vapt360_postgres_data:

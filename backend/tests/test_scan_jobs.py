@@ -68,7 +68,11 @@ def test_list_profiles(client, analyst_headers):
     assert r.status_code == 200, r.text
     profiles = r.json()
     assert {p["module"] for p in profiles} == {"web", "api", "mobile", "network", "public_cloud", "private_cloud"}
-    assert all(p["adapter_implemented"] is False for p in profiles)
+    # Implemented so far: Nmap (network), ZAP baseline (web), Nuclei (api).
+    assert {p["key"]: p["adapter_implemented"] for p in profiles} == {
+        "web-passive": True, "api-passive": True, "mobile-static": False,
+        "network-discovery": True, "public-cloud-cis-l1": False, "private-cloud-cis": False,
+    }
     assert all(p["is_enabled"] for p in profiles)
     assert client.get(PROFILES).status_code == 401
 
@@ -147,16 +151,16 @@ def test_profiles_are_read_only_over_http(client, web_profile, admin_headers):
 # --------------------------------------------------------------------------
 # Scan-job creation
 # --------------------------------------------------------------------------
-def test_successful_creation_starts_queued(client, db, project_a, approved_asset, web_profile, approval, authorization, analyst, analyst_headers):
+def test_successful_creation_starts_queued(client, db, project_a, approved_asset, network_profile, approval, authorization, analyst, analyst_headers):
     before = datetime.now(UTC)
-    r = client.post(project_jobs(project_a.id), json=body(approved_asset, web_profile), headers=analyst_headers)
+    r = client.post(project_jobs(project_a.id), json=body(approved_asset, network_profile), headers=analyst_headers)
     assert r.status_code == 201, r.text
     job = r.json()
     assert job["status"] == "queued"
     assert job["project_id"] == str(project_a.id) and job["asset_id"] == str(approved_asset.id)
-    assert job["profile_id"] == str(web_profile.id)
-    assert job["module"] == "web" and job["scanner"] == "zap-baseline"
-    assert job["config"] == web_profile.config
+    assert job["profile_id"] == str(network_profile.id)
+    assert job["module"] == "network" and job["scanner"] == "nmap-discovery"
+    assert network_profile.config.items() <= job["config"].items()  # adapter schema may add defaulted keys
     assert job["requested_by_id"] == str(analyst.id)
     assert job["authorization_id"] == str(authorization.id)
     assert job["scope_approval_id"] == str(approval.id)
@@ -167,32 +171,32 @@ def test_successful_creation_starts_queued(client, db, project_a, approved_asset
     assert db.scalar(select(func.count()).select_from(Finding)) == 0
 
 
-def test_overrides_merged_and_validated(client, project_a, approved_asset, web_profile, admin_headers):
-    ok = body(approved_asset, web_profile, config_overrides={"max_depth": 5})
+def test_overrides_merged_and_validated(client, project_a, approved_asset, network_profile, admin_headers):
+    ok = body(approved_asset, network_profile, config_overrides={"port_set": "top-1000"})
     r = client.post(project_jobs(project_a.id), json=ok, headers=admin_headers)
-    assert r.status_code == 201 and r.json()["config"]["max_depth"] == 5
-    assert r.json()["config"]["mode"] == "passive"
-    bad = body(approved_asset, web_profile, config_overrides={"mode": "attack"})
+    assert r.status_code == 201 and r.json()["config"]["port_set"] == "top-1000"
+    assert r.json()["config"]["timing"] == "polite"
+    bad = body(approved_asset, network_profile, config_overrides={"timing": "insane"})
     assert client.post(project_jobs(project_a.id), json=bad, headers=admin_headers).status_code == 422
-    secret = body(approved_asset, web_profile, config_overrides={"auth_token": "abc"})
+    secret = body(approved_asset, network_profile, config_overrides={"auth_token": "abc"})
     r = client.post(project_jobs(project_a.id), json=secret, headers=admin_headers)
     assert r.status_code == 422 and "credentials" in r.json()["detail"]
 
 
-def test_untrusted_fields_rejected(client, project_a, approved_asset, web_profile, admin_headers):
+def test_untrusted_fields_rejected(client, project_a, approved_asset, network_profile, admin_headers):
     for extra in (
         {"status": "completed"}, {"queue_reference": "x"}, {"worker_id": "w"},
         {"started_at": datetime.now(UTC).isoformat()}, {"requested_by_id": str(uuid.uuid4())},
         {"authorization_id": str(uuid.uuid4())}, {"scope_approval_id": str(uuid.uuid4())},
         {"project_id": str(uuid.uuid4())}, {"scanner": "nmap"}, {"command": "nmap -A"},
     ):
-        r = client.post(project_jobs(project_a.id), json=body(approved_asset, web_profile, **extra), headers=admin_headers)
+        r = client.post(project_jobs(project_a.id), json=body(approved_asset, network_profile, **extra), headers=admin_headers)
         assert r.status_code == 422, extra
 
 
-def test_missing_project_asset_profile(client, project_a, project_b, approved_asset, web_profile, admin_headers):
-    assert client.post(project_jobs(uuid.uuid4()), json=body(approved_asset, web_profile), headers=admin_headers).status_code == 404
-    missing_asset = {"asset_id": str(uuid.uuid4()), "profile_id": str(web_profile.id)}
+def test_missing_project_asset_profile(client, project_a, project_b, approved_asset, network_profile, admin_headers):
+    assert client.post(project_jobs(uuid.uuid4()), json=body(approved_asset, network_profile), headers=admin_headers).status_code == 404
+    missing_asset = {"asset_id": str(uuid.uuid4()), "profile_id": str(network_profile.id)}
     assert client.post(project_jobs(project_a.id), json=missing_asset, headers=admin_headers).status_code == 404
     missing_profile = {"asset_id": str(approved_asset.id), "profile_id": str(uuid.uuid4())}
     assert client.post(project_jobs(project_a.id), json=missing_profile, headers=admin_headers).status_code == 404
@@ -200,8 +204,8 @@ def test_missing_project_asset_profile(client, project_a, project_b, approved_as
     assert client.get(f"{JOBS}/{uuid.uuid4()}", headers=admin_headers).status_code == 404
 
 
-def test_cross_project_asset_rejected(client, project_b, approved_asset, web_profile, admin_headers):
-    r = client.post(project_jobs(project_b.id), json=body(approved_asset, web_profile), headers=admin_headers)
+def test_cross_project_asset_rejected(client, project_b, approved_asset, network_profile, admin_headers):
+    r = client.post(project_jobs(project_b.id), json=body(approved_asset, network_profile), headers=admin_headers)
     assert r.status_code == 422 and "different project" in r.json()["detail"]
 
 
@@ -210,16 +214,16 @@ def test_unsupported_asset_type(client, project_a, approved_asset, mobile_profil
     assert r.status_code == 422 and "does not support asset type 'domain'" in r.json()["detail"]
 
 
-def test_unauthenticated_and_viewer(client, project_a, approved_asset, web_profile, viewer_headers):
-    assert client.post(project_jobs(project_a.id), json=body(approved_asset, web_profile)).status_code == 401
+def test_unauthenticated_and_viewer(client, project_a, approved_asset, network_profile, viewer_headers):
+    assert client.post(project_jobs(project_a.id), json=body(approved_asset, network_profile)).status_code == 401
     assert client.get(project_jobs(project_a.id)).status_code == 401
-    assert client.post(project_jobs(project_a.id), json=body(approved_asset, web_profile), headers=viewer_headers).status_code == 403
+    assert client.post(project_jobs(project_a.id), json=body(approved_asset, network_profile), headers=viewer_headers).status_code == 403
     assert client.get(project_jobs(project_a.id), headers=viewer_headers).status_code == 403
     assert client.get(PROFILES, headers=viewer_headers).status_code == 403
 
 
-def test_analyst_project_access_rules(client, db, project_a, project_b, approved_asset, web_profile, analyst, analyst_headers, admin_headers):
-    job = client.post(project_jobs(project_a.id), json=body(approved_asset, web_profile), headers=admin_headers).json()
+def test_analyst_project_access_rules(client, db, project_a, project_b, approved_asset, network_profile, analyst, analyst_headers, admin_headers):
+    job = client.post(project_jobs(project_a.id), json=body(approved_asset, network_profile), headers=admin_headers).json()
     # Listing is per project; another project's listing never shows it.
     assert [j["id"] for j in client.get(project_jobs(project_a.id), headers=analyst_headers).json()] == [job["id"]]
     assert client.get(project_jobs(project_b.id), headers=analyst_headers).json() == []
@@ -240,57 +244,67 @@ def _expect_not_authorized(client, project, asset, profile, headers, reason):
     assert r.json()["detail"].startswith(f"Scan not authorized ({reason})")
 
 
-def test_unapproved_asset_rejected(client, db, project_a, authorization, asset_a, web_profile, admin, admin_headers):
-    _expect_not_authorized(client, project_a, asset_a, web_profile, admin_headers, "not_in_scope")
+def test_unapproved_asset_rejected(client, db, project_a, authorization, asset_a, network_profile, admin, admin_headers):
+    _expect_not_authorized(client, project_a, asset_a, network_profile, admin_headers, "not_in_scope")
     scope_service.add_scope_entry(db, authorization.id, ScopeEntryCreate(asset_id=asset_a.id, decision=ScopeDecision.INCLUDED), admin)
-    _expect_not_authorized(client, project_a, asset_a, web_profile, admin_headers, "not_approved")
+    _expect_not_authorized(client, project_a, asset_a, network_profile, admin_headers, "not_approved")
     assert db.scalar(select(func.count()).select_from(ScanJob)) == 0
 
 
-def test_registered_only_asset_rejected(client, project_a, asset_a, web_profile, admin_headers):
-    _expect_not_authorized(client, project_a, asset_a, web_profile, admin_headers, "no_authorization")
+def test_registered_only_asset_rejected(client, project_a, asset_a, network_profile, admin_headers):
+    _expect_not_authorized(client, project_a, asset_a, network_profile, admin_headers, "no_authorization")
 
 
-def test_expired_authorization_rejected(client, db, project_a, authorization, approved_asset, web_profile, admin_headers):
+def test_expired_authorization_rejected(client, db, project_a, authorization, approved_asset, network_profile, admin_headers):
     authorization.valid_until = datetime.now(UTC) - timedelta(minutes=1)
     db.commit()
-    _expect_not_authorized(client, project_a, approved_asset, web_profile, admin_headers, "expired")
+    _expect_not_authorized(client, project_a, approved_asset, network_profile, admin_headers, "expired")
 
 
-def test_revoked_authorization_rejected(client, project_a, authorization, approved_asset, web_profile, admin_headers):
+def test_revoked_authorization_rejected(client, project_a, authorization, approved_asset, network_profile, admin_headers):
     client.post(f"/api/v1/authorizations/{authorization.id}/revoke", json={"reason": "ended"}, headers=admin_headers)
-    _expect_not_authorized(client, project_a, approved_asset, web_profile, admin_headers, "revoked")
+    _expect_not_authorized(client, project_a, approved_asset, network_profile, admin_headers, "revoked")
 
 
-def test_excluded_asset_rejected(client, db, project_a, authorization, asset_a, web_profile, admin, admin_headers):
+def test_excluded_asset_rejected(client, db, project_a, authorization, asset_a, network_profile, admin, admin_headers):
     scope_service.add_scope_entry(db, authorization.id, ScopeEntryCreate(asset_id=asset_a.id, decision=ScopeDecision.EXCLUDED, reason="prod"), admin)
     scope_service.approve_scope(db, authorization.id, admin)
-    _expect_not_authorized(client, project_a, asset_a, web_profile, admin_headers, "asset_excluded")
+    _expect_not_authorized(client, project_a, asset_a, network_profile, admin_headers, "asset_excluded")
 
 
-def test_scope_changed_after_approval_rejected(client, project_a, authorization, approved_asset, asset_a2, web_profile, admin_headers):
+def test_scope_changed_after_approval_rejected(client, project_a, authorization, approved_asset, asset_a2, network_profile, admin_headers):
     r = client.post(f"/api/v1/authorizations/{authorization.id}/scope", json={"asset_id": str(asset_a2.id), "decision": "included"}, headers=admin_headers)
     assert r.status_code == 201
-    _expect_not_authorized(client, project_a, approved_asset, web_profile, admin_headers, "approval_invalidated")
+    _expect_not_authorized(client, project_a, approved_asset, network_profile, admin_headers, "approval_invalidated")
 
 
-def test_valid_approved_asset_accepted_for_supported_modules(client, project_a, approved_asset, web_profile, network_profile, admin_headers):
-    assert client.post(project_jobs(project_a.id), json=body(approved_asset, web_profile), headers=admin_headers).status_code == 201
+def test_valid_approved_asset_accepted_for_supported_modules(client, db, project_a, approved_asset, web_profile, network_profile, authorization, admin, admin_headers):
     assert client.post(project_jobs(project_a.id), json=body(approved_asset, network_profile), headers=admin_headers).status_code == 201
+    # The web profile only accepts web_application assets (Day 12).
+    r = client.post(project_jobs(project_a.id), json=body(approved_asset, web_profile), headers=admin_headers)
+    assert r.status_code == 422 and "does not support asset type 'domain'" in r.json()["detail"]
+    from app.models.asset import Asset
+    from app.models.enums import AssetType
+    web_asset = Asset(project_id=project_a.id, name="Shop", asset_type=AssetType.WEB_APPLICATION, target="https://shop.example.com")
+    db.add(web_asset); db.commit()
+    scope_service.add_scope_entry(db, authorization.id, ScopeEntryCreate(asset_id=web_asset.id, decision=ScopeDecision.INCLUDED), admin)
+    scope_service.approve_scope(db, authorization.id, admin)
+    r = client.post(project_jobs(project_a.id), json=body(web_asset, web_profile), headers=admin_headers)
+    assert r.status_code == 201 and r.json()["scanner"] == "zap-baseline" and r.json()["module"] == "web"
 
 
-def test_manual_flag_does_not_bypass_validation(client, db, project_a, asset_a, web_profile, admin_headers):
+def test_manual_flag_does_not_bypass_validation(client, db, project_a, asset_a, network_profile, admin_headers):
     asset_a.is_in_scope = True
     db.commit()
-    _expect_not_authorized(client, project_a, asset_a, web_profile, admin_headers, "no_authorization")
+    _expect_not_authorized(client, project_a, asset_a, network_profile, admin_headers, "no_authorization")
     db.refresh(asset_a)
     assert asset_a.is_in_scope is True  # creation refused without touching inventory
     assert db.scalar(select(func.count()).select_from(ScanJob)) == 0
 
 
-def test_service_rejects_without_creating(db, project_a, asset_a, web_profile, admin):
+def test_service_rejects_without_creating(db, project_a, asset_a, network_profile, admin):
     with pytest.raises(ScanNotAuthorized):
-        scan_job_service.create_scan_job(db, project_a.id, ScanJobCreate(asset_id=asset_a.id, profile_id=web_profile.id), admin)
+        scan_job_service.create_scan_job(db, project_a.id, ScanJobCreate(asset_id=asset_a.id, profile_id=network_profile.id), admin)
     assert db.scalar(select(func.count()).select_from(ScanJob)) == 0
 
 
@@ -298,9 +312,9 @@ def test_service_rejects_without_creating(db, project_a, asset_a, web_profile, a
 # Lifecycle
 # --------------------------------------------------------------------------
 @pytest.fixture
-def job(db, project_a, approved_asset, web_profile, admin) -> ScanJob:
+def job(db, project_a, approved_asset, network_profile, admin) -> ScanJob:
     return scan_job_service.create_scan_job(
-        db, project_a.id, ScanJobCreate(asset_id=approved_asset.id, profile_id=web_profile.id), admin
+        db, project_a.id, ScanJobCreate(asset_id=approved_asset.id, profile_id=network_profile.id), admin
     )
 
 
@@ -370,14 +384,14 @@ def test_running_job_cannot_be_cancelled_over_http(client, db, job, admin_header
     assert r.status_code == 409 and "queued" in r.json()["detail"]
 
 
-def test_requester_can_cancel_own_job(client, db, project_a, approved_asset, web_profile, analyst, analyst_headers):
+def test_requester_can_cancel_own_job(client, db, project_a, approved_asset, network_profile, analyst, analyst_headers):
     own = scan_job_service.create_scan_job(
-        db, project_a.id, ScanJobCreate(asset_id=approved_asset.id, profile_id=web_profile.id), analyst
+        db, project_a.id, ScanJobCreate(asset_id=approved_asset.id, profile_id=network_profile.id), analyst
     )
     assert client.post(f"{JOBS}/{own.id}/cancel", headers=analyst_headers).status_code == 200
 
 
-def test_queue_submission_failure_marks_job_failed(client, db, monkeypatch, project_a, approved_asset, web_profile, admin_headers):
+def test_queue_submission_failure_marks_job_failed(client, db, monkeypatch, project_a, approved_asset, network_profile, admin_headers):
     class Broken:
         name = "broken"
 
@@ -385,7 +399,7 @@ def test_queue_submission_failure_marks_job_failed(client, db, monkeypatch, proj
             raise QueueSubmissionError("redis down")
 
     monkeypatch.setattr(scan_job_service, "get_queue", lambda: Broken())
-    r = client.post(project_jobs(project_a.id), json=body(approved_asset, web_profile), headers=admin_headers)
+    r = client.post(project_jobs(project_a.id), json=body(approved_asset, network_profile), headers=admin_headers)
     assert r.status_code == 503, r.text
     jobs = list(db.scalars(select(ScanJob)))
     assert len(jobs) == 1
@@ -404,8 +418,8 @@ def test_no_duplicate_queue_submissions(db, job):
     assert job.queue_reference == reference
 
 
-def test_worker_claim_moves_oldest_queued_to_running(db, project_a, approved_asset, web_profile, network_profile, admin):
-    first = scan_job_service.create_scan_job(db, project_a.id, ScanJobCreate(asset_id=approved_asset.id, profile_id=web_profile.id), admin)
+def test_worker_claim_moves_oldest_queued_to_running(db, project_a, approved_asset, network_profile, admin):
+    first = scan_job_service.create_scan_job(db, project_a.id, ScanJobCreate(asset_id=approved_asset.id, profile_id=network_profile.id), admin)
     second = scan_job_service.create_scan_job(db, project_a.id, ScanJobCreate(asset_id=approved_asset.id, profile_id=network_profile.id), admin)
     claimed = scan_job_service.claim_next_job(db, "worker-a")
     assert claimed.id == first.id and claimed.status is ScanStatus.RUNNING and claimed.worker_id == "worker-a"
@@ -413,18 +427,18 @@ def test_worker_claim_moves_oldest_queued_to_running(db, project_a, approved_ass
     assert scan_job_service.claim_next_job(db, "worker-c") is None
 
 
-def test_jobs_preserve_history_after_profile_disable_and_scope_change(client, db, job, web_profile, authorization, admin_headers):
-    web_profile.is_enabled = False
-    web_profile.config = {**web_profile.config, "max_depth": 9}
+def test_jobs_preserve_history_after_profile_disable_and_scope_change(client, db, job, network_profile, authorization, admin_headers):
+    network_profile.is_enabled = False
+    network_profile.config = {**network_profile.config, "port_set": "top-1000"}
     db.commit()
     client.post(f"/api/v1/authorizations/{authorization.id}/revoke", json={"reason": "ended"}, headers=admin_headers)
     db.refresh(job)
-    assert job.config["max_depth"] == 3  # frozen snapshot
+    assert job.config["port_set"] == "top-100"  # frozen snapshot
     assert job.authorization_id == authorization.id
     assert job.status is ScanStatus.QUEUED  # existing jobs are not rewritten by authorization changes
     # Profile cannot be deleted while referenced.
     from sqlalchemy.exc import IntegrityError
-    db.delete(web_profile)
+    db.delete(network_profile)
     with pytest.raises(IntegrityError):
         db.flush()
     db.rollback()

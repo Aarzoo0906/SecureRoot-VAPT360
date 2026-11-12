@@ -7,6 +7,7 @@ from app.api.deps import require_admin, require_analyst_or_admin
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.authorization import (
+    EffectiveStatus,
     AuthorizationCreate,
     AuthorizationResponse,
     AuthorizationRevoke,
@@ -57,10 +58,14 @@ def list_project_authorizations(
     db: Session = Depends(get_db),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    status_: EffectiveStatus | None = Query(
+        default=None, alias="status",
+        description="Filter on the derived lifecycle state (pending/expired come from the validity window)",
+    ),
 ):
     try:
         return authorization_service.list_authorizations_for_project(
-            db, project_id, limit=limit, offset=offset
+            db, project_id, limit=limit, offset=offset, effective_status=status_
         )
     except NotFoundError as exc:
         raise _http(exc) from None
@@ -82,12 +87,12 @@ def get_authorization(
 def update_authorization(
     authorization_id: uuid.UUID,
     payload: AuthorizationUpdate,
-    _: User = Depends(require_admin),
+    current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Any change invalidates the current scope approval."""
     try:
-        return authorization_service.update_authorization(db, authorization_id, payload)
+        return authorization_service.update_authorization(db, authorization_id, payload, current_user)
     except (NotFoundError, ConflictError, ValidationFailed) as exc:
         raise _http(exc) from None
 

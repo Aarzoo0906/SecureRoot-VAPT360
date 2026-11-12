@@ -1,5 +1,7 @@
-import { Bell, ChevronDown, Menu, Search, UserCircle2 } from "lucide-react";
+import { Bell, LogOut, Menu, Search, UserCircle2 } from "lucide-react";
+import { useAuth } from "../../hooks/useAuth";
 import type { HealthState } from "../../hooks/useBackendHealth";
+import { ProjectSwitcher } from "../project/ProjectSwitcher";
 import { BackendStatus } from "./BackendStatus";
 
 interface TopbarProps {
@@ -14,6 +16,7 @@ interface TopbarProps {
  * They are disabled until authentication (Day 4) and notifications exist.
  */
 export function Topbar({ title, breadcrumbs, onOpenMobileNav, health }: TopbarProps) {
+  const { user, logout } = useAuth();
   return (
     <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-border bg-surface-base/90 px-4 backdrop-blur sm:px-6">
       <button
@@ -53,6 +56,9 @@ export function Topbar({ title, breadcrumbs, onOpenMobileNav, health }: TopbarPr
         />
       </label>
 
+      {/* Current project (Day 15 foundation; project-scoped pages read it) */}
+      <ProjectSwitcher />
+
       <BackendStatus
         state={health.state}
         checkedAt={health.checkedAt}
@@ -70,21 +76,28 @@ export function Topbar({ title, breadcrumbs, onOpenMobileNav, health }: TopbarPr
         <Bell className="h-5 w-5" aria-hidden="true" />
       </button>
 
-      {/* User menu placeholder */}
-      <button
-        type="button"
-        disabled
-        title="Sign-in is implemented in a later phase"
-        aria-label="User menu (authentication not yet available)"
-        className="flex items-center gap-2 rounded-lg border border-border bg-surface-card px-2 py-1.5 text-left disabled:cursor-not-allowed"
-      >
+      {/* Signed-in user and sign-out */}
+      <div className="flex items-center gap-2 rounded-lg border border-border bg-surface-card px-2 py-1.5 text-left">
         <UserCircle2 className="h-6 w-6 text-text-dim" aria-hidden="true" />
         <span className="hidden sm:block">
-          <span className="block text-xs font-medium leading-tight text-text-main">Analyst</span>
-          <span className="block text-[11px] leading-tight text-text-dim">Not signed in</span>
+          <span className="block max-w-[12rem] truncate text-xs font-medium leading-tight text-text-main">
+            {user?.full_name ?? "Signed in"}
+          </span>
+          <span className="block text-[11px] capitalize leading-tight text-text-dim">{user?.role ?? ""}</span>
         </span>
-        <ChevronDown className="hidden h-4 w-4 text-text-dim sm:block" aria-hidden="true" />
-      </button>
+        <button
+          type="button"
+          onClick={() => {
+            logout();
+            window.location.hash = "#/"; // back to the public landing page
+          }}
+          title="Sign out"
+          aria-label="Sign out"
+          className="rounded-md p-1 text-text-muted hover:bg-surface-raised hover:text-text-main"
+        >
+          <LogOut className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
     </header>
   );
 }

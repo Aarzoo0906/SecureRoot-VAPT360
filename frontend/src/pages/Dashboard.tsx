@@ -5,13 +5,9 @@ import { SecurityModuleCard } from "../components/dashboard/SecurityModuleCard";
 import { SeverityOverview } from "../components/dashboard/SeverityOverview";
 import { StatCard } from "../components/dashboard/StatCard";
 import { DemoNotice } from "../components/ui/DemoNotice";
-import {
-  overviewStats,
-  recentFindings,
-  recentScans,
-  securityModules,
-  severityDistribution,
-} from "../data/demoData";
+import { overviewStats, recentScans, securityModules } from "../data/demoData";
+import { useFindingsOverview } from "../hooks/useFindingsOverview";
+import { useRecentScanJobs } from "../hooks/useRecentScanJobs";
 import type { PageKey } from "../types";
 
 interface DashboardProps {
@@ -31,6 +27,8 @@ const formatReportingPeriod = (date: Date) => {
 
 export function Dashboard({ onNavigate }: DashboardProps) {
   const today = new Date();
+  const overview = useFindingsOverview();
+  const recentJobs = useRecentScanJobs();
 
   return (
     <div className="space-y-6">
@@ -54,6 +52,9 @@ export function Dashboard({ onNavigate }: DashboardProps) {
         </div>
       </div>
 
+      {/* Statistics are still demonstration data (no counts API). Module cards
+          reflect real integration status; scan activity is live once a project
+          is selected; severity and findings come from the findings API. */}
       <DemoNotice />
 
       {/* Overview statistics */}
@@ -88,15 +89,19 @@ export function Dashboard({ onNavigate }: DashboardProps) {
       </section>
 
       {/* Scan activity */}
-      <RecentScansTable scans={recentScans} onNavigate={onNavigate} />
+      {recentJobs.state === "no-project"
+        ? <RecentScansTable scans={recentScans} onNavigate={onNavigate} />
+        : <RecentScansTable scans={recentJobs.rows} onNavigate={onNavigate} live={{ projectName: recentJobs.projectName, state: recentJobs.state, errorMessage: recentJobs.errorMessage }} />}
 
       {/* Severity + findings */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-5">
         <div className="xl:col-span-2">
-          <SeverityOverview distribution={severityDistribution} />
+          <SeverityOverview distribution={overview.distribution} state={overview.state}
+                            caption={`${overview.activeTotal} active findings by severity (${overview.total} total)`} />
         </div>
         <div className="xl:col-span-3">
-          <RecentFindings findings={recentFindings} onNavigate={onNavigate} />
+          <RecentFindings findings={overview.recent} state={overview.state} errorMessage={overview.errorMessage}
+                          onNavigate={onNavigate} />
         </div>
       </div>
     </div>

@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from app.models.asset import Asset
     from app.models.authorization import Authorization
     from app.models.finding import Finding
+    from app.models.finding_occurrence import FindingOccurrence
     from app.models.project import Project
     from app.models.scan_profile import ScanProfile
     from app.models.scope import ScopeApproval
@@ -39,7 +40,7 @@ class ScanJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="fk_scan_jobs_asset_id_project_id_assets",
             ondelete="CASCADE",
         ),
-        # Referenced by the composite FK on findings.
+        # Referenced by the composite FKs on findings and finding_occurrences.
         UniqueConstraint("id", "asset_id", name="uq_scan_jobs_id_asset_id"),
     )
 
@@ -114,12 +115,21 @@ class ScanJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     profile: Mapped["ScanProfile | None"] = relationship(back_populates="scan_jobs")
     authorization: Mapped["Authorization | None"] = relationship()
     scope_approval: Mapped["ScopeApproval | None"] = relationship()
-    findings: Mapped[list["Finding"]] = relationship(
+    # What this job reported. No ORM cascade and passive_deletes="all": the
+    # database RESTRICTs deleting a job that has occurrences, and the ORM must
+    # not try to null or delete them first.
+    finding_occurrences: Mapped[list["FindingOccurrence"]] = relationship(
         back_populates="scan_job",
-        foreign_keys="Finding.scan_job_id",
-        primaryjoin="ScanJob.id == Finding.scan_job_id",
-        cascade="all, delete-orphan",
-        passive_deletes=True,
+        foreign_keys="FindingOccurrence.scan_job_id",
+        primaryjoin="ScanJob.id == FindingOccurrence.scan_job_id",
+        passive_deletes="all",
+    )
+    # Read-only convenience: the findings this job reported, via occurrences.
+    findings: Mapped[list["Finding"]] = relationship(
+        secondary="finding_occurrences",
+        primaryjoin="ScanJob.id == FindingOccurrence.scan_job_id",
+        secondaryjoin="FindingOccurrence.finding_id == Finding.id",
+        viewonly=True,
     )
 
     def __repr__(self) -> str:

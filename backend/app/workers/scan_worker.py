@@ -30,11 +30,12 @@ from app.models.enums import ScanStatus
 from app.models.scan_job import ScanJob
 from app.scanners.registry import AdapterRegistry, UnknownAdapter, registry as default_registry
 from app.scanners.schemas import AdapterResult, ExecutionStatus, ScanTarget
-from app.services import audit_service, scan_job_service, scope_service
+from app.services import audit_service, finding_service, scan_job_service, scope_service
 from app.services.authorization_service import utcnow
 from app.services.exceptions import ScanNotAuthorized
 from app.services.scan_profile_service import get_profile
 from app.services.exceptions import NotFoundError
+from app.workers.heartbeat import LeaseKeeper
 
 log = logging.getLogger("vapt360.worker")
 
@@ -51,18 +52,40 @@ class ScanWorker:
         registry: AdapterRegistry | None = None,
         session_factory=None,
         lease_seconds: int | None = None,
+        heartbeat_seconds: float | None = None,
         poll_interval: float | None = None,
+        lease_renewer=None,
     ) -> None:
         settings = get_settings()
         self.worker_id = worker_id or f"{socket.gethostname()}-{uuid.uuid4().hex[:8]}"
         self.registry = registry if registry is not None else default_registry
         self.lease_seconds = lease_seconds or settings.worker_lease_seconds
+        self.heartbeat_seconds = heartbeat_seconds or settings.worker_heartbeat_seconds
+        if self.heartbeat_seconds * 2 > self.lease_seconds:
+            raise ValueError("heartbeat interval must be at most half the lease duration")
         self.poll_interval = poll_interval or settings.worker_poll_interval_seconds
         if session_factory is None:
             from app.db.session import SessionLocal
             session_factory = SessionLocal
         self.session_factory = session_factory
+        # Renewal runs on the keeper thread with its own connection. Tests
+        # inject a renewer bound to their transactional session.
+        self._lease_renewer_factory = lease_renewer or self._default_lease_renewer
         self._stop = threading.Event()
+
+    def _default_lease_renewer(self, job_id: uuid.UUID):
+        from app.db.session import SessionLocal
+
+        def renew() -> bool:
+            with SessionLocal() as session:
+                return scan_job_service.renew_lease(
+                    session, job_id, self.worker_id, lease_seconds=self.lease_seconds
+                )
+
+        return renew
+
+    def _lease_renewer(self, job_id: uuid.UUID):
+        return self._lease_renewer_factory(job_id)
 
     # ------------------------------------------------------------------ loop
     def stop(self) -> None:
@@ -187,34 +210,99 @@ class ScanWorker:
         )
         db.commit()
 
-        result: AdapterResult = adapter.run(job.id, target, job.config)
-        scan_job_service.heartbeat(db, job, self.worker_id, lease_seconds=self.lease_seconds)
+        # Keep the lease alive for as long as the adapter runs *and* for the
+        # ingestion and completion that follow: a large result can take a
+        # while to store, and a lease that lapsed meanwhile would let another
+        # worker fail the job under us. The keeper renews on its own thread
+        # and connection; if it ever finds the job no longer owned by this
+        # worker it stops and flags `lost`. One keeper per execution.
+        keeper = LeaseKeeper(
+            self._lease_renewer(job.id),
+            interval_seconds=self.heartbeat_seconds,
+            name=f"lease-{str(job.id)[:8]}",
+        )
+        with keeper:
+            result: AdapterResult = adapter.run(job.id, target, job.config)
 
-        meta = {
-            "status": result.status.value, "synthetic": result.synthetic,
-            "finding_count": result.summary.total if result.summary else 0,
-            "scanner_version": result.scanner_version,
-            "duration_seconds": round((result.finished_at - result.started_at).total_seconds(), 3),
-        }
-        if result.status is ExecutionStatus.SUCCEEDED:
-            # Findings are NOT persisted here. Ingestion into the findings
-            # table is a later milestone; synthetic results are never stored.
-            scan_job_service.transition(db, job, ScanStatus.COMPLETED)
-            audit_service.record(
-                db, "execution.completed", outcome="success",
-                detail=f"{'synthetic ' if result.synthetic else ''}execution completed with {meta['finding_count']} finding(s)",
-                worker_id=self.worker_id, project_id=job.project_id, scan_job_id=job.id, asset_id=job.asset_id, metadata=meta,
-            )
-        else:
-            event = "execution.timed_out" if result.status is ExecutionStatus.TIMED_OUT else "execution.failed"
-            scan_job_service.transition(db, job, ScanStatus.FAILED, error_message=f"{result.error.category.value}: {result.error.detail}")
-            audit_service.record(
-                db, event, outcome="failure", detail=result.error.detail,
-                worker_id=self.worker_id, project_id=job.project_id, scan_job_id=job.id, asset_id=job.asset_id,
-                metadata={**meta, "error_category": result.error.category.value},
-            )
-        db.commit()
+            if keeper.lost or not scan_job_service.renew_lease(
+                db, job.id, self.worker_id, lease_seconds=self.lease_seconds
+            ):
+                # Another worker recovered the job (or it was cancelled) while we
+                # were executing. Its outcome is unknown to the system of record;
+                # do not overwrite whatever state the owner has set.
+                self._discard_lost(db, job, result, keeper, "lease was lost during execution; result discarded")
+                return result
+
+            # Adapter-reported run facts first (flat, already secret-free by
+            # schema), then the worker's own keys, which take precedence.
+            meta = dict(result.metadata)
+            meta.update({
+                "status": result.status.value, "synthetic": result.synthetic,
+                "finding_count": result.summary.total if result.summary else 0,
+                "scanner_version": result.scanner_version,
+                "duration_seconds": round((result.finished_at - result.started_at).total_seconds(), 3),
+            })
+            if result.inventory is not None:
+                meta.update(result.inventory.summary())
+            if result.status is ExecutionStatus.SUCCEEDED:
+                # Ingestion runs only now: the lease was just re-confirmed, and it
+                # shares the transaction with the COMPLETED transition below, so a
+                # failure rolls back findings, occurrences and status together and
+                # the job is failed instead of completed with partial data.
+                # Synthetic results are counted and never stored.
+                try:
+                    stats = finding_service.ingest_result(db, job, result)
+                except Exception as exc:
+                    log.exception("finding ingestion failed for job %s", job.id)
+                    keeper.stop()   # we are about to fail the job ourselves; no "renewal refused" noise
+                    self._fail(db, job, "findings.ingestion_failed",
+                               f"finding ingestion failed: {type(exc).__name__}", "failure",
+                               scanner=result.scanner_id, finding_count=meta["finding_count"])
+                    return result
+                if keeper.lost:
+                    # Ownership went away while findings were being written:
+                    # nothing of this transaction may reach the database.
+                    self._discard_lost(db, job, result, keeper, "lease was lost during ingestion; result discarded")
+                    return result
+                audit_service.record(
+                    db, "findings.ingested", outcome="success",
+                    detail=(f"{stats.created_count} new, {stats.updated_count} updated, {stats.occurrence_count} occurrence(s)"
+                            f"{', synthetic result not stored' if result.synthetic else ''}"),
+                    worker_id=self.worker_id, project_id=job.project_id, scan_job_id=job.id, asset_id=job.asset_id,
+                    metadata=stats.as_metadata(),
+                )
+                meta.update({"findings_created": stats.created_count, "findings_updated": stats.updated_count,
+                             "findings_persisted": stats.created_count + stats.updated_count})
+                scan_job_service.transition(db, job, ScanStatus.COMPLETED)
+                audit_service.record(
+                    db, "execution.completed", outcome="success",
+                    detail=f"{'synthetic ' if result.synthetic else ''}execution completed with {meta['finding_count']} finding(s)",
+                    worker_id=self.worker_id, project_id=job.project_id, scan_job_id=job.id, asset_id=job.asset_id, metadata=meta,
+                )
+            else:
+                event = "execution.timed_out" if result.status is ExecutionStatus.TIMED_OUT else "execution.failed"
+                scan_job_service.transition(db, job, ScanStatus.FAILED, error_message=f"{result.error.category.value}: {result.error.detail}")
+                audit_service.record(
+                    db, event, outcome="failure", detail=result.error.detail,
+                    worker_id=self.worker_id, project_id=job.project_id, scan_job_id=job.id, asset_id=job.asset_id,
+                    metadata={**meta, "error_category": result.error.category.value},
+                )
+            if keeper.lost:
+                self._discard_lost(db, job, result, keeper, "lease was lost before completion; result discarded")
+                return result
+            db.commit()
         return result
+
+    def _discard_lost(self, db: Session, job: ScanJob, result: AdapterResult, keeper: LeaseKeeper, detail: str) -> None:
+        """Throw away everything this transaction wrote for a job we no longer
+        own and record only the fact. The owner's state is left untouched."""
+        db.rollback()
+        audit_service.record(
+            db, "worker.lease_lost", outcome="failure", detail=detail,
+            worker_id=self.worker_id, project_id=job.project_id, scan_job_id=job.id, asset_id=job.asset_id,
+            metadata={"adapter_status": result.status.value, "renewals": keeper.renewals},
+        )
+        db.commit()
 
     # ------------------------------------------------------------ recovery
     def recover_stale_jobs(self, db: Session) -> list[ScanJob]:

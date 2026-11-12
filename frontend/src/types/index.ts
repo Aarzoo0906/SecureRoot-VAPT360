@@ -9,12 +9,14 @@ export type ScanStatus =
 
 export type Severity = "Critical" | "High" | "Medium" | "Low" | "Informational";
 
+/** Display labels. The API stores `open` for "New"; see utils/findings.ts. */
 export type FindingStatus =
-  | "Open"
-  | "In Review"
+  | "New"
   | "Confirmed"
-  | "False Positive"
-  | "Resolved";
+  | "In Progress"
+  | "Resolved"
+  | "Accepted Risk"
+  | "False Positive";
 
 export type ModuleKey =
   | "web"
@@ -24,8 +26,12 @@ export type ModuleKey =
   | "public-cloud"
   | "private-cloud";
 
-/** Truthful integration state for a scanner module. */
-export type IntegrationStatus = "Not configured" | "Preview" | "Connected";
+/**
+ * Truthful integration state for a scanner module.
+ * Integrated = adapter implemented and tested against a fake process; In Development = partly
+ * wired; Planned = registered, refuses to run; Import Support = results import only.
+ */
+export type IntegrationStatus = "Integrated" | "In Development" | "Planned" | "Import Support" | "Not configured" | "Preview" | "Connected";
 
 export interface SecurityModule {
   key: ModuleKey;
@@ -66,12 +72,17 @@ export interface OverviewStat {
   trend?: { value: string; direction: "up" | "down" | "flat" };
 }
 
-/** Identifiers for every page reachable from the sidebar. */
+/** Public pages: not in the sidebar, reachable while signed out. */
+export type PublicPageKey = "home" | "login";
+
+/** Identifiers for every routable page (sidebar pages plus the public ones). */
 export type PageKey =
+  | PublicPageKey
   | "dashboard"
   | "clients"
   | "projects"
   | "assets"
+  | "authorizations"
   | "scan-center"
   | "web-security"
   | "api-security"

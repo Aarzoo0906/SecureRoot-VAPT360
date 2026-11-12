@@ -191,6 +191,9 @@ def validate_target_and_attributes(
         return _ip_address(target), attributes
     if asset_type is AssetType.NETWORK_RANGE:
         return _network_range(target), attributes
+    if asset_type is AssetType.WEB_APPLICATION:
+        # A browsable origin plus optional path: https://shop.example.com/app
+        return _http_url(target, what="web_application target"), attributes
     if asset_type is AssetType.API:
         if "spec_url" in attributes and attributes["spec_url"] is not None:
             attributes["spec_url"] = _http_url(str(attributes["spec_url"]), what="attributes.spec_url")

@@ -44,13 +44,26 @@ The platform enables security analysts to manage clients, projects, assets, scan
 > revalidation, a safe process runner and an append-only audit log. 300+
 > tests run against an isolated test database.
 >
-> **Not implemented:** no scanner integration exists. Every real adapter
-> (ZAP, Nuclei, MobSF, Nmap, Prowler, Kubescape, Greenbone import, OpenAPI
-> checks) is registered as *planned* and refuses to run; the only runnable
-> adapter is a synthetic mock used by tests. No findings are ingested, no
-> reports are generated, and the dashboard still shows **demonstration data
-> only**. Self-registration is off by default; create the first admin with the
-> CLI (see [backend/README.md](backend/README.md)).
+> **Scanner integrations:** three real adapters run inside an isolated
+> worker container and only against approved assets: Nmap TCP inventory
+> (`network-discovery`), OWASP ZAP passive baseline (`web-passive`) and a
+> fixed set of reviewed Nuclei templates (`api-passive`). ZAP and Nuclei can
+> only reach targets through a default-deny egress proxy (ports 80/443,
+> public addresses only). 578 backend tests; none starts a scanner.
+>
+> **Findings (Day 14):** completed scans are ingested into a deduplicated
+> findings store (one row per unique issue per asset, occurrence history,
+> analyst-controlled lifecycle with status history), exposed through
+> `/api/v1/findings` and the Vulnerabilities page. The frontend now requires
+> sign-in. Dashboard severity counts and recent findings are live; the
+> statistics, scan-activity and module cards remain labelled demonstration
+> data.
+>
+> **Not implemented:** MobSF, Prowler, Kubescape, Greenbone import and
+> OpenAPI checks are registered as *planned* and refuse to run. No reports
+> are generated. No live scan of a real target has been run.
+> Self-registration is off by default; create the first admin with the CLI
+> (see [backend/README.md](backend/README.md)).
 
 All commands below are for **Windows PowerShell**.
 
@@ -154,7 +167,7 @@ docker compose down -v       # stop PostgreSQL and delete the data volume
 
 * OpenAPI specification import.
 * API endpoint inventory.
-* Approved endpoint baseline checks.
+* Approved endpoint baseline checks (Nuclei, allowlisted templates only).
 
 ### 3. Mobile Application Security
 

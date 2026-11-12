@@ -1,0 +1,3 @@
+# Byte-exact vendored files: no end-of-line conversion, or the SHA-256
+# manifest and the upstream template signatures stop matching.
+* -text

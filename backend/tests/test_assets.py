@@ -264,7 +264,7 @@ def test_invalid_mobile_rejected(client, project, admin_headers, attrs, target):
 
 
 def test_reserved_types_not_registrable(client, project, admin_headers):
-    for t in ("web_application", "host", "kubernetes_cluster", "other", "server"):
+    for t in ("host", "kubernetes_cluster", "other", "server"):
         r = _create(client, project, {"name": "x", "asset_type": t, "target": "x.example.com"}, admin_headers)
         assert r.status_code == 422, t
 
@@ -320,3 +320,13 @@ def test_unauthenticated_401(client, project, asset):
     assert client.get(f"{ASSETS}/{asset.id}").status_code == 401
     assert client.patch(f"{ASSETS}/{asset.id}", json={"name": "x"}).status_code == 401
     assert client.delete(f"{ASSETS}/{asset.id}").status_code == 401
+
+
+# Day 12: web applications are registrable (URL target) ------------------------
+def test_create_web_application(client, project, admin_headers):
+    r = _create(client, project, {"name": "Shop", "asset_type": "web_application", "target": "https://shop.example.com/app"}, admin_headers)
+    assert r.status_code == 201, r.text
+    assert r.json()["target"] == "https://shop.example.com/app" and r.json()["is_in_scope"] is False
+    for bad in ("shop.example.com", "ftp://shop.example.com", "https://user:pw@shop.example.com",
+                "https://shop.example.com/#frag", "https://shop.example.com:99999"):
+        assert _create(client, project, {"name": "x", "asset_type": "web_application", "target": bad}, admin_headers).status_code == 422, bad

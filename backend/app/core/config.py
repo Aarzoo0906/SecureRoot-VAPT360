@@ -68,6 +68,29 @@ class Settings(BaseSettings):
     # Allowlist of scanner executables: "name=/abs/path;name2=/abs/path2".
     # Empty by default: no executable can be started.
     scanner_executables: str = ""
+    # --- OWASP ZAP daemon (Day 12) -------------------------------------------
+    # The worker talks to an internal ZAP daemon over its REST API. Both are
+    # unset by default, so the zap-baseline adapter reports adapter_unavailable
+    # anywhere the service is not deployed. The key is a locally generated
+    # secret shared by the zap and worker containers (never an external
+    # credential): python -c "import secrets; print(secrets.token_hex(32))"
+    zap_api_url: str | None = None
+    zap_api_key: str | None = Field(default=None, repr=False, exclude=True)
+    zap_api_timeout_seconds: int = Field(default=30, ge=5, le=300)
+    # Operator-level switch: allow loopback / RFC 1918 / link-local targets
+    # (isolated lab). Never settable through the API or a scan profile.
+    zap_allow_private_targets: bool = False
+    # --- Nuclei and scanner egress (Day 13) ----------------------------------
+    # Read-only directory in the worker image holding the vetted templates.
+    nuclei_templates_dir: str = "/opt/nuclei-templates"
+    # Forward proxy every outbound scanner request must use, e.g.
+    # http://egress-proxy:3128. Unset by default: nuclei-api then reports
+    # adapter_unavailable and nothing is started (fail closed).
+    scanner_egress_proxy_url: str | None = None
+    # Operator-level switch for the nuclei-api adapter (isolated lab only).
+    # Never settable through the API or a scan profile.
+    scanner_allow_private_targets: bool = False
+
     # Documented only; enforced by the container runtime (docker-compose).
     worker_memory_limit: str = "1g"
     worker_cpu_limit: float = Field(default=1.0, gt=0, le=64)
@@ -86,6 +109,25 @@ class Settings(BaseSettings):
             raise ValueError("JWT_SECRET_KEY looks like a placeholder; generate a random value")
         if len(set(value)) < 10:
             raise ValueError("JWT_SECRET_KEY has too little variety; generate a random value")
+        return value
+
+    @field_validator("zap_api_key")
+    @classmethod
+    def _zap_key_is_strong(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if len(value) < 32 or any(m in value.lower() for m in WEAK_SECRET_MARKERS):
+            raise ValueError("ZAP_API_KEY must be a generated secret of at least 32 characters")
+        return value
+
+    @field_validator("zap_api_url")
+    @classmethod
+    def _zap_url_shape(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip().rstrip("/")
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("ZAP_API_URL must start with http:// or https://")
         return value
 
     @field_validator("database_url", "test_database_url")

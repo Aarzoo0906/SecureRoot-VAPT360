@@ -1,0 +1,100 @@
+/**
+ * Clients and projects: typed wrappers over the existing backend endpoints.
+ *
+ * Backend contract (app/api/routes/clients.py, schemas/client.py,
+ * services/client_service.py — the source of truth):
+ *
+ *   GET    /api/v1/clients?limit(1..200, default 50)&offset   analyst, admin → Client[] (no total)
+ *   POST   /api/v1/clients                                   admin → 201 Client; 409 name taken (case-insensitive)
+ *   GET    /api/v1/clients/{id}                              analyst, admin → Client; 404
+ *   PATCH  /api/v1/clients/{id}                              admin → Client; only sent fields change,
+ *                                                             explicit null clears; 422 if no field; 409 name taken
+ *   DELETE /api/v1/clients/{id}                              admin → 204; 409 "Client has N project(s)…"; 404
+ *   GET    /api/v1/clients/{id}/projects                     analyst, admin → Project[]
+ *   GET    /api/v1/projects/{id}                             analyst, admin → Project
+ *
+ * Validation (422, field-level): name 1–200 chars, not blank; industry ≤100;
+ * contact_name ≤150; contact_email valid e-mail ≤255; notes ≤10 000; unknown
+ * fields are rejected (`extra="forbid"`). Viewers get 403 from every route.
+ * The list is ordered by name and has no server-side search.
+ */
+// `.ts` extension on purpose: lets Node's test runner import this module directly (Vite resolves it too).
+import { request } from "./api.ts";
+
+export interface Client {
+  id: string;
+  name: string;
+  industry: string | null;
+  contact_name: string | null;
+  contact_email: string | null;
+  notes: string | null;
+  created_by_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ProjectStatus = "planning" | "active" | "on_hold" | "completed" | "archived";
+
+export interface Project {
+  id: string;
+  client_id: string;
+  name: string;
+  description: string | null;
+  status: ProjectStatus;
+  start_date: string | null;
+  end_date: string | null;
+  created_by_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Display labels; the union matches what StatusBadge can render. */
+export type ProjectStatusLabel = "Planning" | "Active" | "On hold" | "Completed" | "Archived";
+export const projectStatusLabel: Record<ProjectStatus, ProjectStatusLabel> = {
+  planning: "Planning", active: "Active", on_hold: "On hold", completed: "Completed", archived: "Archived",
+};
+
+export interface ListParams {
+  limit?: number;
+  offset?: number;
+}
+
+/** Body of POST /clients (mirrors `ClientCreate`). */
+export interface ClientCreate {
+  name: string;
+  industry?: string | null;
+  contact_name?: string | null;
+  contact_email?: string | null;
+  notes?: string | null;
+}
+
+/** Body of PATCH /clients/{id}: only the keys present are changed; `null` clears a field. */
+export type ClientUpdate = Partial<ClientCreate>;
+
+/** Largest page the backend allows. */
+export const MAX_CLIENT_PAGE = 200;
+
+const BASE = "/api/v1/clients";
+const path = (clientId: string) => `${BASE}/${encodeURIComponent(clientId)}`;
+
+export const listClients = (params: ListParams = {}, signal?: AbortSignal) =>
+  request<Client[]>(BASE, { query: { ...params }, signal });
+
+export const getClient = (clientId: string, signal?: AbortSignal) =>
+  request<Client>(path(clientId), { signal });
+
+export const createClient = (body: ClientCreate) =>
+  request<Client>(BASE, { method: "POST", body });
+
+export const updateClient = (clientId: string, body: ClientUpdate) =>
+  request<Client>(path(clientId), { method: "PATCH", body });
+
+/** Resolves to undefined on 204; throws ApiError 409 when the client still owns projects. */
+export const deleteClient = (clientId: string) =>
+  request<void>(path(clientId), { method: "DELETE" });
+
+export const listClientProjects = (clientId: string, params: ListParams = {}, signal?: AbortSignal) =>
+  request<Project[]>(`/api/v1/clients/${encodeURIComponent(clientId)}/projects`, { query: { ...params }, signal });
+
+export const getProject = (projectId: string, signal?: AbortSignal) =>
+  request<Project>(`/api/v1/projects/${encodeURIComponent(projectId)}`, { signal });

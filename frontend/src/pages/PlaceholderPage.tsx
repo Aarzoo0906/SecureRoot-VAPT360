@@ -3,27 +3,24 @@ import { findNavItem } from "../components/navigation/navigation";
 import { Card } from "../components/ui/Card";
 import type { PageKey } from "../types";
 
-/** Roadmap day on which each page gains real functionality. */
+/**
+ * Where each page stands. "backend ready" means the API exists (Days 4–13)
+ * and only the screen is missing; the day is when the screen is scheduled.
+ */
 const plannedDay: Partial<Record<PageKey, string>> = {
-  clients: "Day 5",
-  projects: "Day 5",
-  assets: "Day 6",
-  "scan-center": "Day 8",
-  "web-security": "Days 12–13",
-  "api-security": "Days 15–16",
-  "mobile-security": "Days 17–18",
-  "network-security": "Days 11 and 23",
-  "public-cloud": "Days 19–20",
-  "private-cloud": "Days 21–22",
-  vulnerabilities: "Days 14 and 24",
-  "scan-history": "Day 26",
+  "web-security": "Days 19–20 (ZAP and Nuclei adapters ready)",
+  "api-security": "Days 21–22 (Nuclei ready; OpenAPI import pending)",
+  "mobile-security": "a later phase (MobSF planned)",
+  "network-security": "Days 19–20 (Nmap adapter ready)",
+  "public-cloud": "a later phase (Prowler planned)",
+  "private-cloud": "a later phase (Kubescape / import planned)",
   reports: "Day 25",
-  settings: "Day 4 onwards",
+  settings: "Day 23",
 };
 
 /**
- * Honest stub for pages whose backend does not exist yet. Each will be
- * replaced by a real page in its roadmap phase; nothing here is simulated.
+ * Honest stub for screens that do not exist yet. Each will be replaced by a
+ * real page in its roadmap phase; nothing here is simulated.
  */
 export function PlaceholderPage({ page }: { page: PageKey }) {
   const item = findNavItem(page);
@@ -36,9 +33,8 @@ export function PlaceholderPage({ page }: { page: PageKey }) {
       </div>
       <h2 className="mt-4 text-lg font-semibold text-text-main">{item?.label ?? "Page"}</h2>
       <p className="mt-2 text-sm text-text-muted">
-        This module is not implemented yet. The interface and backend for it are scheduled
-        for <span className="text-text-main">{plannedDay[page] ?? "a later phase"}</span> of
-        the 30-day roadmap.
+        This screen is not implemented yet. It is scheduled for{" "}
+        <span className="text-text-main">{plannedDay[page] ?? "a later phase"}</span> of the 30-day roadmap.
       </p>
     </Card>
   );

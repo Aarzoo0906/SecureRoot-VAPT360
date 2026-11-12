@@ -41,6 +41,7 @@ from app.models.user import User
 from app.schemas.scope import ScopeEntryCreate
 from app.services.asset_service import get_asset
 from app.services.authorization_service import get_authorization, utcnow
+from app.services import audit_service
 from app.services.exceptions import ConflictError, NotFoundError, ScanNotAuthorized, ValidationFailed
 from app.services.project_service import lock_project
 
@@ -172,8 +173,21 @@ def add_scope_entry(
     db.add(entry)
     try:
         db.flush()
+        invalidated = current_approval(db, authorization.id)
         invalidate_current_approval(db, authorization, "scope_entry_added")
         sync_asset_scope_flags(db, authorization.project_id)
+        audit_service.record(
+            db, "scope.entry_added", outcome="success",
+            detail=f"asset {asset.target} {data.decision.value} under authorization {authorization.reference}",
+            actor=created_by, project_id=authorization.project_id, asset_id=asset.id,
+            metadata={
+                "authorization_id": str(authorization.id), "reference": authorization.reference,
+                "scope_entry_id": str(entry.id), "asset_id": str(asset.id), "asset_type": asset.asset_type.value,
+                "decision": data.decision.value, "reason_given": data.reason is not None,
+                "invalidated_approval_id": str(invalidated.id) if invalidated else None,
+                "invalidated_approval_version": invalidated.version if invalidated else None,
+            },
+        )
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -182,7 +196,9 @@ def add_scope_entry(
     return entry
 
 
-def remove_scope_entry(db: Session, authorization_id: uuid.UUID, entry_id: uuid.UUID) -> None:
+def remove_scope_entry(
+    db: Session, authorization_id: uuid.UUID, entry_id: uuid.UUID, removed_by: User | None = None
+) -> None:
     authorization = get_authorization(db, authorization_id)
     lock_project(db, authorization.project_id)
     entry = db.get(ScopeEntry, entry_id)
@@ -191,10 +207,26 @@ def remove_scope_entry(db: Session, authorization_id: uuid.UUID, entry_id: uuid.
     if authorization.status is AuthorizationStatus.REVOKED:
         raise ConflictError(_REVOKED)
 
+    removed = {
+        "authorization_id": str(authorization.id), "reference": authorization.reference,
+        "scope_entry_id": str(entry.id), "asset_id": str(entry.asset_id), "decision": entry.decision.value,
+    }
+    asset_id = entry.asset_id
     db.delete(entry)
     db.flush()
+    invalidated = current_approval(db, authorization.id)
     invalidate_current_approval(db, authorization, "scope_entry_removed")
     sync_asset_scope_flags(db, authorization.project_id)
+    audit_service.record(
+        db, "scope.entry_removed", outcome="success",
+        detail=f"scope entry ({removed['decision']}) removed from authorization {authorization.reference}",
+        actor=removed_by, project_id=authorization.project_id, asset_id=asset_id,
+        metadata={
+            **removed,
+            "invalidated_approval_id": str(invalidated.id) if invalidated else None,
+            "invalidated_approval_version": invalidated.version if invalidated else None,
+        },
+    )
     db.commit()
 
 
@@ -230,14 +262,17 @@ def _entries_snapshot(entries: list[ScopeEntry]) -> list[dict]:
 def approve_scope(db: Session, authorization_id: uuid.UUID, approver: User) -> ScopeApproval:
     """Record a new immutable approval revision for the authorization's
     current scope. The caller must already be an admin (route guard)."""
-    # Row lock so two concurrent approvals or an approval racing a scope
-    # change serialise on the authorization row.
+    # Lock order is project -> authorization everywhere (scope changes and
+    # authorization updates take the project lock first and then write the
+    # authorization row), so an approval can neither interleave with a scope
+    # change nor deadlock against an update/revoke.
+    authorization = get_authorization(db, authorization_id)
+    lock_project(db, authorization.project_id)
     authorization = db.scalar(
         select(Authorization).where(Authorization.id == authorization_id).with_for_update()
     )
     if authorization is None:
         raise NotFoundError("Authorization not found")
-    lock_project(db, authorization.project_id)
 
     now = utcnow()
     if authorization.status is AuthorizationStatus.REVOKED:
@@ -275,6 +310,19 @@ def approve_scope(db: Session, authorization_id: uuid.UUID, approver: User) -> S
     try:
         db.flush()
         sync_asset_scope_flags(db, authorization.project_id)
+        audit_service.record(
+            db, "authorization.approved", outcome="success",
+            detail=f"scope of authorization {authorization.reference} approved as revision v{approval.version}",
+            actor=approver, project_id=authorization.project_id,
+            metadata={
+                "authorization_id": str(authorization.id), "reference": authorization.reference,
+                "approval_id": str(approval.id), "approval_version": approval.version,
+                "entries": len(entries),
+                "included": sum(1 for e in entries if e.decision is ScopeDecision.INCLUDED),
+                "excluded": sum(1 for e in entries if e.decision is ScopeDecision.EXCLUDED),
+                "valid_until": authorization.valid_until.isoformat(),
+            },
+        )
         db.commit()
     except IntegrityError as exc:
         db.rollback()

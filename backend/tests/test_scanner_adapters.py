@@ -32,7 +32,7 @@ from app.scanners import (
     ScanTarget,
     UnknownAdapter,
     UnsupportedTarget,
-    compute_fingerprint,
+    compute_finding_fingerprint,
     map_severity,
     registry,
     severity_from_cvss,
@@ -63,7 +63,7 @@ def test_abstract_contract_requires_execute_and_parse():
 
 
 def test_default_config_validation_uses_module_schema():
-    planned = registry.get("nmap-discovery")
+    planned = registry.get("greenbone-import")  # a planned adapter uses the module schema as-is
     assert planned.validate_config({"port_set": "top-1000"})["port_set"] == "top-1000"
     with pytest.raises(InvalidConfiguration) as exc:
         planned.validate_config({"port_set": "all-plus-udp"})
@@ -77,9 +77,9 @@ def test_default_config_validation_uses_module_schema():
 
 def test_prepare_builds_request_and_rejects_unsupported_target():
     target = ScanTarget(asset_id=ASSET, project_id=uuid.uuid4(), asset_type=AssetType.CLOUD_ACCOUNT, target="123456789012")
-    nmap = registry.get("nmap-discovery")
+    greenbone = registry.get("greenbone-import")
     with pytest.raises(UnsupportedTarget):
-        nmap.prepare(uuid.uuid4(), target, {})
+        greenbone.prepare(uuid.uuid4(), target, {})
     prowler = registry.get("prowler")
     request = prowler.prepare(uuid.uuid4(), target, {"checks": "cis-level-2"})
     assert request.scanner_id == "prowler" and request.module is ScanModule.PUBLIC_CLOUD
@@ -104,9 +104,9 @@ def test_execution_request_rejects_shell_metacharacters_and_secrets():
 
 
 def test_planned_adapter_refuses_execution():
-    adapter = registry.get("zap-baseline")
+    adapter = registry.get("greenbone-import")  # still planned; accepts domain targets
     assert isinstance(adapter, PlannedAdapter)
-    result = adapter.run(uuid.uuid4(), mock_target(), {"mode": "passive"})
+    result = adapter.run(uuid.uuid4(), mock_target(), {})
     assert result.status is ExecutionStatus.ADAPTER_UNAVAILABLE
     assert result.error.category is ErrorCategory.ADAPTER_UNAVAILABLE
     assert result.findings == [] and result.summary.total == 0 and result.synthetic is False
@@ -167,7 +167,7 @@ def test_default_registry_capabilities():
         "greenbone-import", "prowler", "kubescape", "private-cloud-import", "mock",
     }
     assert registry.supported_modules() == set(ScanModule)
-    assert [c.scanner_id for c in registry.list_capabilities(implemented=True)] == ["mock"]
+    assert [c.scanner_id for c in registry.list_capabilities(implemented=True)] == ["mock", "nmap-discovery", "nuclei-api", "zap-baseline"]
     assert all(not c.implemented for c in registry.list_capabilities(implemented=False))
     assert [c.scanner_id for c in registry.list_capabilities(module=ScanModule.API)] == ["nuclei-api", "openapi-checks"]
     assert caps["greenbone-import"].execution_mode is ExecutionMode.IMPORT
@@ -178,9 +178,10 @@ def test_default_registry_capabilities():
 def test_seeded_profiles_report_unimplemented_adapters(client, admin_headers):
     profiles = client.get("/api/v1/scan-profiles", headers=admin_headers).json()
     assert len(profiles) == 6
-    assert all(p["adapter_implemented"] is False for p in profiles)
     assert all(registry.is_registered(p["scanner_adapter"]) for p in profiles)
-    assert all(not registry.is_implemented(p["scanner_adapter"]) for p in profiles)
+    implemented = {p["key"] for p in profiles if p["adapter_implemented"]}
+    assert implemented == {"network-discovery", "web-passive", "api-passive"}
+    assert all(registry.is_implemented(p["scanner_adapter"]) == (p["key"] in implemented) for p in profiles)
 
 
 def test_profiles_cannot_use_unknown_or_synthetic_adapters(db):
@@ -264,7 +265,8 @@ def test_fingerprint_is_deterministic_and_prefers_scanner_id():
     b = finding(scanner_finding_id="10021", location="https://x/a", title="Title v2 renamed")
     c = finding(scanner_finding_id="10021", location="https://x/b", title="Title v1")
     assert a.fingerprint == b.fingerprint != c.fingerprint
-    assert a.fingerprint == compute_fingerprint("mock", "10021", ASSET, "https://x/a", "ignored")
+    assert a.fingerprint == compute_finding_fingerprint(
+        asset_id=ASSET, scanner="mock", rule_id="10021", title="ignored", location="https://x/a")
     # Without a scanner id the title is the identity (case-insensitive).
     assert finding(title="Open Port").fingerprint == finding(title="open port").fingerprint
     assert finding(title="Open Port").fingerprint != finding(title="Open Port", asset_id=uuid.uuid4()).fingerprint

@@ -125,6 +125,7 @@ class MockAdapter(ScannerAdapter):
                 description=SYNTHETIC_PREFIX + "Deterministic test finding; no real vulnerability.",
                 severity=severity,
                 severity_source=source,
+                scanner_severity=str(item["severity"])[:32] if item.get("severity") not in (None, "") else None,
                 confidence=Confidence(item.get("confidence", "unknown")),
                 asset_id=request.target.asset_id,
                 location=item.get("location"),

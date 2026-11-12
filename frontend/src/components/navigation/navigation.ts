@@ -10,6 +10,7 @@ import {
   Network,
   Plug,
   Radar,
+  ScrollText,
   Settings,
   ShieldAlert,
   Smartphone,
@@ -43,6 +44,7 @@ export const navigationGroups: NavGroup[] = [
   {
     title: "Security Assessment",
     items: [
+      { key: "authorizations", label: "Authorizations", icon: ScrollText },
       { key: "scan-center", label: "Scan Center", icon: Radar },
       { key: "web-security", label: "Web Security", icon: Globe },
       { key: "api-security", label: "API Security", icon: Plug },

@@ -13,7 +13,7 @@ import re
 import uuid
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -232,11 +232,33 @@ def claim_next_job(db: Session, worker_id: str, *, lease_seconds: int = 900) -> 
     return transition(db, job, ScanStatus.RUNNING, worker_id=worker_id)
 
 
-def heartbeat(db: Session, job: ScanJob, worker_id: str, *, lease_seconds: int = 900) -> None:
-    """Extend the lease of a job this worker is still executing."""
-    if job.status is not ScanStatus.RUNNING or job.worker_id != worker_id:
-        raise ConflictError("Cannot heartbeat a job this worker does not own")
+def renew_lease(
+    db: Session, job_id: uuid.UUID, worker_id: str, *, lease_seconds: int = 900
+) -> bool:
+    """Extend the lease with one ownership-checked UPDATE. Returns False when
+    the job is not running under `worker_id` any more (recovered by another
+    worker, cancelled, or finished), in which case nothing is changed.
+
+    The ownership predicate is in the SQL itself, so two workers can never
+    both believe they hold the lease: the row's `worker_id` is the single
+    source of truth and the UPDATE is atomic."""
     now = utcnow()
-    job.heartbeat_at = now
-    job.lease_expires_at = now + timedelta(seconds=lease_seconds)
+    result = db.execute(
+        update(ScanJob)
+        .where(
+            ScanJob.id == job_id,
+            ScanJob.status == ScanStatus.RUNNING,
+            ScanJob.worker_id == worker_id,
+        )
+        .values(heartbeat_at=now, lease_expires_at=now + timedelta(seconds=lease_seconds))
+    )
     db.commit()
+    return result.rowcount == 1
+
+
+def heartbeat(db: Session, job: ScanJob, worker_id: str, *, lease_seconds: int = 900) -> None:
+    """ORM convenience over `renew_lease` for code that holds the job object.
+    Raises ConflictError when this worker does not own the job."""
+    if not renew_lease(db, job.id, worker_id, lease_seconds=lease_seconds):
+        raise ConflictError("Cannot heartbeat a job this worker does not own")
+    db.refresh(job)

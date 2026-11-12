@@ -1,8 +1,24 @@
 import type { FindingStatus, IntegrationStatus, ScanStatus } from "../../types";
 
-type BadgeStatus = ScanStatus | FindingStatus | IntegrationStatus;
+/** Project lifecycle labels (services/clients.ts `projectStatusLabel`). */
+export type ProjectStatusLabel = "Planning" | "Active" | "On hold" | "Archived";
+
+/** Authorization lifecycle as reported by the backend's `effective_status`. */
+export type AuthorizationStatusLabel = "Draft" | "Pending" | "Expired" | "Revoked";
+
+type BadgeStatus = ScanStatus | FindingStatus | IntegrationStatus | ProjectStatusLabel | AuthorizationStatusLabel;
 
 const styles: Record<BadgeStatus, string> = {
+  // Authorization lifecycle ("Active" shares the project style)
+  Draft: "bg-info/15 text-slate-300 ring-info/40",
+  Pending: "bg-primary/15 text-blue-300 ring-primary/40",
+  Expired: "bg-warning/15 text-amber-300 ring-warning/40",
+  Revoked: "bg-critical/15 text-red-300 ring-critical/40",
+  // Project lifecycle ("Completed" shares the scan style below)
+  Planning: "bg-info/15 text-slate-300 ring-info/40",
+  Active: "bg-success/15 text-emerald-300 ring-success/40",
+  "On hold": "bg-warning/15 text-amber-300 ring-warning/40",
+  Archived: "bg-info/15 text-slate-400 ring-info/40",
   // Scan lifecycle
   Queued: "bg-info/15 text-slate-300 ring-info/40",
   Running: "bg-primary/15 text-blue-300 ring-primary/40",
@@ -10,12 +26,17 @@ const styles: Record<BadgeStatus, string> = {
   Failed: "bg-critical/15 text-red-300 ring-critical/40",
   Cancelled: "bg-warning/15 text-amber-300 ring-warning/40",
   // Finding workflow
-  Open: "bg-critical/15 text-red-300 ring-critical/40",
-  "In Review": "bg-primary/15 text-blue-300 ring-primary/40",
+  New: "bg-critical/15 text-red-300 ring-critical/40",
   Confirmed: "bg-high/15 text-orange-300 ring-high/40",
-  "False Positive": "bg-info/15 text-slate-300 ring-info/40",
+  "In Progress": "bg-primary/15 text-blue-300 ring-primary/40",
   Resolved: "bg-success/15 text-emerald-300 ring-success/40",
+  "Accepted Risk": "bg-warning/15 text-amber-300 ring-warning/40",
+  "False Positive": "bg-info/15 text-slate-300 ring-info/40",
   // Integration state
+  Integrated: "bg-success/15 text-emerald-300 ring-success/40",
+  "In Development": "bg-primary/15 text-blue-300 ring-primary/40",
+  Planned: "bg-info/15 text-slate-300 ring-info/40",
+  "Import Support": "bg-secondary/15 text-cyan-300 ring-secondary/40",
   "Not configured": "bg-info/15 text-slate-300 ring-info/40",
   Preview: "bg-warning/15 text-amber-300 ring-warning/40",
   Connected: "bg-success/15 text-emerald-300 ring-success/40",

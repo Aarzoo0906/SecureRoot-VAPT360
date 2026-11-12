@@ -1,9 +1,10 @@
 """Test fixtures.
 
-Database: if TEST_DATABASE_URL is set, the suite migrates that database to
-head once per session and uses it; otherwise it falls back to DATABASE_URL.
-Either way every test runs inside one outer transaction that is rolled back,
-so no rows are left behind. Service code may call `session.commit()`: with
+Database: the suite requires TEST_DATABASE_URL, migrates that database to
+head once per session and uses it. There is deliberately NO fallback to
+DATABASE_URL: `tests/db_guard.py` refuses to start unless the configured URL
+is unmistakably a separate test database (Day 19 hardening). Every test runs
+inside one outer transaction that is rolled back, so no rows are left behind. Service code may call `session.commit()`: with
 `join_transaction_mode="create_savepoint"` those commits only release a
 SAVEPOINT inside the outer transaction.
 """
@@ -18,27 +19,35 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app.core.config import BACKEND_DIR, get_settings
-from app.db.session import engine as app_engine
 from app.db.session import get_db
 from app.main import app
 from app.models.enums import UserRole
 from app.services import auth_service
+from tests.db_guard import UnsafeTestDatabase, assert_safe_test_database
 
 STRONG_PASSWORD = "Correct-Horse-Battery-9"
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Fail fast, before any fixture connects, if the test database is unsafe."""
+    settings = get_settings()
+    try:
+        assert_safe_test_database(settings.test_database_url, settings.database_url)
+    except UnsafeTestDatabase as exc:
+        raise pytest.UsageError(str(exc)) from None
 
 
 @pytest.fixture(scope="session")
 def test_engine() -> Generator[Engine, None, None]:
     settings = get_settings()
-    if settings.test_database_url:
-        cfg = Config(str(BACKEND_DIR / "alembic.ini"))
-        cfg.set_main_option("sqlalchemy.url", settings.test_database_url.replace("%", "%%"))
-        command.upgrade(cfg, "head")
-        engine = create_engine(settings.test_database_url, pool_pre_ping=True)
-        yield engine
-        engine.dispose()
-    else:
-        yield app_engine
+    # Re-checked here as well: fixtures must never run against anything else.
+    url = assert_safe_test_database(settings.test_database_url, settings.database_url)
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+    command.upgrade(cfg, "head")
+    engine = create_engine(url, pool_pre_ping=True)
+    yield engine
+    engine.dispose()
 
 
 @pytest.fixture

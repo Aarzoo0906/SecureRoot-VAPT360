@@ -1,13 +1,45 @@
 # SecureRoot VAPT360 scan worker image.
 #
-# Deliberately contains no scanner binaries: today the only implemented
-# adapter is the synthetic mock. Real tools are added per adapter in later
-# milestones, each behind the SCANNER_EXECUTABLES allowlist.
+# Scanner binaries are added one per adapter, each usable only through the
+# SCANNER_EXECUTABLES allowlist set in docker-compose.yml. Today:
+#   * nmap (Debian package shipped with python:3.12-slim, currently 7.95) for the
+#     network-discovery adapter.
+#     Nmap is licensed under the Nmap Public Source License (NPSL); see
+#     backend/README.md "Nmap" for version and licence notes.
+#   * nuclei (ProjectDiscovery, MIT licence) for the nuclei-api adapter: one
+#     pinned release binary, verified against the SHA-256 published in the
+#     release's checksums file. No template download: only the vetted files in
+#     scanner-templates/nuclei are copied in, verified against their manifest
+#     and made read-only. See backend/README.md "Nuclei".
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
+
+# Nmap only; no recommends, apt lists cleaned in the same layer.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends nmap \
+    && rm -rf /var/lib/apt/lists/*
+
+# Pinned Nuclei release. The build fails if the archive does not match the
+# checksum; changing the version means changing both values deliberately.
+ARG NUCLEI_VERSION=3.11.1
+ARG NUCLEI_SHA256=ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6
+RUN python -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], '/tmp/nuclei.zip')" \
+        "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip" \
+    && echo "${NUCLEI_SHA256}  /tmp/nuclei.zip" | sha256sum -c - \
+    && python -m zipfile -e /tmp/nuclei.zip /tmp/nuclei-unpacked \
+    && install -o root -g root -m 0755 /tmp/nuclei-unpacked/nuclei /usr/local/bin/nuclei \
+    && rm -rf /tmp/nuclei.zip /tmp/nuclei-unpacked
+
+# Vetted templates only (nuclei-templates v10.5.1). Verified, then read-only.
+COPY scanner-templates/nuclei /opt/nuclei-templates
+RUN cd /opt/nuclei-templates \
+    && sha256sum -c MANIFEST.sha256 \
+    && test "$(find . -name '*.yaml' | wc -l)" = "$(wc -l < MANIFEST.sha256)" \
+    && chown -R root:root /opt/nuclei-templates \
+    && chmod -R a-w,a+rX /opt/nuclei-templates
 
 # Non-root user with no shell and no home writable outside /tmp.
 RUN groupadd --system vapt && useradd --system --gid vapt --no-create-home --shell /usr/sbin/nologin vapt

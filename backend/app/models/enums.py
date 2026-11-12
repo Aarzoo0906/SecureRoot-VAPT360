@@ -24,7 +24,8 @@ class ProjectStatus(str, enum.Enum):
 
 
 class AssetType(str, enum.Enum):
-    # Roadmap categories registrable through the API (Day 6):
+    # Roadmap categories registrable through the API (Day 6; web_application
+    # added on Day 12 for the ZAP baseline adapter):
     DOMAIN = "domain"                  # DOMAIN
     IP_ADDRESS = "ip_address"          # IP_ADDRESS
     NETWORK_RANGE = "network_range"    # CIDR
@@ -47,6 +48,7 @@ REGISTRABLE_ASSET_TYPES: frozenset[AssetType] = frozenset(
         AssetType.API,
         AssetType.MOBILE_APPLICATION,
         AssetType.CLOUD_ACCOUNT,
+        AssetType.WEB_APPLICATION,
     }
 )
 
@@ -91,12 +93,24 @@ class Severity(str, enum.Enum):
     INFORMATIONAL = "informational"
 
 
-class FindingStatus(str, enum.Enum):
-    OPEN = "open"
-    IN_REVIEW = "in_review"
+class Confidence(str, enum.Enum):
+    """How sure the scanner is. Stored with a finding; an analyst's verdict
+    is the finding's status, not this."""
+
     CONFIRMED = "confirmed"
-    FALSE_POSITIVE = "false_positive"
+    FIRM = "firm"
+    TENTATIVE = "tentative"
+    UNKNOWN = "unknown"
+
+
+class FindingStatus(str, enum.Enum):
+    # "open" is what the UI calls New: reported by a scanner, not triaged.
+    OPEN = "open"
+    CONFIRMED = "confirmed"
+    IN_PROGRESS = "in_progress"
     RESOLVED = "resolved"
+    ACCEPTED_RISK = "accepted_risk"
+    FALSE_POSITIVE = "false_positive"
 
 
 def db_enum(enum_cls: type[enum.Enum], name: str) -> Enum:

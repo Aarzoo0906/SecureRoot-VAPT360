@@ -62,6 +62,7 @@ class Asset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     findings: Mapped[list["Finding"]] = relationship(
         back_populates="asset",
         foreign_keys="Finding.asset_id",
+        primaryjoin="Asset.id == Finding.asset_id",
         cascade="all, delete-orphan",
         passive_deletes=True,
     )

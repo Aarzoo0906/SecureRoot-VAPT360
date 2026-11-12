@@ -66,12 +66,12 @@ def list_scope_entries(
 def remove_scope_entry(
     authorization_id: uuid.UUID,
     entry_id: uuid.UUID,
-    _: User = Depends(require_admin),
+    current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Response:
     """Invalidates the current approval."""
     try:
-        scope_service.remove_scope_entry(db, authorization_id, entry_id)
+        scope_service.remove_scope_entry(db, authorization_id, entry_id, current_user)
     except (NotFoundError, ConflictError) as exc:
         raise _http(exc) from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)
