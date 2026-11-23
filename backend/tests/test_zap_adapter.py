@@ -16,7 +16,7 @@ from app.models.enums import AssetType, ScanStatus, ScopeDecision, Severity
 from app.models.finding import Finding
 from app.models.scan_profile import ScanProfile
 from app.scanners import ErrorCategory, ExecutionStatus, InvalidConfiguration, UnsupportedTarget, registry
-from app.scanners.errors import AdapterUnavailable, OutputParsingFailure, ScannerExecutionFailure
+from app.scanners.errors import AdapterUnavailable, ExecutionTimeout, OutputParsingFailure, ScannerExecutionFailure
 from app.scanners.schemas import ScanTarget
 from app.scanners.web.zap_baseline import ZapBaselineAdapter, ZapBaselineConfig
 from app.scanners.web.zap_client import MAX_RESPONSE_BYTES, ZapClient
@@ -53,7 +53,7 @@ class FakeZap:
         self.fail, self.fail_at = fail, fail_at
         self.calls: list[tuple[str, str, str, dict]] = []
 
-    def call(self, component, kind, name, **params):
+    def call(self, component, kind, name, /, **params):
         self.calls.append((component, kind, name, params))
         if self.fail is not None and (self.fail_at is None or self.fail_at == (component, name)):
             raise self.fail
@@ -173,14 +173,14 @@ def test_successful_baseline_run_calls_only_passive_components():
     assert components == {"core", "context", "pscan", "spider", "alert"}
     assert "ascan" not in components and "script" not in components
     names = fake.names()
-    assert names[:2] == ["core/version", "context/newContext"]
+    assert names[:3] == ["core/version", "core/newSession", "context/newContext"]   # fresh session per job
     include = next(p for c, _, n, p in fake.calls if n == "includeInContext")
     assert include["regex"] == r"^https://shop\.example\.com(/.*)?$"
     scan = next(p for c, _, n, p in fake.calls if n == "scan")
     assert scan == {"url": f"{ORIGIN}/app", "contextName": f"vapt360-{JOB}", "subtreeOnly": "true"}
     depth = next(p for c, _, n, p in fake.calls if n == "setOptionMaxDepth")
     assert depth == {"Integer": "2"} or depth == {"Integer": 2}
-    assert names[-2:] == ["alert/deleteAlerts", "context/removeContext"]  # cleanup always last
+    assert names[-2:] == ["context/removeContext", "core/newSession"]  # cleanup always last: daemon reset
     assert [f.scanner_finding_id for f in r.findings] == ["10038", "10021"]
     assert r.metadata["urls_found"] == 3 and r.metadata["alerts_total"] == 2 and r.metadata["alerts_kept"] == 2
     assert r.summary.by_severity[Severity.MEDIUM] == 1 and r.summary.by_severity[Severity.LOW] == 1
@@ -217,7 +217,7 @@ def test_spider_timeout_stops_spider_and_cleans_up(monkeypatch):
     r = a.run(JOB, target(), {"max_duration_minutes": 5})
     assert r.status is ExecutionStatus.TIMED_OUT and "spider" in r.error.detail
     names = fake.names()
-    assert "spider/stop" in names and names[-2:] == ["alert/deleteAlerts", "context/removeContext"]
+    assert "spider/stop" in names and names[-2:] == ["context/removeContext", "core/newSession"]
 
 
 def test_passive_scan_timeout(monkeypatch):
@@ -231,7 +231,7 @@ def test_passive_scan_timeout(monkeypatch):
 
 def test_cleanup_failure_does_not_mask_result():
     class Flaky(FakeZap):
-        def call(self, component, kind, name, **params):
+        def call(self, component, kind, name, /, **params):
             if name in ("deleteAlerts", "removeContext"):
                 raise ScannerExecutionFailure("cleanup boom")
             return super().call(component, kind, name, **params)
@@ -531,3 +531,119 @@ def test_client_classifies_refused_connection_as_unavailable(monkeypatch):
     with pytest.raises(AdapterUnavailable, match="unreachable"):
         ZapClient("http://zap:8080", KEY).call("core", "view", "version")
     redaction.clear_registered_secrets()
+
+
+# --------------------------------------------------------------------------
+# Final sprint Day 1: per-job isolation in the shared daemon
+# --------------------------------------------------------------------------
+def test_each_job_runs_in_its_own_fresh_session_and_resets_the_daemon():
+    fake = FakeZap()
+    adapter(fake).run(JOB, target(), {})
+    new_sessions = [p for c, _, n, p in fake.calls if (c, n) == ("core", "newSession")]
+    assert new_sessions[0] == {"name": f"vapt360-{JOB}", "overwrite": "true"}      # before any request
+    assert new_sessions[-1] == {"name": "vapt360-idle", "overwrite": "true"}        # nothing survives the job
+    assert "alert/deleteAlerts" not in fake.names()                                 # isolation, not clean-up-by-origin
+
+
+def test_jobs_are_serialized_through_the_lock():
+    import threading
+    import time as _time
+    order, active, overlap = [], [0], []
+    gate = threading.Lock()
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def lock(deadline):
+        with gate:
+            active[0] += 1
+            overlap.append(active[0])
+            yield
+            active[0] -= 1
+
+    class SlowZap(FakeZap):
+        def call(self, component, kind, name, /, **params):
+            if (component, name) == ("core", "newSession") and params.get("name", "").startswith("vapt360-") and params["name"] != "vapt360-idle":
+                order.append(params["name"]); _time.sleep(0.05)
+            return super().call(component, kind, name, **params)
+
+    jobs = [uuid.uuid4() for _ in range(3)]
+    threads = [threading.Thread(target=lambda j=j: ZapBaselineAdapter(SlowZap(), poll_interval_seconds=0, lock=lock).run(j, target(), {}))
+               for j in jobs]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert len(order) == 3 and max(overlap) == 1                                    # never two jobs in the daemon at once
+
+
+def test_lock_is_held_for_the_whole_job_and_released_on_failure():
+    events = []
+    from contextlib import contextmanager
+
+    @contextmanager
+    def lock(deadline):
+        events.append("acquire")
+        try:
+            yield
+        finally:
+            events.append("release")
+
+    fake = FakeZap(fail=ScannerExecutionFailure("ZAP API returned HTTP 500"), fail_at=("spider", "scan"))
+    r = ZapBaselineAdapter(fake, poll_interval_seconds=0, lock=lock).run(JOB, target(), {})
+    assert r.status.value == "execution_failed" and events == ["acquire", "release"]
+    assert fake.names()[-1] == "core/newSession"                                    # daemon still reset
+
+
+def test_postgres_lock_serializes_across_connections(test_engine):
+    """The real advisory lock: a second holder must wait, then gets it."""
+    import threading
+    import time as _time
+    from app.scanners.web.zap_baseline import postgres_zap_lock
+    first_in = threading.Event(); release_first = threading.Event(); second_got = []
+
+    def first():
+        with postgres_zap_lock(_time.monotonic() + 30, poll_seconds=0.05):
+            first_in.set(); release_first.wait(5)
+
+    def second():
+        first_in.wait(5)
+        t0 = _time.monotonic()
+        with postgres_zap_lock(_time.monotonic() + 30, poll_seconds=0.05):
+            second_got.append(_time.monotonic() - t0)
+
+    a, b = threading.Thread(target=first), threading.Thread(target=second)
+    a.start(); b.start()
+    first_in.wait(5); _time.sleep(0.4); release_first.set()
+    a.join(10); b.join(10)
+    assert second_got and second_got[0] >= 0.3                                      # it had to wait for the first job
+
+
+def test_postgres_lock_wait_is_bounded(test_engine):
+    import threading
+    import time as _time
+    from app.scanners.web.zap_baseline import postgres_zap_lock
+    held = threading.Event(); done = threading.Event()
+
+    def holder():
+        with postgres_zap_lock(_time.monotonic() + 30, poll_seconds=0.05):
+            held.set(); done.wait(5)
+    t = threading.Thread(target=holder); t.start(); held.wait(5)
+    try:
+        with pytest.raises(ExecutionTimeout, match="busy"):
+            with postgres_zap_lock(_time.monotonic() + 0.3, poll_seconds=0.05):
+                pass
+    finally:
+        done.set(); t.join(10)
+
+
+def test_spider_never_posts_forms_and_option_precedes_the_scan():
+    """Day 2 live-lab finding: ZAP's spider posts forms by default. Every job
+    disables it before the spider starts, so a passive baseline submits no data."""
+    fake = FakeZap(alerts=[alert()])
+    r = adapter(fake).run(JOB, target(), {"max_depth": 2, "spider_max_children": 5, "spider_max_minutes": 1})
+    assert r.status is ExecutionStatus.SUCCEEDED, r.error
+    names = fake.names()
+    post = [p for c, _, n, p in fake.calls if n == "setOptionPostForm"]
+    assert post == [{"Boolean": "false"}]
+    assert names.index("spider/setOptionPostForm") < names.index("spider/scan")

@@ -6,12 +6,19 @@
  * Nothing here touches the network: no DNS, no HTTP, no scanning. The
  * backend re-validates everything and is the only authority for scope.
  */
-import type { Asset, AssetAttributes, AssetCreate, AssetType, AssetUpdate, DecisionReason } from "../services/assets";
+import type { Asset, AssetAttributes, AssetCreate, AssetType, AssetUpdate, DecisionReason, RetiredAssetType } from "../services/assets";
+
+/** Retired cloud types: displayable for historical rows, never registrable or editable. */
+export const isRetiredAssetType = (type: AssetType): type is RetiredAssetType => type === "cloud_account" || type === "kubernetes_cluster";
 
 export const assetTypeLabel: Record<AssetType, string> = {
   domain: "Domain", ip_address: "IP address", network_range: "Network range", web_application: "Web application",
-  api: "API", mobile_application: "Mobile application", cloud_account: "Cloud account",
+  api: "API", mobile_application: "Mobile application",
+  // Retired types: display-only fallback for historical rows the API may still return.
+  cloud_account: "Cloud account (retired)", kubernetes_cluster: "Kubernetes cluster (retired)",
 };
+
+const RETIRED_TARGET = { label: "Target", placeholder: "", hint: "Retired asset type; kept for history only and cannot be registered or edited." };
 
 /** What the target field means per type (shown as label/placeholder/hint). */
 export const targetSpec: Record<AssetType, { label: string; placeholder: string; hint: string }> = {
@@ -21,10 +28,10 @@ export const targetSpec: Record<AssetType, { label: string; placeholder: string;
   web_application: { label: "Application URL", placeholder: "https://shop.example.com/app", hint: "http(s) URL with a host; no credentials or fragment." },
   api: { label: "API base URL", placeholder: "https://api.example.com/v2", hint: "http(s) URL with a host; no credentials or fragment." },
   mobile_application: { label: "Application id", placeholder: "com.example.app", hint: "Reverse-DNS package / bundle id." },
-  cloud_account: { label: "Account id", placeholder: "123456789012", hint: "AWS: 12 digits · Azure: subscription GUID · GCP: project id." },
+  cloud_account: RETIRED_TARGET,
+  kubernetes_cluster: RETIRED_TARGET,
 };
 
-export const CLOUD_PROVIDERS = ["aws", "azure", "gcp"] as const;
 export const MOBILE_PLATFORMS = ["android", "ios"] as const;
 
 /** Attribute fields the form shows per type (the backend's per-type keys). */
@@ -37,20 +44,14 @@ export const attributeFields: Record<AssetType, AttributeField[]> = {
     { key: "file_name", label: "Build file name", placeholder: "app-release.apk", hint: "Optional; plain name ending in .apk or .ipa." },
     { key: "version", label: "Version", placeholder: "1.4.2", hint: "Optional." },
   ],
-  cloud_account: [
-    { key: "provider", label: "Provider", required: true, choices: CLOUD_PROVIDERS },
-    { key: "region", label: "Region", placeholder: "ap-south-1", hint: "Optional." },
-  ],
+  // Retired types have no form fields; stored attributes are preserved untouched.
+  cloud_account: [], kubernetes_cluster: [],
 };
 
 // ---------------------------------------------------------------- validators (mirror schemas/asset.py)
 const HOST_LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
 const ANDROID_ID = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
 const SAFE_FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.(apk|ipa)$/;
-const AWS_ACCOUNT = /^\d{12}$/;
-const AZURE_SUBSCRIPTION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const GCP_PROJECT = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
-const CLOUD_REGION = /^[a-z0-9-]{2,40}$/;
 const VERSION = /^[A-Za-z0-9._+-]{1,50}$/;
 const ATTR_KEY = /^[a-z][a-z0-9_]*$/;
 const SECRET_KEY_MARKERS = ["secret", "password", "passwd", "token", "credential", "private", "apikey", "api_key"];
@@ -153,17 +154,10 @@ export function validateMobileId(value: string): string | null {
   return ANDROID_ID.test(v) && v.length <= 255 ? null : "Mobile application id must be a reverse-DNS id (e.g. com.example.app).";
 }
 
-export function validateCloudAccount(value: string, provider: string): string | null {
-  const v = value.trim();
-  switch (provider) {
-    case "aws": return AWS_ACCOUNT.test(v) ? null : "AWS account id must be 12 digits.";
-    case "azure": return AZURE_SUBSCRIPTION.test(v.toLowerCase()) ? null : "Azure subscription id must be a GUID.";
-    case "gcp": return GCP_PROJECT.test(v) ? null : "GCP project id must be 6–30 lowercase letters, digits or hyphens.";
-    default: return "Choose the cloud provider first.";
-  }
-}
+export const RETIRED_ASSET_TYPE_ERROR = "This asset type is retired. VAPT360 covers web application, API, mobile application and network security only.";
 
-export function validateTarget(type: AssetType, target: string, attributes: Record<string, string>): string | null {
+export function validateTarget(type: AssetType, target: string): string | null {
+  if (isRetiredAssetType(type)) return RETIRED_ASSET_TYPE_ERROR;
   if (!target.trim()) return `${targetSpec[type].label} is required.`;
   if (target.trim().length > 500) return "Target must be at most 500 characters.";
   switch (type) {
@@ -173,7 +167,6 @@ export function validateTarget(type: AssetType, target: string, attributes: Reco
     case "web_application": return validateHttpUrl(target, "Application URL");
     case "api": return validateHttpUrl(target, "API base URL");
     case "mobile_application": return validateMobileId(target);
-    case "cloud_account": return validateCloudAccount(target, attributes.provider ?? "");
   }
 }
 
@@ -188,7 +181,6 @@ export function validateAttributes(type: AssetType, attributes: Record<string, s
     else if (field.key === "spec_url") { const e = validateHttpUrl(value, "Spec URL"); if (e) errors[field.key] = e; }
     else if (field.key === "file_name" && !SAFE_FILE_NAME.test(value)) errors[field.key] = "Build file name must be a plain name ending in .apk or .ipa (no path).";
     else if (field.key === "version" && !VERSION.test(value)) errors[field.key] = "Version contains invalid characters.";
-    else if (field.key === "region" && !CLOUD_REGION.test(value)) errors[field.key] = "Region is not a valid region name.";
     if (value.length > 500) errors[field.key] = `${field.label} must be at most 500 characters.`;
   }
   return errors;
@@ -233,7 +225,7 @@ export function validateAssetForm(values: AssetFormValues): AssetFormErrors {
   const name = values.name.trim();
   if (!name) errors.name = "Asset name is required.";
   else if (name.length > ASSET_LIMITS.name) errors.name = `Asset name must be at most ${ASSET_LIMITS.name} characters.`;
-  const target = validateTarget(values.asset_type, values.target, values.attributes);
+  const target = validateTarget(values.asset_type, values.target);
   if (target) errors.target = target;
   if (values.description.length > ASSET_LIMITS.description) errors.description = `Description must be at most ${ASSET_LIMITS.description.toLocaleString()} characters.`;
   const attrs = validateAttributes(values.asset_type, values.attributes);
@@ -255,6 +247,7 @@ export function attributesFromForm(type: AssetType, form: Record<string, string>
 }
 
 export function toAssetCreateBody(values: AssetFormValues): AssetCreate {
+  if (isRetiredAssetType(values.asset_type)) throw new Error(RETIRED_ASSET_TYPE_ERROR);
   const body: AssetCreate = { name: values.name.trim(), asset_type: values.asset_type, target: values.target.trim() };
   const description = values.description.trim();
   if (description) body.description = description;
@@ -300,6 +293,7 @@ export const decisionLabel: Record<DecisionReason, string> = {
   asset_excluded: "Excluded from scope",
   not_in_scope: "Not included in approved scope",
   asset_type_unsupported: "Asset type not supported by this module",
+  target_overlaps_exclusion: "Address overlaps an excluded IP or range",
 };
 
 /** Messages by status for asset mutations; 409 is duplicate target on create/update and history on delete. */

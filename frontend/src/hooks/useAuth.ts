@@ -9,7 +9,8 @@ export interface AuthContextValue {
   /** Set when the session was ended by the backend (expired or revoked token). */
   sessionMessage: string | null;
   login: (email: string, password: string) => Promise<void>;
-  logout: () => void;
+  /** POST /auth/logout, then clear local state (never rejects). */
+  logout: () => Promise<void>;
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null);

@@ -1,0 +1,3 @@
+# Built APKs stay out of the repository (build.sh writes them to out/).
+out/
+*.apk

@@ -17,6 +17,7 @@ class UserResponse(BaseModel):
     full_name: str
     role: UserRole
     is_active: bool
+    organization_id: uuid.UUID | None = None   # None only for a platform super admin
     created_at: datetime
 
 

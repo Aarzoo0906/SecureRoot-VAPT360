@@ -67,11 +67,11 @@ def test_list_profiles(client, analyst_headers):
     r = client.get(PROFILES, headers=analyst_headers)
     assert r.status_code == 200, r.text
     profiles = r.json()
-    assert {p["module"] for p in profiles} == {"web", "api", "mobile", "network", "public_cloud", "private_cloud"}
-    # Implemented so far: Nmap (network), ZAP baseline (web), Nuclei (api).
+    # Exactly the four product categories (cloud retired 2026-11-23).
+    assert {p["module"] for p in profiles} == {"web", "api", "mobile", "network"}
     assert {p["key"]: p["adapter_implemented"] for p in profiles} == {
-        "web-passive": True, "api-passive": True, "mobile-static": False,
-        "network-discovery": True, "public-cloud-cis-l1": False, "private-cloud-cis": False,
+        "web-passive": True, "api-passive": True, "api-openapi-checks": True, "mobile-static": True,
+        "network-discovery": True,
     }
     assert all(p["is_enabled"] for p in profiles)
     assert client.get(PROFILES).status_code == 401
@@ -110,9 +110,9 @@ def test_disabled_profile_hidden_and_rejected(client, db, web_profile, approved_
         (ScanModule.WEB, {"binary_path": "/usr/bin/zap"}, "binary_path"),
         (ScanModule.NETWORK, {"port_set": "1-65535"}, "port_set"),
         (ScanModule.NETWORK, {"timing": "insane"}, "timing"),
-        (ScanModule.PUBLIC_CLOUD, {"regions": ["us-east-1; rm -rf /"]}, "identifiers"),
-        (ScanModule.PUBLIC_CLOUD, {"regions": "us-east-1"}, "regions"),
-        (ScanModule.PRIVATE_CLOUD, {"namespaces": [{"name": "kube-system"}]}, "identifiers"),
+        (ScanModule.NETWORK, {"ports": ["22; rm -rf /"]}, "scalar"),
+        (ScanModule.PUBLIC_CLOUD, {}, "no longer supported"),     # retired module
+        (ScanModule.PRIVATE_CLOUD, {}, "no longer supported"),
         (ScanModule.MOBILE, {"analysis": "dynamic"}, "analysis"),
         (ScanModule.API, {"extra": {"nested": True}}, "nested"),
         (ScanModule.API, "not-an-object", "object"),
@@ -127,7 +127,7 @@ def test_invalid_configuration_rejected(module, config, message):
 @pytest.mark.parametrize("key", ["aws_secret_access_key", "password", "api_token", "PRIVATE_KEY", "credentials"])
 def test_secret_like_configuration_rejected(key):
     with pytest.raises(ValueError) as exc:
-        validate_profile_config(ScanModule.PUBLIC_CLOUD, {key: "AKIA..."})
+        validate_profile_config(ScanModule.NETWORK, {key: "AKIA..."})
     assert "credentials" in str(exc.value)
 
 
@@ -378,10 +378,15 @@ def test_cancellation_rules(client, db, job, admin, analyst, analyst_headers, ad
     assert client.post(f"{JOBS}/{job.id}/cancel", headers=admin_headers).status_code == 409
 
 
-def test_running_job_cannot_be_cancelled_over_http(client, db, job, admin_headers):
+def test_running_job_cancel_is_recorded_as_a_request(client, db, job, admin_headers):
+    """Final sprint Day 1: cancelling a RUNNING job no longer refuses (409);
+    it records a request that the owning worker honours. Finished jobs still 409."""
     scan_job_service.transition(db, job, ScanStatus.RUNNING, worker_id="w")
     r = client.post(f"{JOBS}/{job.id}/cancel", headers=admin_headers)
-    assert r.status_code == 409 and "queued" in r.json()["detail"]
+    assert r.status_code == 200 and r.json()["status"] == "running" and r.json()["cancel_requested_at"]
+    scan_job_service.transition(db, job, ScanStatus.COMPLETED)
+    done = client.post(f"{JOBS}/{job.id}/cancel", headers=admin_headers)
+    assert done.status_code == 409 and "queued or running" in done.json()["detail"]
 
 
 def test_requester_can_cancel_own_job(client, db, project_a, approved_asset, network_profile, analyst, analyst_headers):

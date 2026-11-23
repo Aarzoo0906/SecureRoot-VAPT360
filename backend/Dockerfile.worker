@@ -51,6 +51,9 @@ COPY app ./app
 COPY alembic ./alembic
 COPY alembic.ini ./
 
+# Secret keys are read from mounted files (ZAP_API_KEY_FILE / MOBSF_API_KEY_FILE).
+# rotate_zap_key.py refuses to activate a worker image without this label.
+LABEL org.secureroot.vapt360.keyfile-support="1"
 USER vapt
 # Settings come from the environment (compose env_file); nothing is baked in.
 CMD ["python", "-m", "app.workers.scan_worker"]

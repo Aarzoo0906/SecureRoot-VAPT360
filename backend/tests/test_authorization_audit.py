@@ -18,6 +18,7 @@ from app.services import authorization_service, scope_service
 from app.services.exceptions import ConflictError, ValidationFailed
 from tests.conftest import authorization_body
 from tests.db_guard import UnsafeTestDatabase, assert_safe_test_database, describe_url
+from tests.conftest import default_org_id
 
 AUTHS = "/api/v1/authorizations"
 SECRET_WORDS = ("password", "secret", "token", "Bearer")
@@ -182,11 +183,12 @@ def committed_fixture(test_engine):
     marker = f"lock19-{uuid.uuid4().hex[:8]}"
     ids: dict = {}
     with Session(test_engine) as s:
-        client_row = Client(name=marker); s.add(client_row); s.flush()
+        client_row = Client(name=marker, organization_id=default_org_id(s)); s.add(client_row); s.flush()
         project = Project(client_id=client_row.id, name=marker); s.add(project); s.flush()
         a1 = Asset(project_id=project.id, name="a1", asset_type=AssetType.DOMAIN, target=f"a1-{marker}.example.com")
         a2 = Asset(project_id=project.id, name="a2", asset_type=AssetType.DOMAIN, target=f"a2-{marker}.example.com")
-        user = User(email=f"{marker}@example.com", full_name="Lock Admin", password_hash="x", role=UserRole.ADMIN, is_active=True)
+        user = User(email=f"{marker}@example.com", full_name="Lock Admin", password_hash="x", role=UserRole.ADMIN, is_active=True,
+                    organization_id=default_org_id(s))
         s.add_all([a1, a2, user]); s.flush()
         auth = authorization_service.create_authorization(s, project.id, AuthorizationCreate(**authorization_body(reference=marker)), user)
         scope_service.add_scope_entry(s, auth.id, include(a1), user)
@@ -196,6 +198,7 @@ def committed_fixture(test_engine):
         yield ids
     finally:
         with test_engine.begin() as conn:
+            conn.execute(text("SET LOCAL app.audit_maintenance = 'on'"))   # test-only cleanup (append-only trigger)
             conn.execute(text("DELETE FROM audit_events WHERE project_id = :p"), {"p": ids["project"]})
             conn.execute(text("DELETE FROM projects WHERE id = :p"), {"p": ids["project"]})   # cascades authorizations/scope/approvals/assets
             conn.execute(text("DELETE FROM clients WHERE id = :c"), {"c": ids["client"]})

@@ -17,13 +17,23 @@ class ErrorCategory(str, enum.Enum):
     OUTPUT_PARSING_FAILURE = "output_parsing_failure"
     INVALID_SCANNER_OUTPUT = "invalid_scanner_output"
     UNSUPPORTED_SCANNER_VERSION = "unsupported_scanner_version"
+    # Operational readiness: the worker was asked to stop (SIGTERM/SIGINT)
+    # while the scanner ran; the process tree was stopped, no result kept.
+    EXECUTION_INTERRUPTED = "execution_interrupted"
+    # The scanner ran but no target answered, or the name did not resolve.
+    TARGET_UNREACHABLE = "target_unreachable"
 
 
 MAX_DETAIL_LENGTH = 300
 
 
 def safe_detail(message: str) -> str:
-    """One line, bounded, whitespace-collapsed."""
+    """One line, bounded, whitespace-collapsed and secret-redacted. Adapters
+    must not put credentials in errors; Day 27 makes that enforced here
+    instead of trusted (redaction happens before truncation)."""
+    from app.workers.redaction import redact_text  # local: keep this module dependency-free at import
+
+    message = redact_text(message) or ""
     first = message.strip().splitlines()[0] if message.strip() else "adapter error"
     return " ".join(first.split())[:MAX_DETAIL_LENGTH]
 
@@ -75,3 +85,13 @@ class InvalidScannerOutput(AdapterError):
 
 class UnsupportedScannerVersion(AdapterError):
     category = ErrorCategory.UNSUPPORTED_SCANNER_VERSION
+
+
+class ExecutionInterrupted(AdapterError):
+    """The worker is shutting down; the scanner was stopped before it finished."""
+    category = ErrorCategory.EXECUTION_INTERRUPTED
+
+
+class TargetUnreachable(AdapterError):
+    """Nothing answered (or the name did not resolve): never a clean result."""
+    category = ErrorCategory.TARGET_UNREACHABLE

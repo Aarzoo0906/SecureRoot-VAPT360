@@ -16,8 +16,8 @@ api                 Absolute http(s) URL. HTTP is permitted because internal
                     lab targets often lack TLS; HTTPS is preferred. No
                     userinfo or fragment.
 mobile_application  Reverse-DNS application id (`com.example.app`).
-cloud_account       Provider-specific account id (AWS 12 digits, Azure
-                    subscription GUID, GCP project id).
+(cloud_account and kubernetes_cluster were retired with the cloud categories
+on 2026-11-23; historical rows still load but cannot be created or edited.)
 
 Attributes
 ----------
@@ -26,7 +26,6 @@ suggesting credentials are rejected. Per-type keys:
 api                 spec_url (http(s) URL), optional
 mobile_application  platform (android|ios) required; file_name (safe
                     `name.apk`/`name.ipa`, no path) and version optional
-cloud_account       provider (aws|azure|gcp) required; region optional
 """
 import ipaddress
 import json
@@ -45,16 +44,11 @@ MAX_ATTRIBUTE_VALUE_LENGTH = 500
 MAX_ATTRIBUTES_BYTES = 4096
 SECRET_KEY_MARKERS = ("secret", "password", "passwd", "token", "credential", "private", "apikey", "api_key")
 
-CLOUD_PROVIDERS = ("aws", "azure", "gcp")
 MOBILE_PLATFORMS = ("android", "ios")
 
 _HOST_LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 _ANDROID_ID = re.compile(r"^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$")
 _SAFE_FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.(apk|ipa)$")
-_AWS_ACCOUNT = re.compile(r"^\d{12}$")
-_AZURE_SUBSCRIPTION = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-_GCP_PROJECT = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
-_CLOUD_REGION = re.compile(r"^[a-z0-9-]{2,40}$")
 _VERSION = re.compile(r"^[A-Za-z0-9._+-]{1,50}$")
 
 
@@ -125,23 +119,6 @@ def _mobile_id(value: str) -> str:
     return value
 
 
-def _cloud_account(value: str, provider: str | None) -> str:
-    value = value.strip()
-    rules = {
-        "aws": (_AWS_ACCOUNT, "AWS account id must be 12 digits"),
-        "azure": (_AZURE_SUBSCRIPTION, "Azure subscription id must be a GUID"),
-        "gcp": (_GCP_PROJECT, "GCP project id must be 6-30 lowercase letters, digits or hyphens"),
-    }
-    if provider not in rules:
-        raise ValueError(f"attributes.provider is required and must be one of {', '.join(CLOUD_PROVIDERS)}")
-    pattern, message = rules[provider]
-    if provider == "azure":
-        value = value.lower()
-    if not pattern.match(value):
-        raise ValueError(message)
-    return value
-
-
 # --- attribute validators -----------------------------------------------------
 
 
@@ -206,13 +183,8 @@ def validate_target_and_attributes(
         )
         _optional_pattern(attributes, "version", _VERSION, "attributes.version contains invalid characters")
         return _mobile_id(target), attributes
-    if asset_type is AssetType.CLOUD_ACCOUNT:
-        provider = _require_choice(attributes, "provider", CLOUD_PROVIDERS)
-        _optional_pattern(attributes, "region", _CLOUD_REGION, "attributes.region is not a valid region name")
-        return _cloud_account(target, provider), attributes
-
     raise ValueError(
-        f"asset_type '{asset_type.value}' cannot be registered yet; allowed: "
+        f"asset_type '{asset_type.value}' cannot be registered; allowed: "
         + ", ".join(sorted(t.value for t in REGISTRABLE_ASSET_TYPES))
     )
 

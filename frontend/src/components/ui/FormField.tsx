@@ -44,7 +44,7 @@ export function FormField({ label, children, hint, error, required = false, hide
       </label>
       {children({ id, "aria-describedby": describedBy, "aria-invalid": error ? true : undefined, required })}
       {hint && !error && <p id={hintId} className="text-[11px] text-text-dim">{hint}</p>}
-      {error && <p id={errorId} role="alert" className="text-[11px] text-red-300">{error}</p>}
+      {error && <p id={errorId} role="alert" className="text-[11px] text-critical-fg">{error}</p>}
     </div>
   );
 }

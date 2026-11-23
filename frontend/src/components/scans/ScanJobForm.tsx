@@ -10,7 +10,7 @@
  * form shows. A queued job executes only if a worker process is running.
  */
 import { AlertTriangle, CheckCircle2, ShieldAlert, ShieldCheck } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useProject } from "../../hooks/useProject";
 import { useResource } from "../../hooks/useResource";
 import { useToast } from "../../hooks/useToast";
@@ -19,6 +19,7 @@ import { MAX_ASSET_PAGE, getAssetAuthorizationStatus, listProjectAssets, type As
 import { createScanJob, type ScanJob } from "../../services/scanJobs";
 import { listScanProfiles, type ScanProfile } from "../../services/scanProfiles";
 import { assetTypeLabel, decisionLabel } from "../../utils/assets";
+import { runExclusive } from "../../utils/exclusive";
 import { configSummary, moduleLabel, profilesForAsset, scanJobErrorMessage } from "../../utils/scans";
 import { Button } from "../ui/Button";
 import { Drawer } from "../ui/Drawer";
@@ -41,6 +42,8 @@ export function ScanJobForm({ onClose, onQueued, onOpenProjects, initialAssetId 
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Synchronous re-entry guard: two clicks in one tick both see the stale `busy` state.
+  const inFlight = useRef(false);
 
   const assets = useResource(`assets:${projectId ?? ""}`, (signal) => listProjectAssets(projectId ?? "", { limit: MAX_ASSET_PAGE }, signal), { enabled: projectId !== null });
   const profiles = useResource("scan-profiles", (signal) => listScanProfiles({}, signal));
@@ -59,21 +62,23 @@ export function ScanJobForm({ onClose, onQueued, onOpenProjects, initialAssetId 
   const pickAsset = (id: string) => { setAssetId(id); setProfileId(""); setConfirmed(false); setError(null); };
   const pickProfile = (id: string) => { setProfileId(id); setConfirmed(false); setError(null); };
 
-  const submit = async () => {
+  const submit = () => {
     if (!projectId || !asset || !profile || !confirmed || busy) return;
-    setBusy(true); setError(null);
-    try {
-      const job = await createScanJob(projectId, { asset_id: asset.id, profile_id: profile.id });
-      toast.success(`Scan job queued for ${asset.name}.`, `${profile.name} · it runs only when a worker is available and re-validates the authorization first.`);
-      onQueued(job);
-    } catch (err) {
-      const status = err instanceof ApiError ? err.status : null;
-      const detail = err instanceof ApiError ? err.detail : null;
-      setError(scanJobErrorMessage(status, detail, "create"));
-      if (status === 409 || status === 422) decision.reload();   // show the server's current view
-    } finally {
-      setBusy(false);
-    }
+    void runExclusive(inFlight, async () => {
+      setBusy(true); setError(null);
+      try {
+        const job = await createScanJob(projectId, { asset_id: asset.id, profile_id: profile.id });
+        toast.success(`Scan job queued for ${asset.name}.`, `${profile.name} · it runs only when a worker is available and re-validates the authorization first.`);
+        onQueued(job);
+      } catch (err) {
+        const status = err instanceof ApiError ? err.status : null;
+        const detail = err instanceof ApiError ? err.detail : null;
+        setError(scanJobErrorMessage(status, detail, "create"));
+        if (status === 409 || status === 422) decision.reload();   // show the server's current view
+      } finally {
+        setBusy(false);
+      }
+    });
   };
 
   const steps = [
@@ -164,7 +169,7 @@ export function ScanJobForm({ onClose, onQueued, onOpenProjects, initialAssetId 
                 <dt className="text-text-dim">Decision</dt><dd className="text-emerald-300">approved{decision.data?.authorization_reference ? ` under ${decision.data.authorization_reference} v${decision.data.approval_version}` : ""}</dd>
               </dl>
               {!profile.adapter_implemented && (
-                <p className="mt-2 flex items-start gap-2 text-[11px] text-amber-200"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />This profile's adapter is registered but not implemented; the worker will fail the job without scanning.</p>
+                <p className="mt-2 flex items-start gap-2 text-[11px] text-amber-200"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />This profile's scanner is registered but not implemented in this release; the server will not queue it.</p>
               )}
               <label className="mt-3 flex items-start gap-2 text-xs text-text-main">
                 <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy} className="mt-0.5" />

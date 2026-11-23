@@ -3,7 +3,7 @@
  * tested: client-side search over a loaded page, form validation that
  * mirrors the backend rules, and the PATCH diff.
  */
-import type { Client, ClientCreate, ClientUpdate } from "../services/clients";
+import type { Client, ClientCreate, ClientStatus, ClientUpdate } from "../services/clients";
 
 /** What the form edits. Strings only; empty means "not set". */
 export interface ClientFormValues {
@@ -12,18 +12,53 @@ export interface ClientFormValues {
   contact_name: string;
   contact_email: string;
   notes: string;
+  website: string;
+  phone: string;
+  country: string;
+  city: string;
+  description: string;
+  status: ClientStatus;
 }
 
 export type ClientFormErrors = Partial<Record<keyof ClientFormValues, string>>;
 
-export const EMPTY_CLIENT_FORM: ClientFormValues = { name: "", industry: "", contact_name: "", contact_email: "", notes: "" };
+export const EMPTY_CLIENT_FORM: ClientFormValues = {
+  name: "", industry: "", contact_name: "", contact_email: "", notes: "",
+  website: "", phone: "", country: "", city: "", description: "", status: "active",
+};
+
+/** Optional text fields: empty in the form means "not set" (null on the server). */
+const OPTIONAL_KEYS = ["industry", "contact_name", "contact_email", "notes", "website", "phone", "country", "city", "description"] as const;
 
 /** Same limits as backend/app/schemas/client.py. */
-export const CLIENT_LIMITS = { name: 200, industry: 100, contact_name: 150, contact_email: 255, notes: 10_000 } as const;
+export const CLIENT_LIMITS = {
+  name: 200, industry: 100, contact_name: 150, contact_email: 255, notes: 10_000,
+  website: 255, phone: 32, country: 100, city: 100, description: 5_000,
+} as const;
 
 // Deliberately loose: the backend's EmailStr is the authority; this only
 // catches obvious slips before a round trip.
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Same rule as the backend: digits, spaces, + - ( ) . and at least 5 digits.
+const PHONE = /^\+?[0-9 ()\-.]+$/;
+
+/** True for a full http(s) address with a host and no embedded credentials. */
+export function isValidWebsite(value: string): boolean {
+  if (/\s/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "http:" || url.protocol === "https:") && !!url.hostname && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+/** Website as a safe link target, or null (only http/https are ever linked). */
+export const websiteHref = (value: string | null): string | null => (value && isValidWebsite(value) ? value : null);
+
+/** "City, Country", either part optional; null when neither is set. */
+export const clientLocation = (client: Pick<Client, "city" | "country">): string | null =>
+  [client.city, client.country].filter(Boolean).join(", ") || null;
 
 export const formFromClient = (client: Client): ClientFormValues => ({
   name: client.name,
@@ -31,6 +66,12 @@ export const formFromClient = (client: Client): ClientFormValues => ({
   contact_name: client.contact_name ?? "",
   contact_email: client.contact_email ?? "",
   notes: client.notes ?? "",
+  website: client.website ?? "",
+  phone: client.phone ?? "",
+  country: client.country ?? "",
+  city: client.city ?? "",
+  description: client.description ?? "",
+  status: client.status,
 });
 
 /** Client-side validation mirroring the backend; returns {} when valid. */
@@ -45,15 +86,25 @@ export function validateClientForm(values: ClientFormValues): ClientFormErrors {
   if (email && !EMAIL.test(email)) errors.contact_email = "Enter a valid e-mail address.";
   else if (email.length > CLIENT_LIMITS.contact_email) errors.contact_email = `E-mail must be at most ${CLIENT_LIMITS.contact_email} characters.`;
   if (values.notes.length > CLIENT_LIMITS.notes) errors.notes = `Notes must be at most ${CLIENT_LIMITS.notes.toLocaleString()} characters.`;
+  const website = values.website.trim();
+  if (website.length > CLIENT_LIMITS.website) errors.website = `Website must be at most ${CLIENT_LIMITS.website} characters.`;
+  else if (website && !isValidWebsite(website)) errors.website = "Enter a full address starting with http:// or https://.";
+  const phone = values.phone.trim();
+  if (phone.length > CLIENT_LIMITS.phone) errors.phone = `Phone must be at most ${CLIENT_LIMITS.phone} characters.`;
+  else if (phone && (!PHONE.test(phone) || (phone.match(/[0-9]/g)?.length ?? 0) < 5))
+    errors.phone = "Use digits, spaces and + - ( ) . with at least 5 digits.";
+  if (values.country.trim().length > CLIENT_LIMITS.country) errors.country = `Country must be at most ${CLIENT_LIMITS.country} characters.`;
+  if (values.city.trim().length > CLIENT_LIMITS.city) errors.city = `City must be at most ${CLIENT_LIMITS.city} characters.`;
+  if (values.description.length > CLIENT_LIMITS.description) errors.description = `Description must be at most ${CLIENT_LIMITS.description.toLocaleString()} characters.`;
   return errors;
 }
 
 const orNull = (value: string): string | null => (value.trim() ? value.trim() : null);
 
-/** POST body: trimmed values, empty optional fields omitted. */
+/** POST body: trimmed values, empty optional fields omitted; status always sent. */
 export function toCreateBody(values: ClientFormValues): ClientCreate {
-  const body: ClientCreate = { name: values.name.trim() };
-  for (const key of ["industry", "contact_name", "contact_email", "notes"] as const) {
+  const body: ClientCreate = { name: values.name.trim(), status: values.status };
+  for (const key of OPTIONAL_KEYS) {
     const v = orNull(values[key]);
     if (v !== null) body[key] = v;
   }
@@ -69,19 +120,20 @@ export function toUpdateBody(original: Client, values: ClientFormValues): Client
   const body: ClientUpdate = {};
   const name = values.name.trim();
   if (name !== original.name) body.name = name;
-  for (const key of ["industry", "contact_name", "contact_email", "notes"] as const) {
+  if (values.status !== original.status) body.status = values.status;
+  for (const key of OPTIONAL_KEYS) {
     const next = orNull(values[key]);
     if (next !== (original[key] ?? null)) body[key] = next;
   }
   return body;
 }
 
-/** Case-insensitive substring match over name, industry, contact name and e-mail. */
+/** Case-insensitive substring match over name, industry, contact, e-mail, phone, website, city and country. */
 export function filterClients(clients: readonly Client[], query: string): Client[] {
   const q = query.trim().toLowerCase();
   if (!q) return [...clients];
   return clients.filter((c) =>
-    [c.name, c.industry, c.contact_name, c.contact_email].some((v) => v?.toLowerCase().includes(q)),
+    [c.name, c.industry, c.contact_name, c.contact_email, c.phone, c.website, c.city, c.country].some((v) => v?.toLowerCase().includes(q)),
   );
 }
 

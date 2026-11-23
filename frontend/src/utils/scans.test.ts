@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { assetsForProfile, canCancel, configSummary, durationBetween, isTerminal, jobDuration, jobStatusLabel, parseNotAuthorized, profilesForAsset, scanJobErrorMessage } from "./scans.ts";
+import { assetsForProfile, canCancel, configSummary, durationBetween, isTerminal, jobDuration, jobStatusLabel, moduleLabel, parseNotAuthorized, profilesForAsset, scanJobErrorMessage } from "./scans.ts";
+import { ACTIVE_SCAN_MODULES } from "../services/assets.ts";
 
 const web = { id: "w", key: "web-passive", name: "Web", description: null, module: "web" as const, scanner_adapter: "zap-baseline", adapter_implemented: true, supported_asset_types: ["domain", "web_application"], config: { mode: "passive", max_depth: 3, max_duration_minutes: 60 }, is_enabled: true, created_at: "", updated_at: "" };
 const net = { ...web, id: "n", key: "network-discovery", module: "network" as const, supported_asset_types: ["domain", "ip_address", "network_range", "host"], config: { port_set: "top-100", regions: [], max_duration_minutes: 30 } };
@@ -17,7 +18,9 @@ describe("status helpers", () => {
     assert.ok(canCancel(job(), { id: "u1", role: "analyst" }));
     assert.ok(canCancel(job(), { id: "other", role: "admin" }));
     assert.ok(!canCancel(job(), { id: "other", role: "analyst" }));
-    assert.ok(!canCancel(job({ status: "running" }), { id: "u1", role: "admin" }));
+    assert.ok(canCancel(job({ status: "running" }), { id: "u1", role: "admin" }));            // final sprint Day 1: running jobs get a cancel request
+    assert.ok(!canCancel(job({ status: "running", cancel_requested_at: "2026-11-17T09:00:00Z" }), { id: "u1", role: "admin" }));
+    assert.ok(!canCancel(job({ status: "completed" }), { id: "u1", role: "admin" }));
     assert.ok(!canCancel(job(), null));
   });
 });
@@ -41,6 +44,7 @@ describe("profile/asset matching uses the backend list only", () => {
   it("profilesForAsset", () => {
     assert.deepEqual(profilesForAsset([web, net, disabled], asset("domain")).map((p) => p.id), ["w", "n"]);
     assert.deepEqual(profilesForAsset([web, net], asset("ip_address")).map((p) => p.id), ["n"]);
+    // A historical (retired) cloud asset the API may still return matches no active profile.
     assert.deepEqual(profilesForAsset([web, net], asset("cloud_account")), []);
     assert.deepEqual(profilesForAsset([web, net], null), []);
   });
@@ -65,5 +69,25 @@ describe("errors", () => {
     assert.match(scanJobErrorMessage(503, null, "create"), /could not be queued/);
     assert.ok(!scanJobErrorMessage(500, "psycopg", "create").includes("psycopg"));
     for (const s of [400, 401, 404, 422, null]) assert.ok(scanJobErrorMessage(s, null, "create").length > 10);
+  });
+});
+
+describe("Day 28: unimplemented scanners are never offered", () => {
+  it("profilesForAsset drops profiles whose adapter is not implemented", () => {
+    const mobsf = { ...web, id: "m", key: "mobile-static", module: "mobile" as const, scanner_adapter: "mobsf-static", adapter_implemented: false, supported_asset_types: ["mobile_application"] };
+    // A historical profile of a retired cloud module is never offered either.
+    const retired = { ...web, id: "p", key: "public-cloud-cis-l1", module: "public_cloud" as const, scanner_adapter: "prowler", adapter_implemented: false, supported_asset_types: ["cloud_account"] };
+    assert.deepEqual(profilesForAsset([mobsf], asset("mobile_application")), []);
+    assert.deepEqual(profilesForAsset([retired, web], asset("cloud_account")), []);
+    assert.deepEqual(profilesForAsset([mobsf, web], asset("domain")).map((p) => p.id), ["w"]);
+  });
+});
+
+describe("four assessment modules; cloud modules retired", () => {
+  it("only the four active modules are selectable and historical modules still have labels", () => {
+    assert.deepEqual([...ACTIVE_SCAN_MODULES], ["web", "api", "mobile", "network"]);
+    assert.deepEqual(ACTIVE_SCAN_MODULES.map((m) => moduleLabel[m]), ["Web Security", "API Security", "Mobile Security", "Network Security"]);
+    assert.equal(moduleLabel.public_cloud, "Public cloud (retired)");
+    assert.equal(moduleLabel.private_cloud, "Private cloud (retired)");
   });
 });

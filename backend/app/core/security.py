@@ -3,6 +3,7 @@
 Nothing in this module touches the database or the request. It is the only
 place that knows how hashes and tokens are built, so policy changes stay local.
 """
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -54,8 +55,15 @@ def password_needs_rehash(password_hash: str) -> bool:
     return _hasher.check_needs_rehash(password_hash)
 
 
-def create_access_token(subject: str, expires_delta: timedelta | None = None) -> tuple[str, int]:
-    """Return (token, lifetime_seconds). `subject` is the user id as a string."""
+def password_version(changed_at: datetime | None) -> int:
+    """Claim value binding a token to the password it was issued under:
+    microseconds since the epoch of the last password change, 0 if never."""
+    return int(changed_at.timestamp() * 1_000_000) if changed_at is not None else 0
+
+
+def create_access_token(subject: str, expires_delta: timedelta | None = None, *, pwd: int = 0) -> tuple[str, int]:
+    """Return (token, lifetime_seconds). `subject` is the user id as a string;
+    `pwd` is `password_version(user.password_changed_at)`."""
     settings = get_settings()
     lifetime = expires_delta if expires_delta is not None else timedelta(
         minutes=settings.access_token_expire_minutes
@@ -66,6 +74,9 @@ def create_access_token(subject: str, expires_delta: timedelta | None = None) ->
         "type": ACCESS_TOKEN_TYPE,
         "iat": now,
         "exp": now + lifetime,
+        "pwd": pwd,
+        # Token id (2026-11-23): lets logout revoke this exact token.
+        "jti": secrets.token_hex(16),
     }
     token = jwt.encode(payload, _signing_key(), algorithm=settings.jwt_algorithm)
     return token, int(lifetime.total_seconds())

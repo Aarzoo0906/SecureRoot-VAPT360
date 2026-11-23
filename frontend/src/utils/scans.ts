@@ -6,13 +6,15 @@
  * exactly when the server listed that asset type for it.
  */
 import type { Asset, AssetType, ScanModule } from "../services/assets";
-import type { ScanJob, ScanJobStatus } from "../services/scanJobs";
+import type { JobOutcome, ScanJob, ScanJobStatus } from "../services/scanJobs";
 import type { ScanProfile } from "../services/scanProfiles";
 import type { ScanStatus } from "../types";
 
 export const moduleLabel: Record<ScanModule, string> = {
   web: "Web Security", api: "API Security", mobile: "Mobile Security", network: "Network Security",
-  public_cloud: "Public Cloud", private_cloud: "Private Cloud",
+  // Retired modules: display-only fallback for historical jobs and profiles; never selectable
+  // (selectable lists use ACTIVE_SCAN_MODULES).
+  public_cloud: "Public cloud (retired)", private_cloud: "Private cloud (retired)",
 };
 
 export const jobStatusLabel: Record<ScanJobStatus, ScanStatus> = {
@@ -24,14 +26,34 @@ export const jobStatusHint: Record<ScanJobStatus, string> = {
   running: "A worker holds the lease and the scanner is executing.",
   completed: "Finished; findings (if any) were ingested.",
   failed: "Stopped with an error; see the failure reason.",
-  cancelled: "Cancelled before it started.",
+  cancelled: "Cancelled by a user (before it started, or while running).",
 };
 
 export const TERMINAL_STATUSES: readonly ScanJobStatus[] = ["completed", "failed", "cancelled"];
 export const isTerminal = (status: ScanJobStatus): boolean => TERMINAL_STATUSES.includes(status);
 /** Only queued jobs can be cancelled, and only by the requester or an admin (server-enforced). */
+/** Queued jobs are cancelled at once; running jobs get a cancellation request
+ * the worker honours (final sprint Day 1). Not twice, never when finished. */
 export const canCancel = (job: ScanJob, user: { id: string; role: string } | null): boolean =>
-  job.status === "queued" && user !== null && (user.role === "admin" || job.requested_by_id === user.id);
+  (job.status === "queued" || (job.status === "running" && !job.cancel_requested_at)) &&
+  user !== null && (user.role === "admin" || job.requested_by_id === user.id);
+
+/** Plain-language outcome. A zero-finding success and a failure never read alike. */
+export const outcomeLabel: Record<JobOutcome, string> = {
+  succeeded: "Succeeded", partial: "Partial result", timed_out: "Timed out", interrupted: "Interrupted (worker shutdown)",
+  cancelled: "Cancelled", target_unreachable: "Target unreachable", scope_rejected: "Rejected by scope or authorization",
+  execution_failed: "Scanner failed", adapter_unavailable: "Scanner unavailable", invalid_configuration: "Invalid configuration",
+  unsupported_target: "Unsupported target", parsing_failed: "Output could not be parsed", invalid_output: "Invalid scanner output",
+  unsupported_version: "Unsupported scanner version", lease_expired: "Worker lost (lease expired)",
+  worker_restarted: "Worker restarted", worker_error: "Worker error", ingestion_failed: "Findings could not be stored",
+};
+
+export function outcomeText(job: Pick<ScanJob, "status" | "outcome" | "cancel_requested_at">): string | null {
+  if (job.status === "running" && job.cancel_requested_at) return "Cancellation requested; the worker is stopping the scanner";
+  if (!job.outcome) return null;
+  const label = outcomeLabel[job.outcome] ?? job.outcome;
+  return job.outcome === "partial" ? `${label}: some output was cut at a size or count limit, so absence of a finding is not proof` : label;
+}
 
 /** Human duration between two ISO instants; null when either is missing/invalid. */
 export function durationBetween(start: string | null, end: string | null): string | null {
@@ -52,7 +74,7 @@ export const jobDuration = (job: ScanJob, now: Date = new Date()): string | null
 
 /** Profiles the server says support this asset's type (and are enabled). */
 export const profilesForAsset = (profiles: readonly ScanProfile[], asset: Asset | null): ScanProfile[] =>
-  asset ? profiles.filter((p) => p.is_enabled && p.supported_asset_types.includes(asset.asset_type)) : [];
+  asset ? profiles.filter((p) => p.is_enabled && p.adapter_implemented && p.supported_asset_types.includes(asset.asset_type)) : [];
 
 /** Assets whose type the profile supports. */
 export const assetsForProfile = (assets: readonly Asset[], profile: ScanProfile | null): Asset[] =>

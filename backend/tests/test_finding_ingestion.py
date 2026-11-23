@@ -20,6 +20,7 @@ from app.schemas.scope import ScopeEntryCreate
 from app.services import finding_lifecycle, finding_service, scope_service
 from app.services.exceptions import ValidationFailed
 from app.services.finding_service import MAX_FINDINGS_PER_JOB, IngestStats, safe_evidence_excerpt, safe_metadata
+from tests.conftest import default_org_id
 
 NOW = datetime.now(UTC)
 SECRETS = ("Bearer SECRET-TOKEN-abcdef0123456789", "session=SECRET-COOKIE-VALUE", "password=SECRET-PW",
@@ -354,7 +355,7 @@ def test_concurrent_ingestion_creates_one_finding(test_engine, db, asset_a, admi
         with Session(test_engine) as s:
             from app.models.client import Client
             from app.models.project import Project
-            client_row = Client(name=marker); s.add(client_row); s.flush()
+            client_row = Client(name=marker, organization_id=default_org_id(s)); s.add(client_row); s.flush()
             project = Project(client_id=client_row.id, name=marker); s.add(project); s.flush()
             asset = Asset(project_id=project.id, name=marker, asset_type=AssetType.DOMAIN, target=f"{marker}.example.com"); s.add(asset); s.flush()
             jobs = [ScanJob(project_id=project.id, asset_id=asset.id, module=ScanModule.WEB, scanner="zap-baseline", status=ScanStatus.RUNNING) for _ in range(2)]

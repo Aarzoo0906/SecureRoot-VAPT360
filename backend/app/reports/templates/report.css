@@ -1,0 +1,111 @@
+/* SecureRoot VAPT360 report stylesheet (Day 25). Print-only, WeasyPrint.
+   Local fonts only (no @import, no url()): rendering never leaves the host. */
+
+@page {
+  size: A4;
+  margin: 22mm 17mm 20mm 17mm;
+  @top-left { content: "SecureRoot VAPT360 · " string(project); font-size: 7.5pt; color: #5b6472; }
+  @top-right { content: string(classification); font-size: 7.5pt; font-weight: 700; color: #b42318; letter-spacing: .08em; }
+  @bottom-left { content: "Report " string(reportid); font-size: 7.5pt; color: #5b6472; }
+  @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 7.5pt; color: #5b6472; }
+}
+@page :first {
+  margin: 0;
+  @top-left { content: none; } @top-right { content: none; }
+  @bottom-left { content: none; } @bottom-right { content: none; }
+}
+
+.run-classification { string-set: classification content(); display: block; height: 0; overflow: hidden; font-size: 0; }
+.run-reportid { string-set: reportid content(); display: block; height: 0; overflow: hidden; font-size: 0; }
+.run-project { string-set: project content(); display: block; height: 0; overflow: hidden; font-size: 0; }
+
+html { font-family: "Segoe UI", "DejaVu Sans", "Noto Sans", Arial, sans-serif; font-size: 9.5pt; color: #1d2433; line-height: 1.45; }
+body { margin: 0; }
+h1, h2, h3, h4 { color: #0f1f3d; line-height: 1.25; }
+h2 { font-size: 15pt; border-bottom: 2px solid #0f62fe; padding-bottom: 3pt; margin: 0 0 10pt; bookmark-level: 1; }
+h3 { font-size: 11pt; margin: 14pt 0 6pt; }
+h4 { font-size: 9.5pt; margin: 10pt 0 3pt; color: #33415c; text-transform: uppercase; letter-spacing: .04em; }
+p { margin: 0 0 6pt; }
+a { color: #0f62fe; text-decoration: none; }
+.mono { font-family: "Consolas", "DejaVu Sans Mono", "Courier New", monospace; font-size: 8.5pt; }
+.muted { color: #5b6472; }
+.small { font-size: 8pt; }
+.na { color: #7a8494; font-style: italic; }
+.prose { white-space: pre-wrap; overflow-wrap: anywhere; }
+.wrap { overflow-wrap: anywhere; word-break: break-word; }
+.nowrap { white-space: nowrap; }
+.note { background: #f3f6fb; border-left: 3px solid #0f62fe; padding: 6pt 8pt; font-size: 8.5pt; }
+.callout { background: #fff7e6; border: 1px solid #f5c26b; border-radius: 4pt; padding: 8pt 10pt; margin: 6pt 0 10pt; }
+.section { margin-top: 18pt; }
+.break-before { break-before: page; }
+.toc { break-before: page; break-after: page; padding-top: 4pt; }
+.toc ol { font-size: 11pt; line-height: 2; }
+.toc a::after { content: leader(".") target-counter(attr(href), page); color: #5b6472; }
+
+/* ------------------------------------------------------------------ cover */
+.cover { height: 297mm; box-sizing: border-box; padding: 34mm 22mm 20mm; background: #0f1f3d; color: #fff; position: relative; }
+.brand { display: flex; align-items: baseline; gap: 8pt; }
+.brand-mark { font-size: 22pt; font-weight: 800; letter-spacing: .02em; }
+.brand-product { font-size: 13pt; font-weight: 600; color: #8fb4ff; letter-spacing: .14em; }
+.cover-title { margin-top: 55mm; }
+.cover .kicker { color: #8fb4ff; text-transform: uppercase; letter-spacing: .18em; font-size: 10pt; margin-bottom: 6pt; }
+.cover h1 { color: #fff; font-size: 26pt; margin: 0 0 8pt; overflow-wrap: anywhere; }
+.cover-client { font-size: 13pt; color: #d6e2ff; }
+.cover-meta { margin-top: 26mm; border-collapse: collapse; font-size: 10pt; width: 100%; }
+.cover-meta th { text-align: left; color: #8fb4ff; font-weight: 600; width: 34mm; padding: 3pt 0; vertical-align: top; }
+.cover-meta td { color: #fff; padding: 3pt 0; overflow-wrap: anywhere; }
+.classification { display: inline-block; border: 1.5pt solid #ff8a80; color: #ff8a80; padding: 1pt 6pt; font-weight: 700; letter-spacing: .1em; }
+.cover-note { position: absolute; bottom: 20mm; left: 22mm; right: 22mm; font-size: 8pt; color: #b8c6e6; }
+
+/* ------------------------------------------------------------------ tables */
+/* Fixed layout: column widths come from the header cells below, so WeasyPrint
+   skips the min/max-content pass over every cell (about 2.5x faster on long
+   reports) and long unbroken values still wrap instead of widening a column. */
+table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+th.w-ref { width: 14mm; } th.w-sev { width: 24mm; } th.w-status { width: 24mm; } th.w-name { width: 34mm; }
+th.w-type { width: 24mm; } th.w-auth { width: 30mm; } th.w-yn { width: 20mm; } th.w-date { width: 24mm; }
+th.w-when { width: 30mm; } th.w-change { width: 36mm; } th.w-by { width: 26mm; } th.w-title { width: 52mm; } th.w-num { width: 18mm; }
+table.kv th { text-align: left; width: 38mm; color: #5b6472; font-weight: 600; vertical-align: top; padding: 2.5pt 6pt 2.5pt 0; }
+table.kv td { padding: 2.5pt 0; vertical-align: top; overflow-wrap: anywhere; }
+table.kv.compact th, table.kv.compact td { padding-top: 1.5pt; padding-bottom: 1.5pt; font-size: 8.5pt; }
+table.grid { margin: 4pt 0 8pt; font-size: 8.5pt; }
+table.grid thead { display: table-header-group; } /* repeated on every page */
+table.grid th { background: #e9eef7; color: #0f1f3d; text-align: left; padding: 3.5pt 5pt; border-bottom: 1px solid #c3cee3; }
+table.grid td { padding: 3pt 5pt; border-bottom: 1px solid #e3e8f0; vertical-align: top; }
+table.grid tr { break-inside: avoid; }
+table.grid.narrow { width: 60%; }
+table.grid.compact td, table.grid.compact th { font-size: 8pt; padding: 2pt 4pt; }
+table.grid .num { text-align: right; width: 18mm; }
+table.grid tr.total td { font-weight: 700; border-top: 1.5px solid #0f1f3d; }
+.yes { color: #067647; font-weight: 600; }
+.no { color: #b54708; font-weight: 600; }
+
+/* --------------------------------------------------------------- severity */
+.sev { display: inline-block; padding: 0.5pt 5pt; border-radius: 3pt; font-size: 7.5pt; font-weight: 700; color: #fff; letter-spacing: .03em; }
+.sev-critical { background: #7a0916; } .sev-high { background: #c4320a; } .sev-medium { background: #b54708; }
+.sev-low { background: #1570ef; } .sev-informational { background: #667085; } .sev-unclassified { background: #344054; }
+.status { display: inline-block; padding: 0.5pt 5pt; border: 1px solid #98a2b3; border-radius: 3pt; font-size: 7.5pt; }
+.tiles { display: flex; gap: 6pt; margin: 8pt 0 10pt; }
+.tile { flex: 1; border-radius: 4pt; padding: 7pt 8pt; color: #fff; }
+.tile-n { font-size: 18pt; font-weight: 800; }
+.tile-l { font-size: 8pt; text-transform: uppercase; letter-spacing: .06em; }
+.tile-critical { background: #7a0916; } .tile-high { background: #c4320a; } .tile-medium { background: #b54708; }
+.tile-low { background: #1570ef; } .tile-informational { background: #667085; } .tile-unclassified { background: #344054; }
+.bar { background: #eef2f7; height: 8pt; border-radius: 2pt; width: 100%; }
+.bar-fill { height: 8pt; border-radius: 2pt; }
+.fill-critical { background: #7a0916; } .fill-high { background: #c4320a; } .fill-medium { background: #b54708; }
+.fill-low { background: #1570ef; } .fill-informational { background: #667085; } .fill-unclassified { background: #344054; }
+
+/* --------------------------------------------------------------- findings */
+.finding { margin: 14pt 0 0; padding-top: 8pt; border-top: 1.5pt solid #c3cee3; }
+.finding-head { break-after: avoid; break-inside: avoid; }
+.finding-head h3 { margin: 2pt 0 4pt; font-size: 11.5pt; overflow-wrap: anywhere; bookmark-level: 2; }
+.finding-head .ref { color: #5b6472; }
+.badges { margin-bottom: 4pt; }
+h4 { break-after: avoid; }
+pre.evidence { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; background: #f6f8fb; border: 1px solid #dde3ec;
+  border-radius: 3pt; padding: 5pt 6pt; font-family: "Consolas", "DejaVu Sans Mono", "Courier New", monospace; font-size: 7.5pt; margin: 2pt 0; }
+.hash { color: #5b6472; font-size: 7pt; overflow-wrap: anywhere; }
+.comment { border-left: 2px solid #c3cee3; padding: 2pt 0 2pt 7pt; margin: 4pt 0; break-inside: avoid; }
+.comment-meta { color: #5b6472; font-size: 8pt; margin: 0 0 2pt; }
+ul.prose li { margin-bottom: 4pt; white-space: normal; }

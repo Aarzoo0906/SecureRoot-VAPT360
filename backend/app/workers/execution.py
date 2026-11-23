@@ -30,7 +30,64 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.workers.cancellation import current_token
 from app.workers.redaction import redact_text
+
+# How often a running child is checked for cancellation (worker shutdown).
+_CANCEL_POLL_SECONDS = 0.5
+
+if os.name == "nt":  # pragma: no cover - platform specific
+    _POPEN_GROUP = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+else:
+    _POPEN_GROUP = {"start_new_session": True}  # own session + process group
+
+
+def _kill_tree(proc: subprocess.Popen, grace_seconds: float) -> None:
+    """Day 28 fix: stop the scanner AND everything it started. Terminating
+    only the direct child left grandchildren running past the job's window.
+    POSIX: signal the process group (TERM, grace, KILL). Windows (dev hosts):
+    `taskkill /T /F` by absolute path, no shell."""
+    if os.name == "nt":  # pragma: no cover - exercised on Windows dev hosts
+        taskkill = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "taskkill.exe"
+        try:
+            subprocess.run([str(taskkill), "/T", "/F", "/PID", str(proc.pid)], shell=False,  # noqa: S603
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=max(5.0, grace_seconds), check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if proc.poll() is None:
+            proc.kill()
+        return
+    import signal
+    for sig, wait in ((signal.SIGTERM, grace_seconds), (signal.SIGKILL, None)):
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            return
+        if wait is not None:
+            try:
+                proc.wait(timeout=wait)
+            except subprocess.TimeoutExpired:
+                continue
+            # The leader exited; anything left in its group is still killed.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            return
+
+
+def _reap_group(proc: subprocess.Popen) -> None:
+    """After a normal exit, kill anything the scanner left behind in its
+    process group (POSIX). Best effort; nothing to do when the group is gone."""
+    if os.name == "nt":  # pragma: no cover
+        return
+    import signal
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
 
 _SHELL_META = re.compile(r"[;&|`$<>\n\r\x00]")
 _NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -126,6 +183,31 @@ def validate_arguments(args: list[str]) -> list[str]:
     return list(args)
 
 
+# Environment variables an adapter may add for its child process. Only
+# *locations* and non-secret selectors: credentials themselves are always read
+# by the scanner from a mounted file, never passed as a value. Anything else
+# (AWS_SECRET_ACCESS_KEY, tokens, passwords, ...) is refused.
+EXTRA_ENV_ALLOWLIST = frozenset({
+    "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
+})
+# Backslash is allowed for Windows development paths; no shell ever sees these values.
+_ENV_VALUE = re.compile(r"^[A-Za-z0-9_./\\:@,=+-]{1,512}$")
+
+
+def validate_extra_env(extra: dict[str, str] | None) -> dict[str, str]:
+    """Allowlisted, single-line, credential-free environment additions."""
+    clean: dict[str, str] = {}
+    for key, value in (extra or {}).items():
+        if key not in EXTRA_ENV_ALLOWLIST:
+            raise ExecutionPolicyError(f"environment variable '{key}' may not be passed to a scanner")
+        if not isinstance(value, str) or not _ENV_VALUE.match(value) or _SHELL_META.search(value):
+            raise ExecutionPolicyError(f"environment value for '{key}' is not an allowed path or name")
+        if key.endswith("_PROXY") and "@" in value:
+            raise ExecutionPolicyError("proxy URLs must not carry credentials")
+        clean[key] = value
+    return clean
+
+
 def _reader(stream, limit: int, chunks: list[bytes], flags: dict[str, bool]) -> None:
     """Read up to `limit` bytes, then drain the rest so the child never
     blocks on a full pipe."""
@@ -150,10 +232,12 @@ class ProcessRunner:
         self.allowlist = allowlist
         self.limits = limits or ExecutionLimits()
 
-    def run(self, executable: str, args: list[str], *, limits: ExecutionLimits | None = None) -> ProcessResult:
+    def run(self, executable: str, args: list[str], *, limits: ExecutionLimits | None = None,
+            extra_env: dict[str, str] | None = None) -> ProcessResult:
         limits = limits or self.limits
         path = self.allowlist.resolve(executable)
         argv = [str(path), *validate_arguments(args)]
+        additions = validate_extra_env(extra_env)
 
         workdir = tempfile.mkdtemp(prefix="vapt360-exec-")
         env = {
@@ -166,9 +250,11 @@ class ProcessRunner:
         }
         if os.name == "nt":  # Python on Windows needs SystemRoot to start at all
             env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", r"C:\Windows")
+        env.update(additions)
 
         started = time.monotonic()
         timed_out = False
+        cancelled = False
         out_chunks: list[bytes] = []
         err_chunks: list[bytes] = []
         out_flags = {"truncated": False}
@@ -183,6 +269,7 @@ class ProcessRunner:
                 cwd=workdir,
                 env=env,
                 close_fds=True,
+                **_POPEN_GROUP,
             )
             readers = [
                 threading.Thread(target=_reader, args=(proc.stdout, limits.stdout_limit_bytes, out_chunks, out_flags), daemon=True),
@@ -190,11 +277,31 @@ class ProcessRunner:
             ]
             for t in readers:
                 t.start()
-            try:
-                proc.wait(timeout=limits.timeout_seconds)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                proc.terminate()
+            # Wait in short slices so a shutdown request (CancelToken, set by
+            # the worker's SIGTERM/SIGINT handler) is noticed within ~0.5 s.
+            # Timeout and cancellation stop the tree the same way (D28-1).
+            token = current_token()
+            deadline = started + limits.timeout_seconds
+            stop_reason: str | None = None
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    stop_reason = "timeout"
+                    break
+                if token is not None and token.cancelled:
+                    stop_reason = "cancelled"
+                    break
+                try:
+                    proc.wait(timeout=min(remaining, _CANCEL_POLL_SECONDS))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            if stop_reason is None:
+                _reap_group(proc)
+            else:
+                timed_out = stop_reason == "timeout"
+                cancelled = stop_reason == "cancelled"
+                _kill_tree(proc, limits.grace_seconds)
                 try:
                     proc.wait(timeout=limits.grace_seconds)
                 except subprocess.TimeoutExpired:
@@ -202,9 +309,14 @@ class ProcessRunner:
                     proc.wait()
             for t in readers:
                 t.join(timeout=limits.grace_seconds)
-            exit_code = proc.returncode if not timed_out else None
+            exit_code = proc.returncode if not (timed_out or cancelled) else None
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
+        if cancelled:
+            from app.scanners.errors import ExecutionInterrupted  # noqa: PLC0415 - avoids an import cycle
+            # Nothing of a cancelled run is returned: partial scanner output
+            # must never be parsed as if the scan had finished.
+            raise ExecutionInterrupted(f"execution interrupted: {token.reason or 'worker shutdown'}")
 
         return ProcessResult(
             executable=executable,

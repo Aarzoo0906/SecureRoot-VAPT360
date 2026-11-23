@@ -21,11 +21,13 @@ def list_audit_events(
     event_type: str | None = Query(default=None, max_length=64),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    _: User = Depends(require_admin),
+    current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
+    """Organisation Admin: their own organisation's events only (2026-11-23)."""
     events = audit_service.list_events(
-        db, project_id=project_id, scan_job_id=scan_job_id, event_type=event_type, limit=limit, offset=offset
+        db, project_id=project_id, scan_job_id=scan_job_id, event_type=event_type, limit=limit, offset=offset,
+        organization_id=current_user.organization_id,
     )
     return [
         AuditEventResponse(

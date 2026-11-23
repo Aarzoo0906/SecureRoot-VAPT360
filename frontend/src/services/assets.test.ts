@@ -23,8 +23,8 @@ beforeEach(() => { calls.length = 0; globalThis.fetch = fakeFetch; tokenStore.se
 afterEach(() => { globalThis.fetch = realFetch; tokenStore.clear(); });
 
 describe("assets service", () => {
-  it("knows the seven registrable types", () => {
-    assert.deepEqual([...ASSET_TYPES], ["domain", "ip_address", "network_range", "web_application", "api", "mobile_application", "cloud_account"]);
+  it("knows the six registrable types (no retired cloud types)", () => {
+    assert.deepEqual([...ASSET_TYPES], ["domain", "ip_address", "network_range", "web_application", "api", "mobile_application"]);
   });
 
   it("lists a project's assets (nested path, Bearer header)", async () => {

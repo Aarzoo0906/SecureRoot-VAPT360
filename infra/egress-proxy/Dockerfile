@@ -9,13 +9,21 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY squid.conf /etc/squid/squid.conf
-# The policy must parse, and nobody in the container may rewrite it.
-RUN squid -k parse -f /etc/squid/squid.conf \
-    && chown root:root /etc/squid/squid.conf && chmod 0444 /etc/squid/squid.conf
+COPY select_listen.py /usr/local/lib/vapt360/select_listen.py
+# The policy must parse (with a placeholder listener: the real one is chosen
+# at start), and nobody in the container may rewrite it.
+RUN mkdir -p /run/vapt360-squid \
+    && printf 'http_port 127.0.0.1:3128\n' > /run/vapt360-squid/listen.conf \
+    && squid -k parse -f /etc/squid/squid.conf \
+    && rm -rf /run/vapt360-squid \
+    && chown root:root /etc/squid/squid.conf /usr/local/lib/vapt360/select_listen.py \
+    && chmod 0444 /etc/squid/squid.conf /usr/local/lib/vapt360/select_listen.py
 
 # Debian's unprivileged squid account. Started as this user directly, so no
 # process in the container ever runs as root.
 USER proxy
 EXPOSE 3128
-# -N: stay in the foreground, no daemon/child supervisor.
-CMD ["squid", "-N", "-f", "/etc/squid/squid.conf"]
+# 1. choose the listener address (fails closed: no single egress-control
+#    address -> exit 1, Squid never starts); 2. exec Squid in the foreground
+#    (-N). /run is a tmpfs owned by `proxy` (docker-compose.yml).
+CMD ["sh", "-c", "python3 -I /usr/local/lib/vapt360/select_listen.py && exec squid -N -f /etc/squid/squid.conf"]

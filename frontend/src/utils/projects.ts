@@ -3,10 +3,13 @@
  * mirrors backend/app/schemas/project.py, request bodies, client-side
  * filtering and error-message mapping.
  */
-import type { Project, ProjectCreate, ProjectStatus, ProjectUpdate } from "../services/projects";
+import type { Project, ProjectCreate, ProjectPriority, ProjectStatus, ProjectType, ProjectUpdate } from "../services/projects";
 
 export interface ProjectFormValues {
   name: string;
+  code: string;
+  project_type: ProjectType | "";
+  priority: ProjectPriority;
   description: string;
   status: ProjectStatus;
   start_date: string; // "YYYY-MM-DD" or ""
@@ -15,8 +18,17 @@ export interface ProjectFormValues {
 
 export type ProjectFormErrors = Partial<Record<keyof ProjectFormValues | "client_id", string>>;
 
-export const EMPTY_PROJECT_FORM: ProjectFormValues = { name: "", description: "", status: "planning", start_date: "", end_date: "" };
-export const PROJECT_LIMITS = { name: 200, description: 10_000 } as const;
+export const EMPTY_PROJECT_FORM: ProjectFormValues = {
+  name: "", code: "", project_type: "", priority: "medium", description: "", status: "planning", start_date: "", end_date: "",
+};
+export const PROJECT_LIMITS = { name: 200, code: 50, description: 10_000 } as const;
+
+// Same rule as backend/app/schemas/project.py: letters, digits, - and _,
+// starting and ending with a letter or digit; compared upper-case.
+const PROJECT_CODE = /^[A-Z0-9](?:[A-Z0-9_-]*[A-Z0-9])?$/;
+
+/** Trimmed, upper-cased code as the server will store it ("" when blank). */
+export const normaliseProjectCode = (value: string): string => value.trim().toUpperCase();
 
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -31,6 +43,9 @@ export function isValidDateString(value: string): boolean {
 
 export const formFromProject = (p: Project): ProjectFormValues => ({
   name: p.name,
+  code: p.code ?? "",
+  project_type: p.project_type ?? "",
+  priority: p.priority,
   description: p.description ?? "",
   status: p.status,
   start_date: p.start_date ?? "",
@@ -44,6 +59,9 @@ export function validateProjectForm(values: ProjectFormValues, { requireClient =
   const name = values.name.trim();
   if (!name) errors.name = "Project name is required.";
   else if (name.length > PROJECT_LIMITS.name) errors.name = `Project name must be at most ${PROJECT_LIMITS.name} characters.`;
+  const code = normaliseProjectCode(values.code);
+  if (code && (code.length < 2 || code.length > PROJECT_LIMITS.code || !PROJECT_CODE.test(code)))
+    errors.code = "Use 2–50 letters, digits, hyphens or underscores, starting and ending with a letter or digit (e.g. NEXA-VAPT-001).";
   if (values.description.length > PROJECT_LIMITS.description) errors.description = `Description must be at most ${PROJECT_LIMITS.description.toLocaleString()} characters.`;
   const start = values.start_date.trim();
   const end = values.end_date.trim();
@@ -58,7 +76,10 @@ const orNull = (value: string): string | null => (value.trim() ? value.trim() : 
 
 /** POST body: empty optional fields omitted; status always sent (explicit is clearer than the default). */
 export function toProjectCreateBody(values: ProjectFormValues): ProjectCreate {
-  const body: ProjectCreate = { name: values.name.trim(), status: values.status };
+  const body: ProjectCreate = { name: values.name.trim(), status: values.status, priority: values.priority };
+  const code = normaliseProjectCode(values.code);
+  if (code) body.code = code;
+  if (values.project_type) body.project_type = values.project_type;
   const description = orNull(values.description);
   if (description !== null) body.description = description;
   const start = orNull(values.start_date);
@@ -74,6 +95,11 @@ export function toProjectUpdateBody(original: Project, values: ProjectFormValues
   const name = values.name.trim();
   if (name !== original.name) body.name = name;
   if (values.status !== original.status) body.status = values.status;
+  if (values.priority !== original.priority) body.priority = values.priority;
+  const code = normaliseProjectCode(values.code) || null;
+  if (code !== (original.code ?? null)) body.code = code;
+  const type = values.project_type || null;
+  if (type !== (original.project_type ?? null)) body.project_type = type;
   for (const key of ["description", "start_date", "end_date"] as const) {
     const next = orNull(values[key]);
     if (next !== (original[key] ?? null)) body[key] = next;
@@ -87,14 +113,14 @@ export interface ProjectFilters {
   clientId: string;
 }
 
-/** Case-insensitive search over name and description, optional status and client. */
+/** Case-insensitive search over name, code, description and client, optional status and client. */
 export function filterProjects(projects: readonly Project[], filters: ProjectFilters, clientNames: ReadonlyMap<string, string> = new Map()): Project[] {
   const q = filters.query.trim().toLowerCase();
   return projects.filter((p) => {
     if (filters.status && p.status !== filters.status) return false;
     if (filters.clientId && p.client_id !== filters.clientId) return false;
     if (!q) return true;
-    return [p.name, p.description, clientNames.get(p.client_id)].some((v) => v?.toLowerCase().includes(q));
+    return [p.name, p.code, p.description, clientNames.get(p.client_id)].some((v) => v?.toLowerCase().includes(q));
   });
 }
 
@@ -114,6 +140,7 @@ export function projectErrorMessage(status: number | null, detail: string | null
     case 409: {
       const d = detail ?? "";
       if (/end_date/i.test(d)) return "End date must be on or after the start date (checked against the stored dates).";
+      if (/code already exists/i.test(d)) return "Another project already uses this project code. Codes are unique across all clients, ignoring case.";
       if (/already exists/i.test(d)) return "A project with this name already exists for this client. Names are unique per client, ignoring case.";
       return `This project cannot be deleted because associated records exist${d ? `: ${d.toLowerCase()}.` : ". Archive it instead."}`;
     }
@@ -130,3 +157,15 @@ export const formatDate = (value: string | null): string => {
   const [y, m, d] = value.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
 };
+
+/**
+ * The project drawer's context button. Not current: make it the current
+ * project (every project-scoped page then opens it). Already current: the
+ * button navigates to the project's workspace instead of sitting disabled.
+ * The server re-checks access on every request either way.
+ */
+export function currentProjectAction(isCurrent: boolean): { kind: "select" | "open"; label: string; hint: string } {
+  return isCurrent
+    ? { kind: "open", label: "Go to project assets", hint: "This is your current project. Assets, Authorizations, Scans and Findings open it." }
+    : { kind: "select", label: "Set as current project", hint: "Makes this the project that Assets, Authorizations, Scans and Findings open." };
+}

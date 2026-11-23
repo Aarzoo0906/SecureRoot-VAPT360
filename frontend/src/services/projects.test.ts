@@ -17,7 +17,7 @@ const { createProject, deleteProject, getProject, listClientProjects, updateProj
 
 const CLIENT_ID = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
 const PROJECT = { id: "9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d", client_id: CLIENT_ID, name: "Q4 web assessment", description: null,
-  status: "planning", start_date: null, end_date: null, created_by_id: null, created_at: "2026-11-11T10:00:00Z", updated_at: "2026-11-11T10:00:00Z" };
+  status: "planning", code: null, project_type: null, priority: "medium", start_date: null, end_date: null, created_by_id: null, created_at: "2026-11-11T10:00:00Z", updated_at: "2026-11-11T10:00:00Z" };
 
 beforeEach(() => { calls.length = 0; globalThis.fetch = fakeFetch; tokenStore.set("test-token"); });
 afterEach(() => { globalThis.fetch = realFetch; tokenStore.clear(); });

@@ -90,3 +90,45 @@ class LeaseKeeper:
                 log.error("lease renewal refused: job is no longer owned by this worker")
                 return
             self.renewals += 1
+
+
+class WorkerHeartbeat:
+    """Periodic liveness beat for the worker *process* (not a job).
+
+    Calls `beat()` every `interval` seconds on its own daemon thread. `beat`
+    owns its session/transaction (the worker supplies it). Exceptions are
+    logged and counted, never fatal: a database outage must not kill the
+    thread, and missed beats are exactly what stale detection is for.
+    """
+
+    def __init__(self, beat: Callable[[], None], *, interval_seconds: float, name: str = "worker-heartbeat") -> None:
+        if interval_seconds <= 0:
+            raise ValueError("interval_seconds must be positive")
+        self._beat = beat
+        self.interval = interval_seconds
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name=name, daemon=True)
+        self.beats = 0
+        self.failures = 0
+
+    def start(self) -> "WorkerHeartbeat":
+        self._thread.start()
+        return self
+
+    def stop(self, timeout: float | None = None) -> None:
+        self._stop.set()
+        if self._thread.is_alive():
+            self._thread.join(timeout if timeout is not None else self.interval + 5)
+
+    @property
+    def running(self) -> bool:
+        return self._thread.is_alive()
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.interval):
+            try:
+                self._beat()
+                self.beats += 1
+            except Exception:  # noqa: BLE001 - never kill the liveness thread
+                self.failures += 1
+                log.exception("worker heartbeat failed (%s so far)", self.failures)

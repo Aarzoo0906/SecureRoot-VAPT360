@@ -7,7 +7,7 @@ from app.api.deps import require_admin, require_analyst_or_admin
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.project import ProjectResponse, ProjectUpdate
-from app.services import project_service
+from app.services import access_service, project_service
 from app.services.exceptions import ConflictError, NotFoundError
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -21,11 +21,11 @@ def _http(exc: NotFoundError | ConflictError) -> HTTPException:
 @router.get("/{project_id}", response_model=ProjectResponse)
 def get_project(
     project_id: uuid.UUID,
-    _: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_analyst_or_admin),
     db: Session = Depends(get_db),
 ):
     try:
-        return project_service.get_project(db, project_id)
+        return access_service.require_project(db, current_user, project_id)  # 404 for non-members
     except NotFoundError as exc:
         raise _http(exc) from None
 
@@ -34,10 +34,11 @@ def get_project(
 def update_project(
     project_id: uuid.UUID,
     payload: ProjectUpdate,
-    _: User = Depends(require_admin),
+    current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     try:
+        access_service.require_project(db, current_user, project_id, access_service.Need.WRITE)  # tenant boundary
         return project_service.update_project(db, project_id, payload)
     except (NotFoundError, ConflictError) as exc:
         raise _http(exc) from None
@@ -46,10 +47,11 @@ def update_project(
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_project(
     project_id: uuid.UUID,
-    _: User = Depends(require_admin),
+    current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Response:
     try:
+        access_service.require_project(db, current_user, project_id, access_service.Need.WRITE)  # tenant boundary
         project_service.delete_project(db, project_id)
     except (NotFoundError, ConflictError) as exc:
         raise _http(exc) from None

@@ -40,7 +40,7 @@ class ZapClient:
         self.timeout = timeout_seconds
         register_secret(api_key)
 
-    def call(self, component: str, kind: str, name: str, **params: Any) -> dict[str, Any]:
+    def call(self, component: str, kind: str, name: str, /, **params: Any) -> dict[str, Any]:
         """One JSON API request. `kind` is "view" or "action"."""
         if component in _FORBIDDEN_COMPONENTS or component not in _ALLOWED_COMPONENTS:
             # Active scanning, scripting and auth components are unreachable by

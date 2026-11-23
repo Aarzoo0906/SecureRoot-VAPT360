@@ -1,10 +1,10 @@
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.models.enums import ScanModule, ScanStatus
+from app.models.enums import FindingStatus, ScanModule, ScanStatus, Severity
 
 
 class ScanJobCreate(BaseModel):
@@ -20,6 +20,9 @@ class ScanJobCreate(BaseModel):
     profile_id: uuid.UUID
     # Validated against the profile's module schema after merging.
     config_overrides: dict[str, Any] | None = None
+    # Day 2 mobile: the uploaded APK a mobsf-static job analyses. Required for
+    # that profile, refused for every other one.
+    artifact_id: uuid.UUID | None = None
 
     @field_validator("config_overrides")
     @classmethod
@@ -66,5 +69,69 @@ class ScanJobResponse(BaseModel):
     cancelled_at: datetime | None
     cancelled_by_id: uuid.UUID | None
     error_message: str | None
+    artifact_id: uuid.UUID | None = None
+    # Final sprint Day 1: what happened (succeeded, partial, timed_out,
+    # target_unreachable, scope_rejected, cancelled, ...); null while running.
+    outcome: str | None = None
+    cancel_requested_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+    # Day 26 history enrichment (recorded facts only). `finding_count` is the
+    # job's finding occurrences and is null unless the job completed.
+    finding_count: int | None = None
+    requested_by_name: str | None = None
+    profile_key: str | None = None
+    profile_name: str | None = None
+
+
+ComparisonCategory = Literal["new", "reopened", "persisting", "severity_increased", "severity_decreased",
+                             "unchanged", "no_longer_observed"]
+
+
+class ComparisonJobSummary(BaseModel):
+    id: uuid.UUID
+    status: ScanStatus
+    scanner: str
+    module: ScanModule
+    profile_id: uuid.UUID | None
+    profile_name: str | None
+    queued_at: datetime | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    finding_count: int
+    scanner_version: str | None
+
+
+class ComparisonItem(BaseModel):
+    finding_id: uuid.UUID
+    category: Literal["new", "reopened", "severity_increased", "severity_decreased", "unchanged", "no_longer_observed"]
+    title: str | None
+    location: str | None
+    rule: str | None
+    fingerprint: str
+    baseline_severity: Severity | None
+    target_severity: Severity | None
+    current_status: FindingStatus
+    current_severity: Severity
+    first_seen_at: datetime
+    last_seen_at: datetime
+    previously_seen: bool
+    # Set only when an analyst closed the finding (resolved, accepted risk,
+    # false positive); "no longer observed" alone is never a verdict.
+    analyst_verdict: str | None
+
+
+class ScanComparison(BaseModel):
+    project_id: uuid.UUID
+    asset_id: uuid.UUID
+    asset_name: str | None
+    asset_target: str | None
+    target_job: ComparisonJobSummary
+    baseline_job: ComparisonJobSummary
+    counts: dict[str, int]
+    warnings: list[str]
+    category: ComparisonCategory | None
+    items: list[ComparisonItem]
+    total: int
+    limit: int
+    offset: int

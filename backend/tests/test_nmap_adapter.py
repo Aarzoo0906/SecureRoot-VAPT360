@@ -95,6 +95,28 @@ def no_real_processes(monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("Popen must not be called")))
 
 
+# Operational readiness: private/reserved destinations need an explicit lab
+# network, and hostnames are resolved by the platform. The historical tests
+# below use 10.0.0.0/8 and 2001:db8::/32 targets, so this module opts in to
+# those as its "lab", and DNS is a fixed table (no lookup ever leaves the test).
+LAB = "10.0.0.0/8,2001:db8::/32"
+DNS = {"host.lab.example": ["10.0.0.7"], "db01.lab.example": ["10.0.0.8"], "a.example.com": ["10.0.0.9"]}
+
+
+def fake_resolver(host):
+    if host not in DNS:
+        raise OSError("name not known")
+    return list(DNS[host])
+
+
+@pytest.fixture(autouse=True)
+def lab_and_dns(monkeypatch):
+    from app.core.config import get_settings
+    import app.scanners.network.nmap as nmap_module
+    monkeypatch.setattr(get_settings(), "scanner_lab_networks", LAB)
+    monkeypatch.setattr(nmap_module, "system_resolver", fake_resolver)
+
+
 # --------------------------------------------------------------------------
 # Configuration
 # --------------------------------------------------------------------------
@@ -198,7 +220,9 @@ def test_unsupported_or_invalid_targets_rejected(asset_type, value, fragment):
     (AssetType.IP_ADDRESS, "2001:db8::1"), (AssetType.DOMAIN, "host.lab.example"), (AssetType.HOST, "db01.lab.example"),
 ])
 def test_supported_targets_accepted(asset_type, value):
-    assert NmapAdapter(FakeRunner()).prepare(JOB, target(asset_type, value), {}).arguments[-1] == value
+    args = NmapAdapter(FakeRunner()).prepare(JOB, target(asset_type, value), {}).arguments
+    # Hostnames are pinned to the platform-resolved, policy-checked address.
+    assert args[-1] == (DNS[value][0] if value in DNS else value)
 
 
 # --------------------------------------------------------------------------
@@ -213,7 +237,7 @@ def test_missing_executable_not_allowlisted_and_not_installed(monkeypatch):
     assert r.status is ExecutionStatus.ADAPTER_UNAVAILABLE and "not installed" in r.error.detail
     # Default runner is built from settings, whose allowlist is empty in tests.
     monkeypatch.setattr("app.scanners.network.nmap.get_settings", lambda: type("S", (), {
-        "scanner_executables": "", "execution_max_duration_seconds": 3600,
+        "scanner_executables": "", "execution_max_duration_seconds": 3600, "scanner_lab_networks": LAB,
         "execution_stdout_limit_bytes": 1024 * 1024, "execution_stderr_limit_bytes": 65536, "execution_grace_seconds": 5})())
     assert NmapAdapter().run(JOB, target(), {}).status is ExecutionStatus.ADAPTER_UNAVAILABLE
 
@@ -225,10 +249,17 @@ def test_process_timeout():
 
 
 def test_non_zero_exit_code():
-    runner = FakeRunner(stdout="", exit_code=1, stderr="Failed to resolve \"nope.invalid\".\nWARNING: more")
-    r = NmapAdapter(runner).run(JOB, target(AssetType.DOMAIN, "nope.invalid"), {})
+    runner = FakeRunner(stdout="", exit_code=1, stderr="Unknown error\nWARNING: more")
+    r = NmapAdapter(runner).run(JOB, target(), {})
     assert r.status is ExecutionStatus.EXECUTION_FAILED
-    assert r.error.detail == 'nmap exited with status 1: Failed to resolve "nope.invalid".'
+    assert r.error.detail == "nmap exited with status 1: Unknown error"
+
+
+def test_unresolvable_hostname_fails_before_nmap_runs():
+    runner = FakeRunner()
+    r = NmapAdapter(runner).run(JOB, target(AssetType.DOMAIN, "nope.invalid"), {})
+    assert r.status is ExecutionStatus.TARGET_UNREACHABLE and "could not be resolved" in r.error.detail
+    assert runner.calls == []                        # nothing was started
 
 
 def test_timeout_is_capped_by_runner_limits():
@@ -371,7 +402,8 @@ def test_worker_runs_nmap_job_end_to_end(db, project_a, approved_asset, network_
     db.refresh(job)
     assert job.status is ScanStatus.COMPLETED, job.error_message
     executable, args, _ = fake_nmap.calls[0]
-    assert executable == "nmap" and args[-1] == approved_asset.target and "-sT" in args and "-sV" in args
+    assert executable == "nmap" and args[-1] == DNS[approved_asset.target][0] and "-sT" in args and "-sV" in args
+    assert approved_asset.target not in args         # Nmap never resolves names itself
     done = events(db, job.id, "execution.completed")[0]
     assert done.metadata_["hosts_up"] == 3 and done.metadata_["open_ports"] == 4 and done.metadata_["finding_count"] == 2
     assert done.metadata_["synthetic"] is False
@@ -485,3 +517,94 @@ def test_worker_stop_ends_polling_loop(db):
     worker.stop()
     t.join(timeout=3)
     assert not t.is_alive()
+
+
+# --------------------------------------------------------------------------
+# Operational readiness: destination policy, DNS pinning, no false "clean"
+# --------------------------------------------------------------------------
+from app.core import netpolicy  # noqa: E402
+
+NO_HOST_UP = ('<nmaprun version="7.95"><host><status state="down" reason="no-response"/>'
+              '<address addr="93.184.215.14" addrtype="ipv4"/></host>'
+              '<runstats><hosts up="0" down="1" total="1"/></runstats></nmaprun>')
+UNRESOLVED = '<nmaprun version="7.95"><runstats><hosts up="0" down="0" total="0"/></runstats></nmaprun>'
+
+
+@pytest.mark.parametrize("asset_type,value", [
+    (AssetType.IP_ADDRESS, "172.21.0.2"),        # the platform's own Docker networks
+    (AssetType.IP_ADDRESS, "192.168.1.10"),
+    (AssetType.IP_ADDRESS, "100.64.0.1"),        # CGNAT
+    (AssetType.IP_ADDRESS, "127.0.0.1"),
+    (AssetType.IP_ADDRESS, "169.254.169.254"),   # cloud metadata
+    (AssetType.IP_ADDRESS, "fd00::1"),
+    (AssetType.NETWORK_RANGE, "172.21.0.0/24"),
+    (AssetType.NETWORK_RANGE, "203.0.113.0/24"),  # documentation range
+])
+def test_private_and_reserved_targets_refused_without_lab(monkeypatch, asset_type, value):
+    from app.core.config import get_settings
+    monkeypatch.setattr(get_settings(), "scanner_lab_networks", "")
+    runner = FakeRunner()
+    r = NmapAdapter(runner).run(JOB, target(asset_type, value), {})
+    assert r.status is ExecutionStatus.UNSUPPORTED_TARGET and "lab networks" in r.error.detail
+    assert runner.calls == []
+
+
+@pytest.mark.parametrize("value", ["127.0.0.1", "169.254.169.254", "::1"])
+def test_loopback_and_link_local_are_never_allowed_even_in_a_lab(value):
+    assert not netpolicy.address_allowed(value, netpolicy.parse_lab_networks(LAB))
+    r = NmapAdapter(FakeRunner()).run(JOB, target(AssetType.IP_ADDRESS, value), {})
+    assert r.status is ExecutionStatus.UNSUPPORTED_TARGET
+
+
+def test_public_targets_are_allowed_without_lab(monkeypatch):
+    from app.core.config import get_settings
+    monkeypatch.setattr(get_settings(), "scanner_lab_networks", "")
+    assert NmapAdapter(FakeRunner()).prepare(JOB, target(AssetType.IP_ADDRESS, "93.184.215.14"), {}).arguments[-1] == "93.184.215.14"
+    assert NmapAdapter(FakeRunner()).prepare(JOB, target(AssetType.NETWORK_RANGE, "93.184.215.0/24"), {}).arguments[-1] == "93.184.215.0/24"
+
+
+def test_range_must_be_entirely_inside_one_lab_network(monkeypatch):
+    from app.core.config import get_settings
+    monkeypatch.setattr(get_settings(), "scanner_lab_networks", "10.77.0.0/25")
+    ok = NmapAdapter(FakeRunner()).prepare(JOB, target(AssetType.NETWORK_RANGE, "10.77.0.0/26"), {})
+    assert ok.arguments[-1] == "10.77.0.0/26"
+    r = NmapAdapter(FakeRunner()).run(JOB, target(AssetType.NETWORK_RANGE, "10.77.0.0/24"), {})
+    assert r.status is ExecutionStatus.UNSUPPORTED_TARGET
+
+
+def test_hostname_resolving_to_internal_address_is_refused(monkeypatch):
+    """DNS rebinding / internal names: every resolved address is checked."""
+    runner = FakeRunner()
+    adapter = NmapAdapter(runner, resolver=lambda host: ["93.184.215.14", "172.21.0.2"])
+    from app.core.config import get_settings
+    monkeypatch.setattr(get_settings(), "scanner_lab_networks", "")
+    r = adapter.run(JOB, target(AssetType.DOMAIN, "rebind.example.org"), {})
+    assert r.status is ExecutionStatus.UNSUPPORTED_TARGET and "resolves to a private" in r.error.detail
+    assert runner.calls == []
+
+
+def test_hostname_is_pinned_and_capped(monkeypatch):
+    addrs = [f"93.184.215.{i}" for i in range(1, 20)]
+    args = NmapAdapter(FakeRunner(), resolver=lambda host: addrs + addrs).prepare(
+        JOB, target(AssetType.DOMAIN, "many.example.org"), {}).arguments
+    assert args[-8:] == addrs[:8] and "many.example.org" not in args and "-n" in args
+
+
+@pytest.mark.parametrize("xml", [NO_HOST_UP, UNRESOLVED])
+def test_no_host_up_is_a_failure_not_a_clean_result(xml):
+    r = NmapAdapter(FakeRunner(stdout=xml)).run(JOB, target(), {})
+    assert r.status is ExecutionStatus.TARGET_UNREACHABLE
+    assert "no target host responded" in r.error.detail and "Not recorded as a clean result" in r.error.detail
+    assert r.findings == [] and r.inventory is None
+
+
+@pytest.mark.parametrize("value,fragment", [
+    ("127.0.0.0/24", "loopback"), ("169.254.0.0/16", "link-local"), ("10.0.0.0/7", "broader"), ("10.0.0.1/24", "not a network"),
+])
+def test_lab_network_setting_rejects_dangerous_values(value, fragment):
+    with pytest.raises(ValueError) as exc:
+        netpolicy.parse_lab_networks(value)
+    assert fragment in str(exc.value)
+    from app.core.config import Settings
+    with pytest.raises(Exception):
+        Settings(scanner_lab_networks=value, _env_file=None, database_url="postgresql+psycopg://u:p@127.0.0.1:5433/x")

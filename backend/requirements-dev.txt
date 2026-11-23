@@ -1,0 +1,5 @@
+# Test-only dependencies (2026-11-23). Not installed in any image.
+#   pip install -r requirements.txt -r requirements-dev.txt
+#   pytest --cov=app --cov-report=term-missing
+pytest-cov==7.0.0     # MIT
+coverage==7.17.4      # Apache-2.0 (pulled in by pytest-cov)

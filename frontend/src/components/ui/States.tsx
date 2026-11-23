@@ -53,7 +53,7 @@ interface ErrorStateProps extends StateProps {
 export function ErrorState({ message, onRetry, inline = false, title = "Something went wrong", ...rest }: ErrorStateProps) {
   if (inline) {
     return (
-      <div role="alert" className="flex items-center justify-between gap-3 border-t border-critical/30 bg-critical/10 px-5 py-3 text-xs text-red-300">
+      <div role="alert" className="flex items-center justify-between gap-3 border-t border-critical/30 bg-critical/10 px-5 py-3 text-xs text-critical-fg">
         <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4" aria-hidden="true" />{message}</span>
         {onRetry && <Button size="sm" variant="ghost" onClick={onRetry}>Retry</Button>}
       </div>

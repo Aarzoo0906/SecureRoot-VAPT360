@@ -28,7 +28,12 @@ app.add_middleware(
     allow_origins=settings.cors_origin_list,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization"],
+    # X-VAPT360-Request: the CSRF header required by /auth/refresh and
+    # /auth/logout (refresh-cookie sessions). Without it the browser's
+    # preflight fails and a reload cannot restore the session.
+    allow_headers=["Content-Type", "Authorization", "X-VAPT360-Request"],
+    # Day 25: the browser needs the report's filename and id from a download.
+    expose_headers=["Content-Disposition", "X-Report-Id", "X-Total-Count"],
 )
 
 app.include_router(api_router)

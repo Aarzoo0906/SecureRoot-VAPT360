@@ -15,12 +15,14 @@ import { useRevealOnScroll } from "../hooks/useScrollEffects";
 interface LandingPageProps {
   signedIn: boolean;
   onSignIn: () => void;
+  /** Self-registration page; the page itself says if sign-up is closed. */
+  onGetStarted?: () => void;
   onEnterApp: () => void;
 }
 
 const TITLE = "SecureRoot VAPT360 — See Every Vulnerability. Secure Every Asset.";
 
-export function LandingPage({ signedIn, onSignIn, onEnterApp }: LandingPageProps) {
+export function LandingPage({ signedIn, onSignIn, onGetStarted, onEnterApp }: LandingPageProps) {
   const root = useRevealOnScroll<HTMLDivElement>();
   const primary = signedIn ? onEnterApp : onSignIn;
 
@@ -37,7 +39,7 @@ export function LandingPage({ signedIn, onSignIn, onEnterApp }: LandingPageProps
       <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:text-white">
         Skip to content
       </a>
-      <LandingNav signedIn={signedIn} onSignIn={onSignIn} onEnterApp={onEnterApp} />
+      <LandingNav signedIn={signedIn} onSignIn={onSignIn} onGetStarted={onGetStarted ?? onSignIn} onEnterApp={onEnterApp} />
       <main id="main-content">
         <Hero onExplore={explore} onSignIn={primary} signedIn={signedIn} />
         <Marquee />

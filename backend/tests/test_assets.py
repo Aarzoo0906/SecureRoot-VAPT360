@@ -95,19 +95,12 @@ def test_create_mobile(client, project, admin_headers):
     assert r.json()["attributes"] == {"platform": "android", "file_name": "banking-1.4.2.apk", "version": "1.4.2"}
 
 
-def test_create_cloud(client, project, admin_headers):
-    r = _create(client, project, CLOUD, admin_headers)
-    assert r.status_code == 201, r.text
-    assert r.json()["attributes"]["provider"] == "aws"
-    azure = {"name": "Azure", "asset_type": "cloud_account",
-             "target": "3F2504E0-4F89-11D3-9A0C-0305E82C3301", "attributes": {"provider": "azure"}}
-    r2 = _create(client, project, azure, admin_headers)
-    assert r2.status_code == 201 and r2.json()["target"] == "3f2504e0-4f89-11d3-9a0c-0305e82c3301"
-    gcp = {"name": "GCP", "asset_type": "cloud_account", "target": "secureroot-prod-1", "attributes": {"provider": "gcp"}}
-    assert _create(client, project, gcp, admin_headers).status_code == 201
+def test_cloud_asset_types_are_retired(client, project, admin_headers):
+    # 2026-11-23: cloud categories removed; these types can no longer be created.
+    for body in (CLOUD, {"name": "K8s", "asset_type": "kubernetes_cluster", "target": "cluster-1"}):
+        r = _create(client, project, body, admin_headers)
+        assert r.status_code == 422, r.text
 
-
-# Registration is not authorisation ------------------------------------------
 def test_registration_does_not_approve_or_create_scans(client, db, project, admin_headers):
     r = _create(client, project, DOMAIN, admin_headers)
     assert r.status_code == 201
@@ -238,19 +231,6 @@ def test_invalid_api_spec_url_rejected(client, project, admin_headers):
 
 
 @pytest.mark.parametrize("attrs, target", [
-    ({"provider": "digitalocean"}, "123456789012"),
-    ({}, "123456789012"),
-    ({"provider": "aws"}, "12345"),
-    ({"provider": "azure"}, "not-a-guid"),
-    ({"provider": "gcp"}, "Bad_Project"),
-    ({"provider": "aws", "region": "../x"}, "123456789012"),
-])
-def test_invalid_cloud_rejected(client, project, admin_headers, attrs, target):
-    body = {**CLOUD, "attributes": attrs, "target": target}
-    assert _create(client, project, body, admin_headers).status_code == 422
-
-
-@pytest.mark.parametrize("attrs, target", [
     ({"platform": "android", "file_name": "../../etc/passwd"}, "com.example.app"),
     ({"platform": "android", "file_name": "C:\\apps\\bank.apk"}, "com.example.app"),
     ({"platform": "android", "file_name": "bank.exe"}, "com.example.app"),
@@ -264,7 +244,7 @@ def test_invalid_mobile_rejected(client, project, admin_headers, attrs, target):
 
 
 def test_reserved_types_not_registrable(client, project, admin_headers):
-    for t in ("host", "kubernetes_cluster", "other", "server"):
+    for t in ("host", "kubernetes_cluster", "cloud_account", "other", "server"):
         r = _create(client, project, {"name": "x", "asset_type": t, "target": "x.example.com"}, admin_headers)
         assert r.status_code == 422, t
 
@@ -285,7 +265,7 @@ def test_body_project_id_rejected(client, db, project, admin_headers):
 
 def test_secret_like_attributes_rejected(client, project, admin_headers):
     for key in ("api_key", "aws_secret_access_key", "password", "access_token"):
-        body = {**CLOUD, "attributes": {"provider": "aws", key: "AKIA..."}}
+        body = {**MOBILE, "attributes": {"platform": "android", key: "AKIA..."}}
         assert _create(client, project, body, admin_headers).status_code == 422, key
 
 
@@ -330,3 +310,63 @@ def test_create_web_application(client, project, admin_headers):
     for bad in ("shop.example.com", "ftp://shop.example.com", "https://user:pw@shop.example.com",
                 "https://shop.example.com/#frag", "https://shop.example.com:99999"):
         assert _create(client, project, {"name": "x", "asset_type": "web_application", "target": bad}, admin_headers).status_code == 422, bad
+
+
+# K9 (2026-11-20): asset create/update are audited ---------------------------
+
+def _asset_events(db, asset_id, event_type):
+    from sqlalchemy import select
+    from app.models.audit_event import AuditEvent
+    db.expire_all()
+    return list(db.scalars(select(AuditEvent).where(AuditEvent.asset_id == asset_id,
+                                                     AuditEvent.event_type == event_type)
+                           .order_by(AuditEvent.occurred_at)))
+
+
+def test_create_asset_records_audit_event_with_actor(client, db, project, admin, admin_headers):
+    r = _create(client, project, CIDR, admin_headers)
+    assert r.status_code == 201
+    events = _asset_events(db, uuid.UUID(r.json()["id"]), "asset.created")
+    assert len(events) == 1
+    e = events[0]
+    assert e.actor_type == "user" and e.actor_id == admin.id and e.outcome == "success"
+    assert e.project_id == project.id
+    assert e.metadata_["target"] == "10.20.0.0/24" and e.metadata_["asset_type"] == "network_range"
+
+
+def test_update_target_records_before_and_after(client, db, project, admin, admin_headers):
+    created = _create(client, project, CIDR, admin_headers).json()
+    r = client.patch(f"/api/v1/assets/{created['id']}", json={"target": "10.20.0.0/29"}, headers=admin_headers)
+    assert r.status_code == 200 and r.json()["target"] == "10.20.0.0/29"
+    events = _asset_events(db, uuid.UUID(created["id"]), "asset.updated")
+    assert len(events) == 1
+    meta = events[0].metadata_
+    assert meta["changed_fields"] == "target"
+    assert meta["target_before"] == "10.20.0.0/24" and meta["target_after"] == "10.20.0.0/29"
+    assert events[0].actor_id == admin.id and events[0].project_id == project.id
+
+
+def test_noop_update_records_nothing(client, db, project, admin_headers):
+    created = _create(client, project, CIDR, admin_headers).json()
+    r = client.patch(f"/api/v1/assets/{created['id']}", json={"target": "10.20.0.0/24", "name": CIDR["name"]},
+                     headers=admin_headers)
+    assert r.status_code == 200
+    assert _asset_events(db, uuid.UUID(created["id"]), "asset.updated") == []
+
+
+def test_rejected_update_records_nothing_and_keeps_target(client, db, project, admin_headers, analyst_headers):
+    created = _create(client, project, CIDR, admin_headers).json()
+    bad = client.patch(f"/api/v1/assets/{created['id']}", json={"target": "not a range"}, headers=admin_headers)
+    assert bad.status_code == 422
+    denied = client.patch(f"/api/v1/assets/{created['id']}", json={"target": "10.20.0.0/29"}, headers=analyst_headers)
+    assert denied.status_code == 403                     # still admin-only
+    assert _asset_events(db, uuid.UUID(created["id"]), "asset.updated") == []
+    assert client.get(f"/api/v1/assets/{created['id']}", headers=admin_headers).json()["target"] == "10.20.0.0/24"
+
+
+def test_existing_history_is_untouched_by_an_update(client, db, project, admin_headers):
+    created = _create(client, project, CIDR, admin_headers).json()
+    first = _asset_events(db, uuid.UUID(created["id"]), "asset.created")
+    client.patch(f"/api/v1/assets/{created['id']}", json={"name": "LAN renamed"}, headers=admin_headers)
+    again = _asset_events(db, uuid.UUID(created["id"]), "asset.created")
+    assert [(e.id, e.detail, e.metadata_) for e in again] == [(e.id, e.detail, e.metadata_) for e in first]

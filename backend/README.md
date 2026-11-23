@@ -8,7 +8,7 @@ Windows PowerShell, run from the `backend/` directory with the venv active.
 ```
 app/
 ├── main.py            FastAPI app, CORS, /, /health, /health/db, mounts /api/v1
-├── cli.py             Operational commands (create-admin)
+├── cli.py             Operational commands (create-admin, create-super-admin, purge-retention)
 ├── core/
 │   ├── config.py      Pydantic Settings (DB, CORS, JWT)
 │   └── security.py    Argon2id hashing, JWT create/decode
@@ -122,6 +122,15 @@ The same validation rules as the API apply. Self-registration is **off by
 default**; set `ALLOW_PUBLIC_REGISTRATION=true` only while analysts are being
 onboarded, then remove it again.
 
+Since Phase 1 (2026-11-23) the `admin` role is an **Organisation Admin**:
+`create-admin` places the account in the default organisation, or in another
+one with `--organization <slug>`. The platform operator is created with
+`python -m app.cli create-super-admin --email ... --full-name ...`; a super
+admin has no organisation and cannot read any tenant data. After that, prefer
+invitations (`POST /api/v1/organization/invitations`) over the CLI. Retention
+is applied with `python -m app.cli purge-retention` (dry run) and
+`purge-retention --apply`. See [../docs/multi-tenancy.md](../docs/multi-tenancy.md).
+
 ## Clients and projects
 
 Every endpoint requires a bearer token. **Admin** may create, update and
@@ -224,10 +233,11 @@ syntactic only and is performed with the standard library (`ipaddress`,
 | CIDR | `network_range` | CIDR with explicit prefix and host bits zero: `10.0.0.0/24` yes, `10.0.0.1/24` and `10.0.0.0` no. Never expanded. | none |
 | API | `api` | Absolute `http://` or `https://` URL with a host, no userinfo, no fragment. HTTP is allowed because internal lab targets often lack TLS; prefer HTTPS. | optional `spec_url` (http(s) URL, not fetched) |
 | MOBILE | `mobile_application` | Reverse-DNS application id, e.g. `com.example.banking`. | `platform`: `android` or `ios`. Optional `file_name` (plain `name.apk` / `name.ipa`, no path) and `version`. Binaries are not uploaded or processed. |
-| CLOUD | `cloud_account` | AWS: 12-digit account id. Azure: subscription GUID. GCP: project id. | `provider`: `aws`, `azure` or `gcp`. Optional `region`. Credentials are never accepted. |
 
-`web_application`, `host`, `kubernetes_cluster` and `other` remain in the
-enum for later modules but cannot be registered through this API yet (422).
+`web_application`, `host` and `other` remain in the enum for later modules but
+cannot be registered through this API yet (422). `cloud_account` and
+`kubernetes_cluster` are retired (Phase 1): existing rows load, new ones are
+refused.
 
 `attributes` is a flat JSON object: at most 20 snake_case keys, scalar values
 up to 500 characters, 4 KiB total. Any key containing `secret`, `password`,
@@ -378,8 +388,8 @@ reason code otherwise. The checks, in order:
    lists the asset as included;
 5. the asset type is supported by the requested module (`web`: domain,
    web_application; `api`: api; `mobile`: mobile_application; `network`:
-   domain, ip_address, network_range, host; `public_cloud`: cloud_account;
-   `private_cloud`: kubernetes_cluster).
+   domain, ip_address, network_range, host). The retired `public_cloud` and
+   `private_cloud` modules support no asset type, so they always refuse.
 
 Reason codes: `no_authorization`, `not_in_scope`, `asset_excluded`,
 `revoked`, `not_active`, `not_yet_valid`, `expired`, `not_approved`,
@@ -444,7 +454,7 @@ activity happens, and no findings are produced. Every profile response says
 A profile is a predefined, safe way of running one module. It names a
 `scanner_adapter` from the server-side registry
 (`scan_profile_service.ADAPTERS`: `zap-baseline`, `nuclei-api`,
-`mobsf-static`, `nmap-discovery`, `prowler`, `kubescape`) and holds a
+`openapi-checks`, `mobsf-static`, `nmap-discovery`) and holds a
 `config` validated against that module's closed schema
 (`app/schemas/scan_profile.py`). Schemas use `extra="forbid"`, so only the
 listed keys exist: enumerations, bounded integers, booleans and short
@@ -459,10 +469,9 @@ rejected outright.
 | `api-passive` | api | nuclei-api | api | passive, 5 req/s |
 | `mobile-static` | mobile | mobsf-static | mobile_application | static only |
 | `network-discovery` | network | nmap-discovery | domain, host, ip_address, network_range | top-100, polite, no service probes |
-| `public-cloud-cis-l1` | public_cloud | prowler | cloud_account | CIS level 1 |
-| `private-cloud-cis` | private_cloud | kubescape | kubernetes_cluster | CIS |
 
-All six are seeded by migration `7de083dd1c5c` with fixed ids, enabled, and
+The two cloud profiles were retired by migration `a1d4c7e2b9f3` (deleted, or
+disabled where historical jobs reference them). The original profiles were seeded by migration `7de083dd1c5c` with fixed ids, enabled, and
 `max_duration_minutes: 60`. Profiles are read-only over HTTP; a profile that
 is referenced by any job cannot be deleted (database RESTRICT).
 
@@ -669,14 +678,11 @@ synthetic. Registered is not implemented:
 | Adapter id | Module | Mode | Status |
 | --- | --- | --- | --- |
 | `zap-baseline` | web | http_api | **implemented** (Day 12, passive baseline) |
-| `nuclei-api` | api | subprocess | planned |
-| `openapi-checks` | api | import | planned |
-| `mobsf-static` | mobile | http_api | planned |
+| `nuclei-api` | api | subprocess | **implemented** |
+| `openapi-checks` | api | import | **implemented** |
+| `mobsf-static` | mobile | http_api | **implemented** |
 | `nmap-discovery` | network | subprocess | **implemented** (Day 11) |
-| `greenbone-import` | network | import | planned |
-| `prowler` | public_cloud | subprocess | planned |
-| `kubescape` | private_cloud | subprocess | planned |
-| `private-cloud-import` | private_cloud | import | planned |
+| `greenbone-import` | network | import | **implemented** (report import) |
 | `mock` | web (any asset type) | import | implemented, **synthetic** |
 
 The worker image contains `nmap` 7.95 (NPSL); see the Day 11 section.
@@ -1443,10 +1449,37 @@ timezone (`utils/riskAcceptance.ts`), so "today" is always in the future.
 | --- | --- | --- |
 | `GET /api/v1/findings` | any authenticated | filters `project_id`, `asset_id`, `severity[]`, `status[]`, `scanner`, `search` (literal substring on title, location, rule id); `sort`, `order`, `limit` ≤ 200, `offset` |
 | `GET /api/v1/findings/summary` | any authenticated | counts by status, severity (all and active), scanner, assets affected |
-| `GET /api/v1/findings/{id}` | any authenticated | detail incl. latest redacted excerpt, hash, `correlated_count` |
-| `GET /api/v1/findings/{id}/occurrences` | any authenticated | newest first, paginated |
+| `GET /api/v1/findings/{id}` | any authenticated | detail incl. latest redacted excerpt, hash, `evidence_seen_at`, `evidence_scan_job_id`, `correlated_count`, `project_name`, `comment_count` |
+| `GET /api/v1/findings/{id}/occurrences` | any authenticated | newest first, paginated; per-occurrence excerpt, hash, metadata |
 | `GET /api/v1/findings/{id}/history` | any authenticated | chronological, with the actor's e-mail |
-| `PATCH /api/v1/findings/{id}/status` | analyst, admin | body `status`, `reason`, `risk_accepted_until`; writes `finding.status_changed` audit |
+| `PATCH /api/v1/findings/{id}/status` | analyst, admin | body `status`, `reason`, `risk_accepted_until`, optional `expected_status` (409 if the status changed since it was loaded); writes `finding.status_changed` audit |
+| `GET /api/v1/findings/{id}/comments` | any authenticated | oldest first, paginated (`limit` ≤ 200); author e-mail and name |
+| `POST /api/v1/findings/{id}/comments` | analyst, admin | body `{"body": "..."}`; 201; append-only (no PATCH/DELETE route); writes `finding.comment_added` audit without the text |
+
+### Finding review (Day 24)
+
+* **Comments** (`finding_comments`, migration `f4a1c9e7b2d6`): plain-text
+  analyst notes, 1–4000 characters (DB CHECK and service), CRLF normalised,
+  trailing spaces trimmed, runs of blank lines collapsed, control characters
+  (incl. NUL) rejected. Secrets matching the evidence redaction patterns are
+  replaced with `[REDACTED]` before storage and the create response says so
+  (`redacted: true`). Never parsed as HTML or Markdown; the UI renders the
+  text as a text node. Append-only: a correction is a new comment.
+  `author_id` is set NULL if the user is removed; comments cascade with the
+  finding.
+* **Stale updates**: the UI sends `expected_status`; if another analyst
+  changed the status first the server answers 409, nothing is written, and
+  the UI reloads the finding. The row lock (`FOR UPDATE`) still serialises
+  concurrent requests; `expected_status` adds the "you were looking at an
+  old state" check on top. Omitting it keeps the Day 14 behaviour.
+* **Evidence read path**: excerpts in detail and occurrence responses are
+  re-redacted and re-bounded (2,000) on the way out and occurrence metadata
+  is re-filtered with `safe_metadata`, so a row written by any path other
+  than ingestion still cannot leak a credential. No raw artefact, file path
+  or download exists; analyst-uploaded evidence is not supported (it would
+  need a storage design, see `docs/day24-finding-review-report.md`).
+* Status values and the transition table are unchanged; "reopened" is the
+  transition back to `open` (counted in `reopened_count`).
 
 Authorization limitation (unchanged design): roles are global, there is no
 project membership table. "Project scoping" means every list and summary
@@ -1461,9 +1494,93 @@ any project's findings, as with assets and scan jobs today.
 not an XSS defence and is documented as such), a typed client
 `services/findings.ts`, the Vulnerabilities page (`pages/Findings.tsx`:
 filters, search, pagination, detail panel with evidence, occurrences,
-history and status changes) and a dashboard that reads severity counts and
+history and status changes; Day 24 added per-detection evidence and metadata
+(`components/findings/EvidencePanel.tsx`), analyst comments
+(`components/findings/FindingComments.tsx`), confirmation for closing and
+reopening, stale-update handling and explicit "not provided" / "none
+recorded" values via `utils/findingReview.ts`) and a dashboard that reads severity counts and
 recent findings from the API. Statistics, scan activity and module cards are
 still demonstration data and are labelled as such.
+
+## Scan history, reruns and comparison (Day 26)
+
+`app/services/scan_history_service.py`; routes in `app/api/routes/scan_jobs.py`.
+
+| Method and path | Role | Notes |
+| --- | --- | --- |
+| `GET /api/v1/projects/{id}/scan-jobs` | analyst, admin | Day 20 list, extended: `status` (repeatable), `asset_id`, `module`, `scanner`, `requested_by_id`, `queued_from`/`queued_to` (dates), `order` (`desc`/`asc` by queue time), `limit` ≤ 200, `offset`; total in `X-Total-Count`. Rows add `finding_count` (occurrences; null unless completed), `requested_by_name`, `profile_key`, `profile_name`; `error_message` is redacted on read |
+| `POST /api/v1/scan-jobs/{id}/rerun` | analyst, admin | 201 with a NEW queued job; `scan_job.rerun` audit. 409 when the original assessment cannot be reproduced (see below) or is not authorized now |
+| `GET /api/v1/projects/{id}/scan-jobs/{job_id}/comparison?baseline_job_id=` | analyst, admin | Read-only comparison; `category`, `limit` ≤ 500, `offset`. 404 for a job outside the project (same as unknown), 409 incompatible, 422 same job / baseline not earlier |
+
+**Rerun.** Only finished jobs (completed, failed, cancelled). The new job is
+created through the normal `create_scan_job` path, so the current
+authorization, current scope approval, profile enabled state and asset/profile
+compatibility are evaluated now; the original job's authorization is never
+reused and the original row and audit trail are not touched. Refused (409)
+if: the asset or profile is gone; the profile now uses another adapter or
+module; the adapter is not implemented (e.g. `mobsf-static`); the original
+effective configuration no longer re-validates identically; the asset target
+differs from the original job's or the current approval's snapshot; for
+`openapi-checks`, the current specification's SHA-256 differs from the one the
+original job recorded (or none was recorded).
+
+**Comparison.** Both jobs completed, same project, asset, module and scanner;
+the baseline finished first. Identity is the finding row (asset +
+normalised fingerprint), matched through `finding_occurrences`. Categories:
+`new`, `reopened` (system reopen recorded between the two scans),
+`severity_increased` / `severity_decreased` / `unchanged` (together
+`persisting`; per-run occurrence severities), `no_longer_observed` (a
+resolution *candidate*; `analyst_verdict` is set only when an analyst closed
+the finding). Warnings: different profiles or configuration, scanner version,
+OpenAPI document, fingerprint versions. Nothing is written.
+
+**Scope fix (Day 26).** `scope_service.evaluate_asset` now also requires the
+asset's current target to equal the target in the approved snapshot (reason
+`target_changed_since_approval`); job creation and worker re-validation both
+use it. `approve_scope` accepts a re-approval when (and only when) an approved
+target changed, invalidating the old approval with that reason.
+
+## PDF reports (Day 25)
+
+`app/reports/` builds a vulnerability assessment PDF from the project's own
+records: `context.py` (read-only, project-scoped, sanitised context),
+`renderer.py` (Jinja2 with autoescape + `StrictUndefined`; WeasyPrint with a
+URL fetcher that refuses every URL), `templates/report.html.j2` and
+`templates/report.css`.
+
+| Method and path | Role | Notes |
+| --- | --- | --- |
+| `POST /api/v1/projects/{id}/reports/preview` | analyst, admin | counts the report would contain (severity, status, assets selected / authorized / assessed, scan period, `too_large`) |
+| `POST /api/v1/projects/{id}/reports/pdf` | analyst, admin | `application/pdf`, `Content-Disposition: attachment; filename="VAPT360-Report-<client>-<project>-<YYYYMMDD>.pdf"` (ASCII slug), `Cache-Control: no-store`, `X-Report-Id`; writes `report.generated` audit (ids and counts only) |
+
+Body (all optional, `extra="forbid"`): `severities[]`, `statuses[]`,
+`asset_ids[]` (≤ 200, each must belong to the project, else 422 without
+detail), `detected_from` / `detected_to` (findings present in the window),
+`include_evidence`, `include_comments`, `include_status_history`,
+`classification` (`Confidential` | `Restricted` | `Internal`).
+
+* Sections: cover, contents, assessment overview (authorized scope versus
+  assets actually assessed), executive summary, severity distribution,
+  detailed findings (evidence, comments, review history), remediation summary,
+  scope notes. Missing data is labelled ("Not provided by the scanner"); no
+  risk score, CVE detail or remediation is invented; "no findings" is never
+  presented as "secure".
+* Every scanner- or analyst-supplied string is redacted again with the
+  evidence patterns, stripped of control characters and bounded while the
+  context is built. Reviewer identity is the user's full name, never e-mail.
+* Bounds: ≤ 300 findings and ≤ 800,000 characters of included text per
+  report (422 with guidance otherwise); about 0.1 s per page, worst case
+  ~30 s. Comments ≤ 20 and history ≤ 30 newest per finding.
+* The PDF is produced in memory and returned once; nothing is written to
+  disk or stored. Rendering errors return a generic 500 with the report id;
+  a host without WeasyPrint's native libraries returns 503.
+* Dependencies (`requirements.txt`): Jinja2, WeasyPrint (+ pure-Python
+  deps); pypdf for tests. WeasyPrint needs Pango/HarfBuzz/fontconfig:
+  Debian `apt-get install libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b
+  fonts-dejavu-core`; Windows MSYS2 `pacman -S mingw-w64-x86_64-pango`, then
+  set `PDF_NATIVE_LIBRARY_DIR=C:\msys64\mingw64\bin` (or
+  `WEASYPRINT_DLL_DIRECTORIES`) for the API and the test run. Fonts come from
+  the host; nothing is downloaded.
 
 ## Scanner egress proxy (Day 13)
 

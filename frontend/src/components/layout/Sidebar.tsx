@@ -1,6 +1,7 @@
 import { ChevronsLeft, ChevronsRight, ShieldCheck, X } from "lucide-react";
 import type { PageKey } from "../../types";
-import { navigationGroups } from "../navigation/navigation";
+import { useAuth } from "../../hooks/useAuth";
+import { navigationForRole } from "../navigation/navigation";
 
 interface SidebarProps {
   currentPage: PageKey;
@@ -20,6 +21,9 @@ export function Sidebar({
   onCloseMobile,
 }: SidebarProps) {
   const width = collapsed ? "lg:w-[72px]" : "lg:w-64";
+  // Role-based groups (utils/roles.ts); the backend enforces access again.
+  const { user } = useAuth();
+  const groups = navigationForRole(user?.role);
 
   return (
     <>
@@ -66,7 +70,7 @@ export function Sidebar({
 
         {/* Navigation groups */}
         <nav className="flex-1 overflow-y-auto px-3 py-4">
-          {navigationGroups.map((group) => (
+          {groups.map((group) => (
             <div key={group.title} className="mb-5">
               {!collapsed && (
                 <p className="mb-2 px-2 text-[11px] font-semibold uppercase tracking-wider text-text-dim">

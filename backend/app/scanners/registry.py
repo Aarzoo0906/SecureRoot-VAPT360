@@ -83,42 +83,24 @@ def _planned(scanner_id: str, name: str, module: ScanModule, types: set[AssetTyp
 def build_default_registry() -> AdapterRegistry:
     """Every tool on the roadmap, registered as *planned*. The mock adapter is
     the only implemented one and is synthetic."""
+    from app.scanners.mobile.mobsf import MobsfStaticAdapter
+    from app.scanners.imports.greenbone import GreenboneImportAdapter
     from app.scanners.mock import MockAdapter
     from app.scanners.network.nmap import NmapAdapter
     from app.scanners.api.nuclei import NucleiAdapter
+    from app.scanners.api.openapi_checks import OpenApiChecksAdapter
     from app.scanners.web.zap_baseline import ZapBaselineAdapter
 
     reg = AdapterRegistry()
     reg.register(ZapBaselineAdapter())  # Day 12: passive baseline via the internal ZAP daemon
     reg.register(NucleiAdapter())  # Day 13: allowlisted baseline templates via the egress proxy
-    reg.register(_planned(
-        "openapi-checks", "OpenAPI specification checks", ScanModule.API, {AssetType.API},
-        ExecutionMode.IMPORT, "Static conformance checks of a provided OpenAPI document.",
-    ))
-    reg.register(_planned(
-        "mobsf-static", "MobSF static analysis", ScanModule.MOBILE,
-        {AssetType.MOBILE_APPLICATION}, ExecutionMode.HTTP_API,
-        "Static analysis of a provided package through the MobSF API.", ">=3.9",
-    ))
+    reg.register(OpenApiChecksAdapter())  # Day 23: offline checks over the imported specification; no network
+    reg.register(MobsfStaticAdapter())  # Day 2 (final sprint): APK static analysis via the isolated MobSF service
     reg.register(NmapAdapter())  # Day 11: the first real adapter
-    reg.register(_planned(
-        "greenbone-import", "Greenbone/OpenVAS report import", ScanModule.NETWORK,
-        {AssetType.IP_ADDRESS, AssetType.NETWORK_RANGE, AssetType.DOMAIN, AssetType.HOST},
-        ExecutionMode.IMPORT, "Imports an exported Greenbone XML report; nothing is executed.",
-    ))
-    reg.register(_planned(
-        "prowler", "Prowler", ScanModule.PUBLIC_CLOUD, {AssetType.CLOUD_ACCOUNT},
-        ExecutionMode.SUBPROCESS, "Read-only cloud posture checks.", ">=4.0",
-    ))
-    reg.register(_planned(
-        "kubescape", "Kubescape", ScanModule.PRIVATE_CLOUD, {AssetType.KUBERNETES_CLUSTER},
-        ExecutionMode.SUBPROCESS, "Read-only Kubernetes configuration review.", ">=3.0",
-    ))
-    reg.register(_planned(
-        "private-cloud-import", "Private cloud results import", ScanModule.PRIVATE_CLOUD,
-        {AssetType.KUBERNETES_CLUSTER, AssetType.CLOUD_ACCOUNT}, ExecutionMode.IMPORT,
-        "Imports VMware or other private-cloud assessment exports; nothing is executed.",
-    ))
+    # Report import (nothing executed; import endpoint only, never queued).
+    # Public/private cloud (Prowler, Kubescape, VMware) were removed from the
+    # product on 2026-11-23: exactly four categories remain (web, api, mobile, network).
+    reg.register(GreenboneImportAdapter())
     reg.register(MockAdapter())
     return reg
 

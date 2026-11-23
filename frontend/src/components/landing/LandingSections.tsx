@@ -5,7 +5,7 @@
  * backend registry). Numbers in visualisations are labelled illustrative.
  */
 import {
-  ArrowRight, Boxes, ClipboardCheck, Cloud, CloudCog, Eye, FileText, Globe, KeyRound, Layers, ListChecks, Lock,
+  ArrowRight, Boxes, ClipboardCheck, Eye, FileText, Globe, KeyRound, Layers, ListChecks, Lock,
   Network, Plug, Radar, ScrollText, ShieldAlert, ShieldCheck, Smartphone, Target, UserCheck, type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -79,7 +79,7 @@ export function Hero({ onExplore, onSignIn, signedIn }: { onExplore: () => void;
             <Button variant="secondary" onClick={onSignIn}>{signedIn ? "Enter VAPT360" : "Sign In"}</Button>
           </div>
           <dl className="animate-rise mt-10 grid max-w-lg grid-cols-3 gap-4 border-t border-border pt-6 text-sm" style={{ animationDelay: "320ms" }}>
-            {[["3", "scanners integrated"], ["6", "security modules"], ["1", "source of truth"]].map(([v, l]) => (
+            {[["4", "scanners integrated"], ["4", "assessment categories"], ["1", "source of truth"]].map(([v, l]) => (
               <div key={l}>
                 <dt className="text-xs text-text-dim">{l}</dt>
                 <dd className="mt-1 text-2xl font-semibold text-text-main">{v}</dd>
@@ -145,22 +145,20 @@ export function PlatformOverview() {
 
 // ---------------------------------------------------------------- security modules
 const MODULE_ICON: Record<SecurityModule["key"], LucideIcon> = {
-  web: Globe, api: Plug, mobile: Smartphone, network: Network, "public-cloud": Cloud, "private-cloud": CloudCog,
+  web: Globe, api: Plug, mobile: Smartphone, network: Network,
 };
 const MODULE_DETAIL: Record<SecurityModule["key"], string> = {
   web: "Passive baseline checks and template-driven HTTP tests of in-scope web applications.",
   api: "Template-based API checks today; OpenAPI import and endpoint inventory are the next step.",
   mobile: "Static analysis of uploaded Android builds; iOS where the toolchain supports it.",
   network: "Host discovery and service enumeration for approved hosts and address ranges.",
-  "public-cloud": "Read-only posture review of cloud accounts against established benchmarks.",
-  "private-cloud": "Kubernetes posture and virtualisation inventory via supported import workflows.",
 };
 
 export function Modules() {
   return (
-    <Section id="modules" eyebrow="Security modules" title="Six assessment modules, one workflow"
-             intro="Status reflects the backend as it stands: integrated adapters are tested end to end with fake processes; nothing is labelled operational that cannot run today.">
-      <div className="reveal reveal-stagger mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+    <Section id="modules" eyebrow="Security modules" title="Four assessment categories, one workflow"
+             intro="Web application, API, mobile application and network security. Status reflects the backend as it stands: integrated adapters are tested end to end with fake processes; nothing is labelled operational that cannot run today.">
+      <div className="reveal reveal-stagger mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
         {securityModules.map((m, i) => {
           const Icon = MODULE_ICON[m.key];
           return (

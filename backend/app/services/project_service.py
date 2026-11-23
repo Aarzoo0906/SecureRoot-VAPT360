@@ -25,6 +25,23 @@ def _name_taken(
     return db.scalar(stmt) is not None
 
 
+_DUPLICATE_NAME = "A project with this name already exists for this client"
+_DUPLICATE_CODE = "A project with this code already exists"
+
+
+def _code_taken(db: Session, organization_id: uuid.UUID, code: str, exclude_id: uuid.UUID | None = None) -> bool:
+    # Unique per organisation (2026-11-23); codes are stored upper-case.
+    stmt = select(Project.id).where(Project.organization_id == organization_id, Project.code == code)
+    if exclude_id is not None:
+        stmt = stmt.where(Project.id != exclude_id)
+    return db.scalar(stmt) is not None
+
+
+def _conflict_from(exc: IntegrityError) -> ConflictError:
+    """Map a unique-constraint race to the message for the constraint hit."""
+    return ConflictError(_DUPLICATE_CODE if "uq_projects_organization_id_code" in str(exc.orig) else _DUPLICATE_NAME)
+
+
 def get_project(db: Session, project_id: uuid.UUID) -> Project:
     project = db.get(Project, project_id)
     if project is None:
@@ -44,16 +61,13 @@ def lock_project(db: Session, project_id: uuid.UUID) -> Project:
 
 
 def list_projects_for_client(
-    db: Session, client_id: uuid.UUID, *, limit: int, offset: int
+    db: Session, client_id: uuid.UUID, *, limit: int, offset: int, project_ids: set | None = None
 ) -> list[Project]:
     get_client(db, client_id)  # 404 if the parent does not exist
-    stmt = (
-        select(Project)
-        .where(Project.client_id == client_id)
-        .order_by(Project.created_at.desc())
-        .limit(limit)
-        .offset(offset)
-    )
+    stmt = select(Project).where(Project.client_id == client_id)
+    if project_ids is not None:  # Day 28: only projects the caller is a member of
+        stmt = stmt.where(Project.id.in_(project_ids))
+    stmt = stmt.order_by(Project.created_at.desc()).limit(limit).offset(offset)
     return list(db.scalars(stmt))
 
 
@@ -62,15 +76,18 @@ def create_project(
 ) -> Project:
     client = get_client(db, client_id)
     if _name_taken(db, client.id, data.name):
-        raise ConflictError("A project with this name already exists for this client")
+        raise ConflictError(_DUPLICATE_NAME)
+    if data.code is not None and _code_taken(db, client.organization_id, data.code):
+        raise ConflictError(_DUPLICATE_CODE)
 
-    project = Project(**data.model_dump(), client_id=client.id, created_by_id=created_by.id)
+    project = Project(**data.model_dump(), client_id=client.id, created_by_id=created_by.id,
+                      organization_id=client.organization_id)
     db.add(project)
     try:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise ConflictError("A project with this name already exists for this client") from exc
+        raise _conflict_from(exc) from exc
     db.refresh(project)
     return project
 
@@ -82,7 +99,9 @@ def update_project(db: Session, project_id: uuid.UUID, data: ProjectUpdate) -> P
     if "name" in changes and _name_taken(
         db, project.client_id, changes["name"], exclude_id=project.id
     ):
-        raise ConflictError("A project with this name already exists for this client")
+        raise ConflictError(_DUPLICATE_NAME)
+    if changes.get("code") is not None and _code_taken(db, project.organization_id, changes["code"], exclude_id=project.id):
+        raise ConflictError(_DUPLICATE_CODE)
 
     # Date ordering across the stored and incoming values.
     start = changes.get("start_date", project.start_date)
@@ -96,7 +115,7 @@ def update_project(db: Session, project_id: uuid.UUID, data: ProjectUpdate) -> P
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise ConflictError("A project with this name already exists for this client") from exc
+        raise _conflict_from(exc) from exc
     db.refresh(project)
     return project
 

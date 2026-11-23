@@ -12,6 +12,7 @@
 import { Boxes, Pencil, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, Trash2, X } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { AssetFormDrawer, type AssetEditor } from "../components/assets/AssetFormDrawer";
+import { SpecificationSection } from "../components/specifications/SpecificationSection";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
@@ -96,7 +97,7 @@ export function AssetsPage({ selectedId, onSelect, onOpenProjects, onOpenAuthori
           {canManage && project && (
             <Button size="sm" variant="primary" onClick={() => setEditor({ mode: "create", projectId: project.id, projectName: project.name })}
                     icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}>
-              Register Asset
+              Register asset
             </Button>
           )}
         </div>
@@ -153,7 +154,7 @@ export function AssetsPage({ selectedId, onSelect, onOpenProjects, onOpenAuthori
                        empty={
                          <EmptyState icon={<Boxes className="h-6 w-6" aria-hidden="true" />} title="No assets in this project"
                                      action={canManage && project && <Button size="sm" variant="primary" onClick={() => setEditor({ mode: "create", projectId: project.id, projectName: project.name })}>Register the first asset</Button>}>
-                           {canManage ? "Register domains, IPs, ranges, applications, APIs or cloud accounts to build the inventory." : "An administrator registers assets; you will see them here."}
+                           {canManage ? "Register domains, IPs, ranges, web applications, APIs or mobile applications to build the inventory." : "An administrator registers assets; you will see them here."}
                          </EmptyState>}>
           {() => visible.length === 0 ? (
             <EmptyState compact title="No assets match" action={<Button size="sm" variant="ghost" onClick={() => setFilters({ query: "", type: "", scope: "" })}>Clear filters</Button>}>
@@ -269,6 +270,8 @@ function AssetDetailDrawer({ id, version, projectName, canManage, onClose, onOpe
                 )}
               </ResourceState>
             </section>
+
+            {asset.asset_type === "api" && <SpecificationSection asset={asset} />}
           </div>
         )}
       </ResourceState>

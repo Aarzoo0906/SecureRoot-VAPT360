@@ -76,15 +76,15 @@ def test_default_config_validation_uses_module_schema():
 
 
 def test_prepare_builds_request_and_rejects_unsupported_target():
-    target = ScanTarget(asset_id=ASSET, project_id=uuid.uuid4(), asset_type=AssetType.CLOUD_ACCOUNT, target="123456789012")
+    target = ScanTarget(asset_id=ASSET, project_id=uuid.uuid4(), asset_type=AssetType.MOBILE_APPLICATION,
+                        target="com.example.app", attributes={"platform": "android"})
     greenbone = registry.get("greenbone-import")
     with pytest.raises(UnsupportedTarget):
         greenbone.prepare(uuid.uuid4(), target, {})
-    prowler = registry.get("prowler")
-    request = prowler.prepare(uuid.uuid4(), target, {"checks": "cis-level-2"})
-    assert request.scanner_id == "prowler" and request.module is ScanModule.PUBLIC_CLOUD
-    assert request.timeout_seconds == 3600 and request.arguments == []
-    assert request.config["checks"] == "cis-level-2" and request.prepared_at.tzinfo is not None
+    nmap = registry.get("nmap-discovery")
+    with pytest.raises(UnsupportedTarget):
+        nmap.prepare(uuid.uuid4(), target, {})
+    # The positive prepare() path is covered by tests/test_nmap_adapter.py.
 
 
 def test_execution_request_rejects_shell_metacharacters_and_secrets():
@@ -104,8 +104,9 @@ def test_execution_request_rejects_shell_metacharacters_and_secrets():
 
 
 def test_planned_adapter_refuses_execution():
-    adapter = registry.get("greenbone-import")  # still planned; accepts domain targets
-    assert isinstance(adapter, PlannedAdapter)
+    # Every roadmap adapter is implemented since Phase 1; build a planned one directly.
+    adapter = PlannedAdapter(AdapterCapabilities(**{**MockAdapter.capabilities.model_dump(), "scanner_id": "future-tool",
+                                                    "implemented": False, "synthetic": False}))
     result = adapter.run(uuid.uuid4(), mock_target(), {})
     assert result.status is ExecutionStatus.ADAPTER_UNAVAILABLE
     assert result.error.category is ErrorCategory.ADAPTER_UNAVAILABLE
@@ -164,11 +165,13 @@ def test_default_registry_capabilities():
     caps = {c.scanner_id: c for c in registry.list_capabilities()}
     assert set(caps) == {
         "zap-baseline", "nuclei-api", "openapi-checks", "mobsf-static", "nmap-discovery",
-        "greenbone-import", "prowler", "kubescape", "private-cloud-import", "mock",
+        "greenbone-import", "mock",
     }
-    assert registry.supported_modules() == set(ScanModule)
-    assert [c.scanner_id for c in registry.list_capabilities(implemented=True)] == ["mock", "nmap-discovery", "nuclei-api", "zap-baseline"]
-    assert all(not c.implemented for c in registry.list_capabilities(implemented=False))
+    # Exactly the four product categories (cloud adapters removed 2026-11-23).
+    assert registry.supported_modules() == {ScanModule.WEB, ScanModule.API, ScanModule.MOBILE, ScanModule.NETWORK}
+    assert not any(registry.is_registered(s) for s in ("prowler", "kubescape", "private-cloud-import"))
+    assert registry.list_capabilities(implemented=False) == []
+    assert len(registry.list_capabilities(implemented=True)) == len(caps)
     assert [c.scanner_id for c in registry.list_capabilities(module=ScanModule.API)] == ["nuclei-api", "openapi-checks"]
     assert caps["greenbone-import"].execution_mode is ExecutionMode.IMPORT
     assert caps["nmap-discovery"].asset_types == {AssetType.IP_ADDRESS, AssetType.NETWORK_RANGE, AssetType.DOMAIN, AssetType.HOST}
@@ -177,10 +180,10 @@ def test_default_registry_capabilities():
 
 def test_seeded_profiles_report_unimplemented_adapters(client, admin_headers):
     profiles = client.get("/api/v1/scan-profiles", headers=admin_headers).json()
-    assert len(profiles) == 6
+    assert len(profiles) == 5   # the two cloud seeds were retired on 2026-11-23
     assert all(registry.is_registered(p["scanner_adapter"]) for p in profiles)
     implemented = {p["key"] for p in profiles if p["adapter_implemented"]}
-    assert implemented == {"network-discovery", "web-passive", "api-passive"}
+    assert implemented == {"network-discovery", "web-passive", "api-passive", "api-openapi-checks", "mobile-static"}
     assert all(registry.is_implemented(p["scanner_adapter"]) == (p["key"] in implemented) for p in profiles)
 
 
@@ -190,7 +193,9 @@ def test_profiles_cannot_use_unknown_or_synthetic_adapters(db):
     with pytest.raises(ValidationFailed, match="synthetic"):
         scan_profile_service.create_profile(db, key="x", name="x", module=ScanModule.WEB, scanner_adapter="mock")
     with pytest.raises(ValidationFailed, match="belongs to module"):
-        scan_profile_service.create_profile(db, key="x", name="x", module=ScanModule.WEB, scanner_adapter="prowler")
+        scan_profile_service.create_profile(db, key="x", name="x", module=ScanModule.WEB, scanner_adapter="nmap-discovery")
+    with pytest.raises(ValidationFailed, match="unknown scanner adapter"):   # retired cloud adapter
+        scan_profile_service.create_profile(db, key="y", name="y", module=ScanModule.NETWORK, scanner_adapter="prowler")
 
 
 # --------------------------------------------------------------------------
@@ -208,7 +213,7 @@ def test_profiles_cannot_use_unknown_or_synthetic_adapters(db):
         ("mobsf-static", "secure", Severity.INFORMATIONAL),
         ("nmap-discovery", "open", Severity.INFORMATIONAL),
         ("greenbone-import", "Log", Severity.INFORMATIONAL),
-        ("kubescape", "Medium", Severity.MEDIUM),
+        ("openapi-checks", "Medium", Severity.MEDIUM),
     ],
 )
 def test_severity_mapping(scanner, label, expected):
@@ -220,8 +225,10 @@ def test_severity_unknown_labels_and_defaults():
         map_severity("nuclei-api", "catastrophic")
     with pytest.raises(InvalidScannerOutput):
         map_severity("not-a-scanner", "high")
-    assert map_severity("prowler", None) == (Severity.INFORMATIONAL, "default")
-    assert map_severity("prowler", "  ") == (Severity.INFORMATIONAL, "default")
+    assert map_severity("openapi-checks", None) == (Severity.INFORMATIONAL, "default")
+    assert map_severity("openapi-checks", "  ") == (Severity.INFORMATIONAL, "default")
+    with pytest.raises(InvalidScannerOutput):            # retired cloud scanners have no mapping
+        map_severity("prowler", "high")
 
 
 @pytest.mark.parametrize("score,expected", [

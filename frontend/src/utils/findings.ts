@@ -24,7 +24,11 @@ export const scannerLabel: Record<string, string> = {
   "nmap-discovery": "Nmap",
   "zap-baseline": "OWASP ZAP",
   "nuclei-api": "Nuclei",
+  "openapi-checks": "OpenAPI checks",
 };
+
+/** Adapters that can produce findings today (filter options). */
+export const FINDING_SCANNERS = ["nmap-discovery", "zap-baseline", "nuclei-api", "openapi-checks"] as const;
 
 export const formatDateTime = (iso: string | null | undefined): string => {
   if (!iso) return "—";

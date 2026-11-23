@@ -1,6 +1,11 @@
 """Operational commands. Run from backend/ with the venv active:
 
-    python -m app.cli create-admin --email admin@example.com --full-name "Site Admin"
+    python -m app.cli create-admin --email admin@example.com --full-name "Site Admin" [--organization slug]
+    python -m app.cli create-super-admin --email ops@example.com --full-name "Platform Operator"
+
+create-admin provisions an ORGANISATION admin (default organisation unless
+--organization is given). create-super-admin provisions a platform operator,
+who belongs to no organisation and cannot see tenant assessment data.
 
 The password is prompted (never taken from argv, so it does not land in shell
 history), or read from stdin with --password-stdin for automation.
@@ -27,6 +32,17 @@ def _read_password(from_stdin: bool) -> str:
     return first
 
 
+def _organization_id(db, slug: str | None):
+    if slug is None:
+        return None   # register_user falls back to the default organisation
+    from sqlalchemy import select
+    from app.models.organization import Organization
+    org_id = db.scalar(select(Organization.id).where(Organization.slug == slug))
+    if org_id is None:
+        sys.exit(f"No organisation with slug '{slug}'.")
+    return org_id
+
+
 def create_admin(args: argparse.Namespace) -> int:
     password = _read_password(args.password_stdin)
     try:
@@ -44,16 +60,68 @@ def create_admin(args: argparse.Namespace) -> int:
                 email=data.email,
                 full_name=data.full_name,
                 password=data.password,
-                role=UserRole.ADMIN,
+                role=args.role,
+                organization_id=_organization_id(db, getattr(args, "organization", None)),
             )
         except auth_service.EmailAlreadyRegistered:
             print("An account with this email already exists.", file=sys.stderr)
             return 1
-    print(f"Created admin {user.email} ({user.id})")
+    print(f"Created {user.role.value} {user.email} ({user.id})")
+    return 0
+
+
+def purge_retention(args: argparse.Namespace) -> int:
+    """Retention (2026-11-23). Dry run unless --apply. Report PDFs past
+    `expires_at`: content cleared, history row kept. APKs older than
+    MOBILE_ARTIFACT_RETENTION_DAYS and not used by a queued/running job:
+    deleted through the audited service. Prints counts only."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select
+
+    from app.core.config import get_settings
+    from app.models.enums import ScanStatus
+    from app.models.mobile_artifact import MobileArtifact
+    from app.models.report import Report
+    from app.models.scan_job import ScanJob
+    from app.services import audit_service, mobile_artifact_service
+    from app.services.exceptions import ConflictError
+
+    now = datetime.now(UTC)
+    cutoff = now - timedelta(days=get_settings().mobile_artifact_retention_days)
+    with SessionLocal() as db:
+        reports = list(db.scalars(select(Report).where(Report.status == "completed", Report.expires_at <= now)))
+        busy = select(ScanJob.artifact_id).where(ScanJob.status.in_([ScanStatus.QUEUED, ScanStatus.RUNNING]),
+                                                 ScanJob.artifact_id.is_not(None))
+        apks = list(db.scalars(select(MobileArtifact.id).where(MobileArtifact.created_at < cutoff,
+                                                               MobileArtifact.id.notin_(busy))))
+        print(f"reports past retention: {len(reports)}; APKs past retention: {len(apks)}"
+              f"{'' if args.apply else ' (dry run; use --apply)'}")
+        if not args.apply:
+            return 0
+        for r in reports:
+            r.status, r.content = "expired", None
+            audit_service.record(db, "report.expired", outcome="success", detail=f"report {r.reference} content expired",
+                                 project_id=r.project_id, metadata={"report_id": r.reference})
+        db.commit()
+        deleted = 0
+        for artifact_id in apks:
+            try:
+                mobile_artifact_service.delete_artifact(db, artifact_id, None)
+                deleted += 1
+            except ConflictError:
+                db.rollback()
+        print(f"expired {len(reports)} report(s); deleted {deleted} APK(s)")
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Operator commands run on the server by an operator and act across
+    # organisations (bootstrap, retention). They connect as the configured
+    # login (the table owner) and never assume the API's RLS role, even when
+    # DB_SESSION_ROLE is set for the API in backend/.env.
+    from app.core.config import get_settings
+    get_settings().db_session_role = None
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -65,7 +133,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Read the password from the first line of stdin instead of prompting",
     )
-    p.set_defaults(func=create_admin)
+    p.add_argument("--organization", help="Organisation slug (default: the seeded default organisation)")
+    p.set_defaults(func=create_admin, role=UserRole.ADMIN)
+
+    s = sub.add_parser("create-super-admin", help="Provision a platform super admin (no organisation)")
+    s.add_argument("--email", required=True)
+    s.add_argument("--full-name", required=True)
+    s.add_argument("--password-stdin", action="store_true",
+                   help="Read the password from the first line of stdin instead of prompting")
+    s.set_defaults(func=create_admin, role=UserRole.SUPER_ADMIN)
+
+    r = sub.add_parser("purge-retention", help="Apply report and APK retention (dry run unless --apply)")
+    r.add_argument("--apply", action="store_true")
+    r.set_defaults(func=purge_retention)
 
     args = parser.parse_args(argv)
     return args.func(args)

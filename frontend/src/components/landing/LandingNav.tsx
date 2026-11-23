@@ -7,6 +7,7 @@ import { LANDING_SECTIONS } from "./sections";
 interface LandingNavProps {
   signedIn: boolean;
   onSignIn: () => void;
+  onGetStarted?: () => void;
   onEnterApp: () => void;
 }
 
@@ -15,7 +16,8 @@ interface LandingNavProps {
  * real links and work without JS); the active one follows the scroll
  * position. The mobile menu is a disclosure that closes on selection or Escape.
  */
-export function LandingNav({ signedIn, onSignIn, onEnterApp }: LandingNavProps) {
+export function LandingNav({ signedIn, onSignIn, onGetStarted, onEnterApp }: LandingNavProps) {
+  const getStarted = onGetStarted ?? onSignIn;
   const [open, setOpen] = useState(false);
   const scrolled = useScrolled();
   const active = useActiveSection(LANDING_SECTIONS.map((s) => s.id));
@@ -65,7 +67,7 @@ export function LandingNav({ signedIn, onSignIn, onEnterApp }: LandingNavProps) 
           ) : (
             <>
               <Button variant="ghost" size="sm" onClick={onSignIn}>Sign In</Button>
-              <Button variant="primary" size="sm" onClick={onSignIn}>Get Started</Button>
+              <Button variant="primary" size="sm" onClick={getStarted}>Get Started</Button>
             </>
           )}
         </div>
@@ -95,7 +97,7 @@ export function LandingNav({ signedIn, onSignIn, onEnterApp }: LandingNavProps) 
               ) : (
                 <>
                   <Button variant="secondary" size="sm" className="flex-1 justify-center" onClick={onSignIn} tabIndex={open ? 0 : -1}>Sign In</Button>
-                  <Button variant="primary" size="sm" className="flex-1 justify-center" onClick={onSignIn} tabIndex={open ? 0 : -1}>Get Started</Button>
+                  <Button variant="primary" size="sm" className="flex-1 justify-center" onClick={getStarted} tabIndex={open ? 0 : -1}>Get Started</Button>
                 </>
               )}
             </li>

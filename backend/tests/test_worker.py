@@ -237,19 +237,28 @@ def test_cached_flag_true_is_not_trusted(db, project_a, asset_a, mock_profile, a
         queue_job(db, project_a, asset_a, mock_profile, admin)
 
 
-def test_unimplemented_adapter_fails_without_execution(db, project_a, approved_asset, admin, worker):
-    from app.models.scan_profile import ScanProfile
-    # mobile-static is still a planned adapter; it needs an approved mobile asset.
-    planned = db.scalar(select(ScanProfile).where(ScanProfile.key == "mobile-static"))
+def test_unimplemented_adapter_fails_without_execution(db, project_a, approved_asset, admin, worker, planned_profile):
+    # A temporary planned adapter (every roadmap adapter is implemented since Phase 1).
+    planned = planned_profile
     from app.models.asset import Asset
     from app.models.enums import AssetType
     from app.models.authorization import Authorization
-    api_asset = Asset(project_id=project_a.id, name="App", asset_type=AssetType.MOBILE_APPLICATION, target="com.example.app")
+    api_asset = Asset(project_id=project_a.id, name="Host", asset_type=AssetType.HOST, target="lab-host-1")
     db.add(api_asset); db.commit()
     auth = db.scalar(select(Authorization).where(Authorization.project_id == project_a.id))
     scope_service.add_scope_entry(db, auth.id, ScopeEntryCreate(asset_id=api_asset.id, decision=ScopeDecision.INCLUDED), admin)
-    scope_service.approve_scope(db, auth.id, admin)
-    job = queue_job(db, project_a, api_asset, planned, admin)
+    approval = scope_service.approve_scope(db, auth.id, admin)
+    # Day 28: creation now refuses planned adapters ...
+    from app.services.exceptions import ConflictError as _Conflict
+    with pytest.raises(_Conflict, match="not available in this release"):
+        queue_job(db, project_a, api_asset, planned, admin)
+    # ... so this models a job queued before Day 28 (or by any other path):
+    # the worker must still refuse it without executing anything.
+    job = ScanJob(project_id=project_a.id, asset_id=api_asset.id, profile_id=planned.id, module=planned.module,
+                  scanner=planned.scanner_adapter, config=dict(planned.config), status=ScanStatus.QUEUED,
+                  requested_by_id=admin.id, authorization_id=auth.id, scope_approval_id=approval.id,
+                  queued_at=datetime.now(UTC))
+    db.add(job); db.commit()
     worker.run_once(db)
     db.refresh(job)
     assert job.status is ScanStatus.FAILED and "not implemented" in job.error_message
@@ -601,3 +610,41 @@ def test_result_discarded_when_lease_lost_during_run(db, mock_job, worker, monke
 def test_worker_rejects_heartbeat_longer_than_half_lease(db):
     with pytest.raises(ValueError):
         make_worker(db, lease_seconds=100, heartbeat_seconds=60)
+
+
+# --------------------------------------------------------------------------
+# Day 28 fix D28-1: a timeout stops the whole process tree
+# --------------------------------------------------------------------------
+TREE_SCRIPT = """import pathlib, subprocess, sys, time
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+pathlib.Path(sys.argv[1]).write_text(str(child.pid))
+time.sleep(60)
+"""
+
+
+def _alive(pid: int) -> bool:
+    if os.name == "nt":
+        import subprocess as sp
+        return str(pid) in sp.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True).stdout
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def test_runner_timeout_kills_grandchildren(runner, tmp_path):
+    script, pidfile = tmp_path / "tree.py", tmp_path / "grandchild.pid"
+    script.write_text(TREE_SCRIPT)
+    limits = ExecutionLimits(timeout_seconds=3, stdout_limit_bytes=4096, stderr_limit_bytes=4096, grace_seconds=1)
+    result = runner.run(PY, [str(script), str(pidfile)], limits=limits)
+    assert result.timed_out
+    pid = int(pidfile.read_text())
+    deadline = time.monotonic() + 5
+    while _alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    try:
+        assert not _alive(pid), "a scanner's child process survived the job timeout"
+    finally:
+        if _alive(pid):  # never leave the probe running
+            os.kill(pid, 9)

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  EMPTY_ASSET_FORM, assetErrorMessage, attributeShapeError, filterAssets, formFromAsset, isIPv4, isIPv6, toAssetCreateBody,
-  toAssetUpdateBody, validateAssetForm, validateAttributes, validateCloudAccount, validateDomain, validateHttpUrl, validateIpAddress,
-  validateMobileId, validateNetworkRange, validateTarget,
+  EMPTY_ASSET_FORM, RETIRED_ASSET_TYPE_ERROR, assetErrorMessage, assetTypeLabel, attributeFields, attributeShapeError, filterAssets,
+  formFromAsset, isIPv4, isIPv6, toAssetCreateBody, toAssetUpdateBody, validateAssetForm, validateAttributes, validateDomain,
+  validateHttpUrl, validateIpAddress, validateMobileId, validateNetworkRange, validateTarget,
 } from "./assets.ts";
+import { ASSET_TYPES } from "../services/assets.ts";
 
 const ok = (v: string | null) => assert.equal(v, null, v ?? "");
 const bad = (v: string | null) => assert.ok(v, "expected an error");
@@ -35,43 +36,33 @@ describe("http url", () => {
   it("rejects other schemes, credentials, fragments, whitespace, no host", () => { for (const u of ["ftp://x.example.com", "https://user:pw@x.example.com", "https://x.example.com/#frag", "https://x.example.com/a b", "https://", "shop.example.com"]) bad(validateHttpUrl(u)); });
 });
 
-describe("mobile and cloud", () => {
+describe("mobile", () => {
   it("mobile ids are reverse-DNS", () => { ok(validateMobileId("com.example.app")); ok(validateMobileId("com.example.my_app2")); for (const b of ["app", "com.1bad.app", "com.example.", "com/example"]) bad(validateMobileId(b)); });
-  it("cloud account per provider", () => {
-    ok(validateCloudAccount("123456789012", "aws")); bad(validateCloudAccount("12345", "aws"));
-    ok(validateCloudAccount("3F2504E0-4F89-11D3-9A0C-0305E82C3301", "azure")); bad(validateCloudAccount("not-a-guid", "azure"));
-    ok(validateCloudAccount("my-project-123", "gcp")); bad(validateCloudAccount("My_Project", "gcp")); bad(validateCloudAccount("abc", "gcp"));
-    bad(validateCloudAccount("123456789012", ""));
-  });
 });
 
 describe("validateTarget / attributes per type", () => {
   it("dispatches by type and requires a value", () => {
-    bad(validateTarget("domain", "", {}));
-    ok(validateTarget("domain", "shop.example.com", {}));
-    ok(validateTarget("ip_address", "10.0.0.1", {}));
-    ok(validateTarget("network_range", "10.0.0.0/24", {}));
-    ok(validateTarget("web_application", "https://shop.example.com/app", {}));
-    ok(validateTarget("api", "https://api.example.com", {}));
-    ok(validateTarget("mobile_application", "com.example.app", {}));
-    ok(validateTarget("cloud_account", "123456789012", { provider: "aws" }));
-    bad(validateTarget("cloud_account", "123456789012", {}));
-    bad(validateTarget("domain", "x".repeat(501), {}));
+    bad(validateTarget("domain", ""));
+    ok(validateTarget("domain", "shop.example.com"));
+    ok(validateTarget("ip_address", "10.0.0.1"));
+    ok(validateTarget("network_range", "10.0.0.0/24"));
+    ok(validateTarget("web_application", "https://shop.example.com/app"));
+    ok(validateTarget("api", "https://api.example.com"));
+    ok(validateTarget("mobile_application", "com.example.app"));
+    bad(validateTarget("domain", "x".repeat(501)));
   });
-  it("attribute rules: required choices, spec_url, file_name, version, region", () => {
+  it("attribute rules: required choices, spec_url, file_name, version", () => {
     assert.deepEqual(validateAttributes("domain", {}), {});
     assert.ok(validateAttributes("mobile_application", {}).platform);
     assert.ok(validateAttributes("mobile_application", { platform: "windows" }).platform);
     assert.deepEqual(validateAttributes("mobile_application", { platform: "android", file_name: "app-release.apk", version: "1.4.2" }), {});
     assert.ok(validateAttributes("mobile_application", { platform: "ios", file_name: "../evil.ipa" }).file_name);
     assert.ok(validateAttributes("mobile_application", { platform: "ios", version: "1.0 beta" }).version);
-    assert.ok(validateAttributes("cloud_account", {}).provider);
-    assert.ok(validateAttributes("cloud_account", { provider: "aws", region: "AP SOUTH" }).region);
     assert.ok(validateAttributes("api", { spec_url: "ftp://x" }).spec_url);
     assert.deepEqual(validateAttributes("api", { spec_url: "https://api.example.com/openapi.json" }), {});
   });
   it("attribute shape: key format, credentials, scalars, limits", () => {
-    ok(attributeShapeError({ provider: "aws", region: "ap-south-1" }));
+    ok(attributeShapeError({ platform: "android", version: "1.4.2" }));
     bad(attributeShapeError({ "Bad-Key": "x" }));
     bad(attributeShapeError({ api_key: "x" }));
     bad(attributeShapeError({ nested: { a: 1 } as unknown as string }));
@@ -81,26 +72,26 @@ describe("validateTarget / attributes per type", () => {
 });
 
 describe("form model", () => {
-  const asset = { id: "a1", project_id: "p1", name: "Shop", asset_type: "cloud_account" as const, target: "123456789012", description: null,
-    attributes: { provider: "aws", region: "ap-south-1", custom_tag: "x" }, is_in_scope: false, created_at: "", updated_at: "" };
+  const asset = { id: "a1", project_id: "p1", name: "Shop", asset_type: "mobile_application" as const, target: "com.example.shop", description: null,
+    attributes: { platform: "android", version: "1.4.2", custom_tag: "x" }, is_in_scope: false, created_at: "", updated_at: "" };
   it("validateAssetForm collects name, target and attribute errors", () => {
     const e = validateAssetForm(EMPTY_ASSET_FORM);
     assert.ok(e.name && e.target);
-    const e2 = validateAssetForm({ ...EMPTY_ASSET_FORM, name: "x", asset_type: "cloud_account", target: "123", attributes: {} });
-    assert.ok(e2.target && e2.attributes?.provider);
+    const e2 = validateAssetForm({ ...EMPTY_ASSET_FORM, name: "x", asset_type: "mobile_application", target: "app", attributes: {} });
+    assert.ok(e2.target && e2.attributes?.platform);
     assert.deepEqual(validateAssetForm({ ...EMPTY_ASSET_FORM, name: "x", target: "shop.example.com" }), {});
   });
   it("create body omits empty description/attributes and never includes project or scope", () => {
     assert.deepEqual(toAssetCreateBody({ ...EMPTY_ASSET_FORM, name: " Shop ", target: " shop.example.com " }), { name: "Shop", asset_type: "domain", target: "shop.example.com" });
-    const b = toAssetCreateBody({ ...EMPTY_ASSET_FORM, name: "Cloud", asset_type: "cloud_account", target: "123456789012", attributes: { provider: "aws", region: "" } });
-    assert.deepEqual(b.attributes, { provider: "aws" });
+    const b = toAssetCreateBody({ ...EMPTY_ASSET_FORM, name: "App", asset_type: "mobile_application", target: "com.example.app", attributes: { platform: "ios", version: "" } });
+    assert.deepEqual(b.attributes, { platform: "ios" });
   });
   it("formFromAsset shows only the per-type keys; update preserves unknown keys and diffs", () => {
     const form = formFromAsset(asset);
-    assert.deepEqual(form.attributes, { provider: "aws", region: "ap-south-1" });
+    assert.deepEqual(form.attributes, { platform: "android", file_name: "", version: "1.4.2" });
     assert.deepEqual(toAssetUpdateBody(asset, form), {});
-    const body = toAssetUpdateBody(asset, { ...form, name: "Shop Prod", attributes: { ...form.attributes, region: "" }, description: "main account" });
-    assert.deepEqual(body, { name: "Shop Prod", description: "main account", attributes: { provider: "aws", custom_tag: "x" } });
+    const body = toAssetUpdateBody(asset, { ...form, name: "Shop Prod", attributes: { ...form.attributes, version: "" }, description: "main app" });
+    assert.deepEqual(body, { name: "Shop Prod", description: "main app", attributes: { platform: "android", custom_tag: "x" } });
   });
 });
 
@@ -119,5 +110,33 @@ describe("list and errors", () => {
     assert.match(assetErrorMessage(409, "Asset has 1 scan job(s), 2 finding(s) and 0 scope entries; it cannot be deleted while assessment history or authorization history exists", "delete"), /cannot be deleted.*1 scan job/);
     assert.ok(!assetErrorMessage(500, "psycopg.OperationalError", "update").includes("psycopg"));
     for (const s of [400, 401, 403, 404, 422, null]) assert.ok(assetErrorMessage(s, null, "create").length > 10, String(s));
+  });
+});
+
+describe("address-based exclusion reason (Day 2)", () => {
+  it("has a readable label, so a refused asset explains why", async () => {
+    const { decisionLabel } = await import("./assets.ts");
+    assert.equal(decisionLabel.target_overlaps_exclusion, "Address overlaps an excluded IP or range");
+  });
+});
+
+describe("retired cloud asset types", () => {
+  const historical = { id: "h1", project_id: "p1", name: "Old account", asset_type: "cloud_account" as const, target: "123456789012", description: null,
+    attributes: { provider: "aws", region: "ap-south-1" }, is_in_scope: false, created_at: "", updated_at: "" };
+  it("are not registrable", () => {
+    for (const t of ["cloud_account", "kubernetes_cluster"]) assert.ok(!(ASSET_TYPES as readonly string[]).includes(t), t);
+    assert.equal(validateTarget("cloud_account", "123456789012"), RETIRED_ASSET_TYPE_ERROR);
+    assert.equal(validateTarget("kubernetes_cluster", "prod-eks"), RETIRED_ASSET_TYPE_ERROR);
+    assert.equal(validateAssetForm({ ...EMPTY_ASSET_FORM, name: "x", asset_type: "cloud_account", target: "123456789012" }).target, RETIRED_ASSET_TYPE_ERROR);
+    assert.throws(() => toAssetCreateBody({ ...EMPTY_ASSET_FORM, name: "x", asset_type: "kubernetes_cluster", target: "prod-eks" }));
+    assert.deepEqual(attributeFields.cloud_account, []);
+    assert.deepEqual(attributeFields.kubernetes_cluster, []);
+  });
+  it("historical rows still render a label and keep their stored attributes", () => {
+    assert.equal(assetTypeLabel.cloud_account, "Cloud account (retired)");
+    assert.equal(assetTypeLabel.kubernetes_cluster, "Kubernetes cluster (retired)");
+    assert.deepEqual(formFromAsset(historical).attributes, {});
+    assert.deepEqual(toAssetUpdateBody(historical, formFromAsset(historical)), {});
+    assert.deepEqual(filterAssets([historical], { query: "retired", type: "", scope: "" }).map((x) => x.id), ["h1"]);
   });
 });

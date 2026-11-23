@@ -153,7 +153,7 @@ def reject_private_host(host: str, *, switch_name: str = "SCANNER_ALLOW_PRIVATE_
         # and other special-purpose ranges that is_private does not cover.
         if getattr(ip, "ipv4_mapped", None) is not None:
             ip = ip.ipv4_mapped
-        if not ip.is_global or ip.is_multicast:
+        if (not ip.is_global or ip.is_multicast) and not _in_lab_network(ip):
             raise UnsupportedTarget(f"private, loopback or reserved IP targets are not permitted ({switch_name})")
         return
     if host in _PRIVATE_NAMES or host.endswith(_PRIVATE_SUFFIXES) or "." not in host:
@@ -366,3 +366,13 @@ class NucleiAdapter(ScannerAdapter):
             # is therefore "nothing observed", not proof the target is clean.
             meta["target_response_observed"] = stats.records_valid > 0
         return meta
+
+
+def _in_lab_network(ip) -> bool:
+    """Day 2 lab: a private IP literal is acceptable only inside one of the
+    operator's SCANNER_LAB_NETWORKS (never loopback/link-local/multicast; see
+    app/core/netpolicy.py). Empty setting -> always False."""
+    from app.core.netpolicy import address_allowed, parse_lab_networks
+
+    lab = parse_lab_networks(get_settings().scanner_lab_networks)
+    return bool(lab) and address_allowed(ip, lab)

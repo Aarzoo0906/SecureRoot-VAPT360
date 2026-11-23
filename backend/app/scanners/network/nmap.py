@@ -18,12 +18,15 @@ Scan policy (deliberately narrow):
 """
 import ipaddress
 import re
+import socket
 import threading
+from collections.abc import Callable
 from typing import Any, ClassVar, Literal
 
 from pydantic import Field, ValidationError, model_validator
 
 from app.core.config import get_settings
+from app.core.netpolicy import address_allowed, network_allowed, parse_lab_networks
 from app.models.enums import AssetType, ScanModule
 from app.scanners.base import AdapterCapabilities, ScannerAdapter
 from app.scanners.errors import (
@@ -31,6 +34,7 @@ from app.scanners.errors import (
     ExecutionTimeout,
     InvalidConfiguration,
     ScannerExecutionFailure,
+    TargetUnreachable,
     UnsupportedTarget,
 )
 from app.scanners.inventory import NetworkInventory
@@ -56,6 +60,20 @@ _VERSION = re.compile(r'<nmaprun[^>]*\bversion="([^"]{1,30})"')
 
 # Fixed per-timing rate caps; never user-controlled.
 RATE_LIMITS = {"polite": "50", "normal": "200"}
+
+# A hostname is resolved once by the platform and Nmap scans the checked
+# addresses (with -n it never resolves anything itself), so a name cannot be
+# re-resolved to an internal address between the policy check and the scan.
+MAX_RESOLVED_ADDRESSES = 8
+Resolver = Callable[[str], list[str]]
+
+
+def system_resolver(host: str) -> list[str]:
+    return [info[4][0] for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)]
+
+
+def lab_networks():
+    return parse_lab_networks(get_settings().scanner_lab_networks)
 
 
 class NmapScanConfig(_BaseConfig):
@@ -131,8 +149,9 @@ class NmapAdapter(ScannerAdapter):
         description="Host discovery, open TCP ports and optional light service detection via nmap -sT -oX.",
     )
 
-    def __init__(self, runner: ProcessRunner | None = None) -> None:
+    def __init__(self, runner: ProcessRunner | None = None, resolver: Resolver | None = None) -> None:
         self._runner = runner
+        self._resolver = resolver   # None: module-level system_resolver, looked up at call time
         # Inventory of the run in progress, per thread: the registry shares
         # one adapter instance, so per-run state must not live on `self`.
         self._local = threading.local()
@@ -164,6 +183,46 @@ class NmapAdapter(ScannerAdapter):
                 _domain(target.target)
         except ValueError as exc:
             raise UnsupportedTarget(f"target is not a valid {target.asset_type.value}: {exc}") from None
+        # Destination policy (app/core/netpolicy.py): never loopback, link-local
+        # or multicast; private/reserved space only inside SCANNER_LAB_NETWORKS.
+        if target.asset_type is AssetType.NETWORK_RANGE and not network_allowed(target.target, lab_networks()):
+            raise UnsupportedTarget("network range includes private, loopback or reserved addresses outside the configured lab networks")
+        if target.asset_type is AssetType.IP_ADDRESS and not address_allowed(target.target, lab_networks()):
+            raise UnsupportedTarget("private, loopback or reserved address outside the configured lab networks")
+
+    def resolve(self, host: str) -> list[str]:
+        """Resolve a hostname once and check every address against the policy."""
+        try:
+            addresses = list(dict.fromkeys((self._resolver or system_resolver)(host)))[:MAX_RESOLVED_ADDRESSES]
+        except (OSError, UnicodeError):
+            addresses = []
+        if not addresses:
+            raise TargetUnreachable(f"{host} could not be resolved from the worker; nothing was scanned")
+        lab = lab_networks()
+        if any(not address_allowed(a, lab) for a in addresses):
+            raise UnsupportedTarget(f"{host} resolves to a private, loopback or reserved address outside the configured lab networks; nothing was scanned")
+        return addresses
+
+    def pinned(self, host: str, value: str) -> list[str]:
+        """Addresses the worker resolved and validated against the scope
+        exclusions. Re-checked here as IP literals and against the destination
+        policy; never resolved again."""
+        addresses: list[str] = []
+        for raw in value.split(","):
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                addresses.append(str(ipaddress.ip_address(raw)))
+            except ValueError:
+                raise UnsupportedTarget(f"worker-pinned address for {host} is not an IP address; nothing was scanned") from None
+        addresses = list(dict.fromkeys(addresses))[:MAX_RESOLVED_ADDRESSES]
+        if not addresses:
+            raise TargetUnreachable(f"{host} has no validated address; nothing was scanned")
+        lab = lab_networks()
+        if any(not address_allowed(a, lab) for a in addresses):
+            raise UnsupportedTarget(f"{host} resolves to a private, loopback or reserved address outside the configured lab networks; nothing was scanned")
+        return addresses
 
     # ---- argv --------------------------------------------------------------
     def build_arguments(self, target: ScanTarget, config: dict[str, Any]) -> list[str]:
@@ -177,7 +236,15 @@ class NmapAdapter(ScannerAdapter):
         if config["service_detection"]:
             args += ["-sV", "--version-intensity", "2"]
         timeout = int(config["max_duration_minutes"]) * 60
-        args += ["--host-timeout", f"{timeout}s", "--max-retries", "2", "-oX", "-", target.target]
+        args += ["--host-timeout", f"{timeout}s", "--max-retries", "2", "-oX", "-"]
+        if target.asset_type in (AssetType.DOMAIN, AssetType.HOST):
+            pinned = target.attributes.get("pinned_addresses")
+            # Day 2: when the worker already resolved the name and checked every
+            # answer against the scope exclusions, scan exactly those addresses
+            # (no second lookup that could return something else).
+            args += self.pinned(target.target, str(pinned)) if pinned else self.resolve(target.target)
+        else:
+            args.append(target.target)
         return args
 
     # ---- execution ---------------------------------------------------------
@@ -230,6 +297,12 @@ class NmapAdapter(ScannerAdapter):
     # ---- parsing -----------------------------------------------------------
     def parse(self, raw: RawOutput, request: ExecutionRequest) -> list[NormalizedFinding]:
         inventory = parse_nmap_xml(raw.content, truncated=raw.truncated)
+        if inventory.hosts_up == 0:
+            # Unresolvable, unreachable or switched-off targets make Nmap exit 0
+            # with no host up. That is not a clean result and must not look like one.
+            raise TargetUnreachable(
+                f"no target host responded ({inventory.hosts_total} scanned, 0 up); the target may be down or "
+                "unreachable from the worker. Not recorded as a clean result")
         self._local.inventory = inventory
         return self.findings_from_inventory(inventory, request)
 

@@ -8,7 +8,10 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useToast } from "../../hooks/useToast";
 import { ApiError } from "../../services/api";
 import type { Client } from "../../services/clients";
-import { PROJECT_STATUSES, createProject, projectStatusLabel, updateProject, type Project } from "../../services/projects";
+import {
+  PROJECT_PRIORITIES, PROJECT_STATUSES, PROJECT_TYPES, createProject, projectPriorityLabel, projectStatusHint, projectStatusLabel,
+  projectTypeLabel, updateProject, type Project, type ProjectPriority, type ProjectType,
+} from "../../services/projects";
 import {
   EMPTY_PROJECT_FORM, PROJECT_LIMITS, formFromProject, projectErrorMessage, toProjectCreateBody, toProjectUpdateBody,
   validateProjectForm, type ProjectFormErrors, type ProjectFormValues,
@@ -36,7 +39,7 @@ export function ProjectFormDrawer({ editor, onClose, onSaved }: Props) {
   const [banner, setBanner] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const fixedClient = editor.mode === "create" && editor.clientId !== undefined;
-  const set = (key: keyof ProjectFormValues) => (e: { target: { value: string } }) => {
+  const set = (key: "name" | "code" | "description" | "start_date" | "end_date") => (e: { target: { value: string } }) => {
     setValues((v) => ({ ...v, [key]: e.target.value }));
     if (errors[key]) setErrors((er) => ({ ...er, [key]: undefined }));
   };
@@ -68,7 +71,7 @@ export function ProjectFormDrawer({ editor, onClose, onSaved }: Props) {
         if (error.isValidation && Object.keys(error.fieldErrors).length) setErrors(error.fieldErrors as ProjectFormErrors);
         else if (error.status === 409) {
           const message = projectErrorMessage(409, error.detail, action);
-          setErrors(/end date/i.test(message) ? { end_date: message } : { name: message });
+          setErrors(/end date/i.test(message) ? { end_date: message } : /project code/i.test(message) ? { code: message } : { name: message });
         } else setBanner(projectErrorMessage(error.status, error.detail, action));
       } else setBanner("Unexpected error. Please try again.");
     } finally {
@@ -79,7 +82,7 @@ export function ProjectFormDrawer({ editor, onClose, onSaved }: Props) {
   return (
     <Drawer open onClose={onClose} closeDisabled={busy}
             title={original ? `Edit ${original.name}` : "Create project"}
-            description={original ? `Client: ${editor.mode === "edit" ? editor.clientName : ""} · only changed fields are sent.` : "A project is an engagement for one client."}
+            description={original ? `Client: ${editor.mode === "edit" ? editor.clientName : ""} · only changed fields are sent.` : "A project is one security engagement for one client. Assets, authorizations, scans and findings are all recorded inside it."}
             footer={
               <>
                 <Button size="sm" variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
@@ -103,14 +106,36 @@ export function ProjectFormDrawer({ editor, onClose, onSaved }: Props) {
           <p className="text-xs text-text-muted">Client: <span className="text-text-main">{editor.clients.find((c) => c.id === clientId)?.name ?? clientId}</span></p>
         )}
         <FormField label="Project name" required error={errors.name} hint="Unique within the client (case-insensitive).">
-          {(control) => <Input {...control} value={values.name} onChange={set("name")} maxLength={PROJECT_LIMITS.name} autoComplete="off" disabled={busy} />}
+          {(control) => <Input {...control} value={values.name} onChange={set("name")} maxLength={PROJECT_LIMITS.name} autoComplete="off"
+                               placeholder="e.g. Customer portal VAPT – Q4 2026" disabled={busy} />}
         </FormField>
-        <FormField label="Status" error={errors.status}>
+        <FormField label="Project code" error={errors.code}
+                   hint="Optional reference used in reports and e-mails. Letters, digits and hyphens; unique across all clients. Saved in capitals.">
+          {(control) => <Input {...control} value={values.code} onChange={set("code")} maxLength={PROJECT_LIMITS.code} autoComplete="off"
+                               placeholder="e.g. NEXA-VAPT-001" spellCheck={false} disabled={busy} className="font-mono uppercase" />}
+        </FormField>
+        <FormField label="Project type" error={errors.project_type} hint="The kind of assessment this engagement delivers. Optional.">
           {(control) => (
-            <Select {...control} value={values.status} onChange={(v) => { if (v) setValues((f) => ({ ...f, status: v })); }} disabled={busy}
-                    options={PROJECT_STATUSES.map((s) => ({ value: s, label: projectStatusLabel[s] }))} />
+            <Select<ProjectType> {...control} value={values.project_type} placeholder="Select an assessment type…" disabled={busy}
+                                 onChange={(v) => setValues((f) => ({ ...f, project_type: v }))}
+                                 options={(original?.project_type && !PROJECT_TYPES.includes(original.project_type) ? [...PROJECT_TYPES, original.project_type] : PROJECT_TYPES).map((t) => ({ value: t, label: projectTypeLabel[t] }))} />
           )}
         </FormField>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <FormField label="Priority" required error={errors.priority} hint="How urgent this engagement is relative to others.">
+            {(control) => (
+              <Select<ProjectPriority> {...control} value={values.priority} disabled={busy}
+                                       onChange={(v) => { if (v) setValues((f) => ({ ...f, priority: v })); }}
+                                       options={PROJECT_PRIORITIES.map((pr) => ({ value: pr, label: projectPriorityLabel[pr] }))} />
+            )}
+          </FormField>
+          <FormField label="Status" required error={errors.status} hint={projectStatusHint[values.status]}>
+            {(control) => (
+              <Select {...control} value={values.status} onChange={(v) => { if (v) setValues((f) => ({ ...f, status: v })); }} disabled={busy}
+                      options={PROJECT_STATUSES.map((s) => ({ value: s, label: projectStatusLabel[s] }))} />
+            )}
+          </FormField>
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <FormField label="Start date" error={errors.start_date}>
             {(control) => <Input {...control} type="date" value={values.start_date} onChange={set("start_date")} disabled={busy} />}
@@ -120,7 +145,8 @@ export function ProjectFormDrawer({ editor, onClose, onSaved }: Props) {
           </FormField>
         </div>
         <FormField label="Description" error={errors.description}>
-          {(control) => <Textarea {...control} value={values.description} onChange={set("description")} maxLength={PROJECT_LIMITS.description} rows={4} disabled={busy} />}
+          {(control) => <Textarea {...control} value={values.description} onChange={set("description")} maxLength={PROJECT_LIMITS.description} rows={4}
+                                  placeholder="Objectives, in-scope applications, testing windows, contacts…" disabled={busy} />}
         </FormField>
       </form>
     </Drawer>

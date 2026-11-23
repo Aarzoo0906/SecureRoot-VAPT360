@@ -1,8 +1,11 @@
-import { Bell, LogOut, Menu, Search, UserCircle2 } from "lucide-react";
+import { LogOut, Menu, UserCircle2 } from "lucide-react";
 import { useAuth } from "../../hooks/useAuth";
+import { roleLabel } from "../../utils/roles";
 import type { HealthState } from "../../hooks/useBackendHealth";
 import { ProjectSwitcher } from "../project/ProjectSwitcher";
 import { BackendStatus } from "./BackendStatus";
+import { GlobalSearch } from "./GlobalSearch";
+import { NotificationsMenu } from "./NotificationsMenu";
 
 interface TopbarProps {
   title: string;
@@ -12,13 +15,16 @@ interface TopbarProps {
 }
 
 /**
- * Search, notifications and the user menu are interface placeholders.
- * They are disabled until authentication (Day 4) and notifications exist.
+ * Top bar: breadcrumbs, global search, project switcher, API health,
+ * notifications and the signed-in user. Search and notifications are scoped
+ * to the caller's projects and role by the server (final sprint Day 1).
  */
 export function Topbar({ title, breadcrumbs, onOpenMobileNav, health }: TopbarProps) {
   const { user, logout } = useAuth();
+  // The platform operator has no tenant data: tenant widgets would only 403.
+  const tenantUser = user?.role !== "super_admin";
   return (
-    <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-border bg-surface-base/90 px-4 backdrop-blur sm:px-6">
+    <header className="sticky top-0 z-20 flex h-16 items-center gap-1.5 border-b border-border bg-surface-base/90 px-3 backdrop-blur sm:gap-3 sm:px-6">
       <button
         type="button"
         onClick={onOpenMobileNav}
@@ -44,46 +50,32 @@ export function Topbar({ title, breadcrumbs, onOpenMobileNav, health }: TopbarPr
         <h1 className="truncate text-base font-semibold text-text-main">{title}</h1>
       </div>
 
-      {/* Search placeholder */}
-      <label className="hidden items-center gap-2 rounded-lg border border-border bg-surface-card px-3 py-1.5 text-xs text-text-dim md:flex md:w-64">
-        <Search className="h-4 w-4" aria-hidden="true" />
-        <input
-          type="search"
-          placeholder="Search (coming soon)"
-          disabled
-          aria-label="Search platform (not yet available)"
-          className="w-full bg-transparent text-sm text-text-main placeholder:text-text-dim focus:outline-none disabled:cursor-not-allowed"
-        />
-      </label>
+      {/* Global search: scoped and role-gated by the server */}
+      {tenantUser && <GlobalSearch />}
 
       {/* Current project (Day 15 foundation; project-scoped pages read it) */}
-      <ProjectSwitcher />
+      {tenantUser && <ProjectSwitcher />}
 
-      <BackendStatus
-        state={health.state}
-        checkedAt={health.checkedAt}
-        onRefresh={health.refresh}
-      />
+      {/* API health: hidden on the narrowest screens to keep the bar on one line */}
+      <div className="hidden sm:block">
+        <BackendStatus
+          state={health.state}
+          checkedAt={health.checkedAt}
+          onRefresh={health.refresh}
+        />
+      </div>
 
-      {/* Notification placeholder */}
-      <button
-        type="button"
-        disabled
-        title="Notifications are not available yet"
-        aria-label="Notifications (not yet available)"
-        className="rounded-lg p-2 text-text-muted hover:bg-surface-raised hover:text-text-main disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        <Bell className="h-5 w-5" aria-hidden="true" />
-      </button>
+      {/* Notifications: finished scans and new critical/high findings in your projects */}
+      {tenantUser && <NotificationsMenu />}
 
       {/* Signed-in user and sign-out */}
-      <div className="flex items-center gap-2 rounded-lg border border-border bg-surface-card px-2 py-1.5 text-left">
-        <UserCircle2 className="h-6 w-6 text-text-dim" aria-hidden="true" />
+      <div className="flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-surface-card px-1.5 py-1.5 text-left sm:gap-2 sm:px-2">
+        <UserCircle2 className="hidden h-6 w-6 text-text-dim min-[400px]:block" aria-hidden="true" />
         <span className="hidden sm:block">
           <span className="block max-w-[12rem] truncate text-xs font-medium leading-tight text-text-main">
             {user?.full_name ?? "Signed in"}
           </span>
-          <span className="block text-[11px] capitalize leading-tight text-text-dim">{user?.role ?? ""}</span>
+          <span className="block text-[11px] leading-tight text-text-dim">{user ? roleLabel(user.role) : ""}</span>
         </span>
         <button
           type="button"

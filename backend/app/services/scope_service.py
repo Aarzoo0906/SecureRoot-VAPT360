@@ -41,7 +41,7 @@ from app.models.user import User
 from app.schemas.scope import ScopeEntryCreate
 from app.services.asset_service import get_asset
 from app.services.authorization_service import get_authorization, utcnow
-from app.services import audit_service
+from app.services import audit_service, scope_addresses
 from app.services.exceptions import ConflictError, NotFoundError, ScanNotAuthorized, ValidationFailed
 from app.services.project_service import lock_project
 
@@ -55,8 +55,10 @@ MODULE_ASSET_TYPES: dict[ScanModule, frozenset[AssetType]] = {
     ScanModule.NETWORK: frozenset(
         {AssetType.DOMAIN, AssetType.IP_ADDRESS, AssetType.NETWORK_RANGE, AssetType.HOST}
     ),
-    ScanModule.PUBLIC_CLOUD: frozenset({AssetType.CLOUD_ACCOUNT}),
-    ScanModule.PRIVATE_CLOUD: frozenset({AssetType.KUBERNETES_CLUSTER}),
+    # Public/private cloud removed 2026-11-23: no asset type is assessable
+    # under those (deprecated) modules.
+    ScanModule.PUBLIC_CLOUD: frozenset(),
+    ScanModule.PRIVATE_CLOUD: frozenset(),
 }
 
 
@@ -259,6 +261,17 @@ def _entries_snapshot(entries: list[ScopeEntry]) -> list[dict]:
     ]
 
 
+def _snapshot_targets_changed(db: Session, approval: ScopeApproval) -> bool:
+    """True if any included asset's current target differs from the approved one."""
+    for entry in approval.entries_snapshot or []:
+        if entry.get("decision") != ScopeDecision.INCLUDED.value:
+            continue
+        asset = db.get(Asset, uuid.UUID(entry["asset_id"]))
+        if asset is not None and entry.get("target") is not None and asset.target != entry["target"]:
+            return True
+    return False
+
+
 def approve_scope(db: Session, authorization_id: uuid.UUID, approver: User) -> ScopeApproval:
     """Record a new immutable approval revision for the authorization's
     current scope. The caller must already be an admin (route guard)."""
@@ -281,8 +294,14 @@ def approve_scope(db: Session, authorization_id: uuid.UUID, approver: User) -> S
         raise ConflictError("Authorization must be active before its scope can be approved")
     if authorization.valid_until < now:
         raise ConflictError("Authorization has expired and cannot be approved")
-    if current_approval(db, authorization.id) is not None:
-        raise ConflictError("Scope is already approved and has not changed since")
+    existing = current_approval(db, authorization.id)
+    if existing is not None:
+        # Day 26: an asset whose target was edited after approval is no longer
+        # covered (see _evaluate_included); re-approving the unchanged entries
+        # is how the new target gets approved. Anything else: nothing to do.
+        if not _snapshot_targets_changed(db, existing):
+            raise ConflictError("Scope is already approved and has not changed since")
+        invalidate_current_approval(db, authorization, "asset target changed since approval")
 
     entries = list_scope_entries(db, authorization.id)
     if not entries:
@@ -372,6 +391,13 @@ def _evaluate_included(
     }
     if str(asset.id) not in approved_ids:
         return "not_in_approved_snapshot", "asset is not part of the approved scope revision", None
+    # The approval covers the target as it was approved, not whatever the
+    # asset row says now (Day 26 fix): an edited target needs a new approval.
+    approved_target = next((e.get("target") for e in approval.entries_snapshot
+                            if e["asset_id"] == str(asset.id) and e["decision"] == ScopeDecision.INCLUDED.value), None)
+    if approved_target is not None and approved_target != asset.target:
+        return ("target_changed_since_approval",
+                f"the asset's target changed after approval v{approval.version}; scope must be re-approved", None)
     return "approved", f"approved in revision v{approval.version}", approval
 
 
@@ -455,6 +481,25 @@ def evaluate_asset(
         decision.authorization_reference = excluded_by.reference
         return decision
 
+    # Address-based exclusions (Day 2): an excluded IP / CIDR / IP-literal URL
+    # blocks every target whose address overlaps it, whichever asset carries
+    # it. Static only (no DNS here); host names are checked against resolved
+    # addresses by the worker right before execution. A broad range that
+    # overlaps an exclusion is refused as a whole, never narrowed.
+    overlap = scope_addresses.first_overlap(
+        scope_addresses.static_networks(asset.asset_type, asset.target),
+        scope_addresses.excluded_networks(db, asset.project_id, skip_asset_id=asset.id),
+    )
+    if overlap is not None:
+        decision.reason = "target_overlaps_exclusion"
+        decision.detail = (
+            f"the asset's target address overlaps an address range excluded by authorization "
+            f"{overlap.authorization_reference}; exclusions take precedence over inclusions"
+        )
+        decision.authorization_id = overlap.authorization_id
+        decision.authorization_reference = overlap.authorization_reference
+        return decision
+
     if granted is None:
         if first_failure is None:
             decision.reason = "not_in_scope"
@@ -516,6 +561,38 @@ def validate_asset_for_scan(
     if not decision.approved:
         raise ScanNotAuthorized(decision.reason, decision.detail)
     return decision
+
+
+def validate_resolved_target(db: Session, asset: Asset, resolver=None) -> list[str] | None:
+    """Worker-time DNS check, run immediately before execution (after
+    `validate_asset_for_scan`). Only for targets that depend on a host name and
+    only when the project has address exclusions; otherwise nothing is
+    resolved (no new DNS traffic) and None is returned.
+
+    Returns the validated addresses (the caller may pin them for the scanner).
+    Raises ScanNotAuthorized when any answer overlaps an exclusion, or when the
+    name cannot be resolved from the worker (fail closed)."""
+    host = scope_addresses.hostname(asset.asset_type, asset.target)
+    if host is None:
+        return None
+    exclusions = scope_addresses.excluded_networks(db, asset.project_id, skip_asset_id=asset.id)
+    if not exclusions:
+        return None
+    try:
+        addresses, overlap = scope_addresses.resolve_checked(host, exclusions, resolver)
+    except LookupError:
+        raise ScanNotAuthorized(
+            "exclusion_check_unresolved",
+            "the target's host name could not be resolved from the worker, so it cannot be confirmed to be "
+            "outside the excluded address ranges; nothing was scanned",
+        ) from None
+    if overlap is not None:
+        raise ScanNotAuthorized(
+            "target_overlaps_exclusion",
+            f"the target's host name currently resolves to an address inside a range excluded by authorization "
+            f"{overlap.authorization_reference}; exclusions take precedence over inclusions; nothing was scanned",
+        )
+    return addresses
 
 
 # --------------------------------------------------------------------------

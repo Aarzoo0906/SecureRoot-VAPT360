@@ -16,7 +16,7 @@ import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { Drawer } from "../components/ui/Drawer";
-import { FormField, Input, Textarea } from "../components/ui/FormField";
+import { FormField, Input, Select, Textarea } from "../components/ui/FormField";
 import { EmptyState, LoadingState, ResourceState } from "../components/ui/States";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { Table, type Column } from "../components/ui/Table";
@@ -27,13 +27,28 @@ import { useToast } from "../hooks/useToast";
 import { ApiError } from "../services/api";
 import { canManageClients } from "../services/auth";
 import {
-  MAX_CLIENT_PAGE, createClient, deleteClient, getClient, listClientProjects, listClients, projectStatusLabel, updateClient,
-  type Client,
+  CLIENT_STATUSES, MAX_CLIENT_PAGE, clientStatusLabel, createClient, deleteClient, getClient, listClientProjects, listClients,
+  projectStatusLabel, updateClient, type Client, type ClientStatus,
 } from "../services/clients";
 import {
-  CLIENT_LIMITS, EMPTY_CLIENT_FORM, clientErrorMessage, filterClients, formFromClient, toCreateBody, toUpdateBody,
-  validateClientForm, type ClientFormErrors, type ClientFormValues,
+  CLIENT_LIMITS, EMPTY_CLIENT_FORM, clientErrorMessage, clientLocation, filterClients, formFromClient, toCreateBody, toUpdateBody,
+  validateClientForm, websiteHref, type ClientFormErrors, type ClientFormValues,
 } from "../utils/clients";
+
+type ClientTextKey = Exclude<keyof ClientFormValues, "status">;
+const STATUS_OPTIONS = CLIENT_STATUSES.map((value) => ({ value, label: clientStatusLabel[value] }));
+
+/** External website link: only http(s) is ever rendered as a link; opens without referrer or opener. */
+function WebsiteLink({ url }: { url: string | null }) {
+  const href = websiteHref(url);
+  if (!url) return <>—</>;
+  if (!href) return <span className="font-mono">{url}</span>;
+  return (
+    <a className="inline-flex items-center gap-1 font-mono text-primary hover:underline" href={href} target="_blank" rel="noopener noreferrer nofollow">
+      {url}<ExternalLink className="h-3 w-3" aria-hidden="true" />
+    </a>
+  );
+}
 import { formatDateTime } from "../utils/findings";
 
 interface ClientsPageProps {
@@ -70,20 +85,23 @@ export function ClientsPage({ selectedId, onSelect, onOpenProject }: ClientsPage
     setVersion((n) => n + 1);
   };
 
-  const columns: Column<Client, "name" | "contact" | "industry" | "created" | "actions">[] = [
+  const columns: Column<Client, "name" | "status" | "contact" | "industry" | "location" | "created" | "actions">[] = [
     { key: "name", header: "Client", className: "max-w-xs",
       render: (c) => (
         <>
           <p className="truncate font-medium text-text-main">{c.name}</p>
-          {c.notes && <p className="truncate text-[11px] text-text-dim">{c.notes}</p>}
+          {(c.description ?? c.notes) && <p className="truncate text-[11px] text-text-dim">{c.description ?? c.notes}</p>}
         </>
       ) },
+    { key: "status", header: "Status", render: (c) => <StatusBadge status={clientStatusLabel[c.status]} /> },
     { key: "industry", header: "Industry", hideBelow: "md", className: "text-text-muted", render: (c) => c.industry ?? "—" },
+    { key: "location", header: "Location", hideBelow: "lg", className: "text-text-muted", render: (c) => clientLocation(c) ?? "—" },
     { key: "contact", header: "Contact", hideBelow: "sm",
       render: (c) => (
         <>
           <p className="text-text-main">{c.contact_name ?? "—"}</p>
           {c.contact_email && <p className="truncate font-mono text-[11px] text-text-dim">{c.contact_email}</p>}
+          {c.phone && <p className="truncate font-mono text-[11px] text-text-dim">{c.phone}</p>}
         </>
       ) },
     { key: "created", header: "Created", hideBelow: "lg", className: "whitespace-nowrap text-text-muted", render: (c) => formatDateTime(c.created_at) },
@@ -124,7 +142,7 @@ export function ClientsPage({ selectedId, onSelect, onOpenProject }: ClientsPage
           <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-border bg-surface-base px-2.5 py-1.5 text-xs sm:max-w-sm">
             <Search className="h-3.5 w-3.5 shrink-0 text-text-dim" aria-hidden="true" />
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} maxLength={100}
-                   placeholder="Search name, industry, contact, e-mail" aria-label="Search loaded clients"
+                   placeholder="Search name, industry, contact, phone, city, country" aria-label="Search loaded clients"
                    className="min-w-0 flex-1 bg-transparent text-text-main placeholder:text-text-dim focus:outline-none" />
             {query && (
               <button type="button" onClick={() => setQuery("")} aria-label="Clear search" className="rounded p-0.5 text-text-dim hover:text-text-main">
@@ -216,7 +234,13 @@ function ClientDetailDrawer({ id, version, canManage, onClose, onOpenProject, on
           <div className="space-y-5 text-sm">
             <dl className="grid grid-cols-1 gap-x-4 gap-y-2 text-xs sm:grid-cols-[8rem_1fr]">
               {([
+                ["Status", <StatusBadge status={clientStatusLabel[c.status]} />],
+                ["Description", c.description ? <span className="whitespace-pre-wrap">{c.description}</span> : "—"],
                 ["Industry", c.industry ?? "—"],
+                ["Website", <WebsiteLink url={c.website} />],
+                ["Phone", c.phone ? <a className="font-mono text-primary hover:underline" href={`tel:${c.phone.replace(/[^0-9+]/g, "")}`}>{c.phone}</a> : "—"],
+                ["City", c.city ?? "—"],
+                ["Country", c.country ?? "—"],
                 ["Contact", c.contact_name ?? "—"],
                 ["E-mail", c.contact_email ? <a className="font-mono text-primary hover:underline" href={`mailto:${c.contact_email}`}>{c.contact_email}</a> : "—"],
                 ["Notes", c.notes ? <span className="whitespace-pre-wrap">{c.notes}</span> : "—"],
@@ -279,7 +303,7 @@ function ClientFormDrawer({ editor, onClose, onSaved }: {
   const [errors, setErrors] = useState<ClientFormErrors>({});
   const [banner, setBanner] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const set = (key: keyof ClientFormValues) => (e: { target: { value: string } }) => {
+  const set = (key: ClientTextKey) => (e: { target: { value: string } }) => {
     setValues((v) => ({ ...v, [key]: e.target.value }));
     if (errors[key]) setErrors((er) => ({ ...er, [key]: undefined }));
   };
@@ -317,12 +341,12 @@ function ClientFormDrawer({ editor, onClose, onSaved }: {
     }
   };
 
-  const field = (key: keyof ClientFormValues, label: string, props: { required?: boolean; hint?: string; type?: string; multiline?: boolean; autoComplete?: string }) => (
+  const field = (key: ClientTextKey, label: string, props: { required?: boolean; hint?: string; type?: string; multiline?: boolean; autoComplete?: string; placeholder?: string; inputMode?: "tel" | "url" }) => (
     <FormField label={label} required={props.required} hint={props.hint} error={errors[key]}>
       {(control) => props.multiline
         ? <Textarea {...control} value={values[key]} onChange={set(key)} maxLength={CLIENT_LIMITS[key]} rows={4} disabled={busy} />
-        : <Input {...control} type={props.type ?? "text"} value={values[key]} onChange={set(key)}
-                 maxLength={CLIENT_LIMITS[key]} autoComplete={props.autoComplete ?? "off"} disabled={busy} />}
+        : <Input {...control} type={props.type ?? "text"} value={values[key]} onChange={set(key)} placeholder={props.placeholder}
+                 inputMode={props.inputMode} maxLength={CLIENT_LIMITS[key]} autoComplete={props.autoComplete ?? "off"} disabled={busy} />}
     </FormField>
   );
 
@@ -341,7 +365,20 @@ function ClientFormDrawer({ editor, onClose, onSaved }: {
       <form id="client-form" onSubmit={submit} noValidate className="space-y-4">
         {banner && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300">{banner}</p>}
         {field("name", "Client name", { required: true, hint: "Unique across all clients (case-insensitive)." })}
+        <FormField label="Status" required error={errors.status}>
+          {(control) => (
+            <Select<ClientStatus> {...control} value={values.status} options={STATUS_OPTIONS} disabled={busy}
+                                  onChange={(v) => { if (v) setValues((cur) => ({ ...cur, status: v })); }} />
+          )}
+        </FormField>
+        {field("description", "Description", { multiline: true, hint: "What the organisation does; may appear in reports." })}
         {field("industry", "Industry", {})}
+        {field("website", "Website", { type: "url", inputMode: "url", placeholder: "https://example.com", autoComplete: "url" })}
+        {field("phone", "Phone", { type: "tel", inputMode: "tel", placeholder: "+91 11 4000 1234", autoComplete: "tel" })}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {field("city", "City", { autoComplete: "address-level2" })}
+          {field("country", "Country", { autoComplete: "country-name" })}
+        </div>
         {field("contact_name", "Contact person", { autoComplete: "name" })}
         {field("contact_email", "Contact e-mail", { type: "email", autoComplete: "email" })}
         {field("notes", "Notes", { multiline: true, hint: "Internal notes; never shown to the client." })}

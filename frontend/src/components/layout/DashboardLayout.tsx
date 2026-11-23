@@ -2,8 +2,10 @@ import { useState, type ReactNode } from "react";
 import type { PageKey } from "../../types";
 import { findNavItem } from "../navigation/navigation";
 import { useBackendHealth } from "../../hooks/useBackendHealth";
+import { useWorkerStatus } from "../../hooks/useWorkerStatus";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
+import { WorkerStatusBanner } from "./WorkerStatusBanner";
 
 interface DashboardLayoutProps {
   currentPage: PageKey;
@@ -16,6 +18,7 @@ export function DashboardLayout({ currentPage, onNavigate, children }: Dashboard
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const health = useBackendHealth();
+  const worker = useWorkerStatus();
 
   const navItem = findNavItem(currentPage);
   const title = navItem?.label ?? "Dashboard";
@@ -41,7 +44,10 @@ export function DashboardLayout({ currentPage, onNavigate, children }: Dashboard
           health={health}
         />
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          <div className="mx-auto w-full max-w-[1400px]">{children}</div>
+          <div className="mx-auto w-full max-w-[1400px]">
+            <WorkerStatusBanner view={worker.view} onRefresh={worker.refresh} />
+            {children}
+          </div>
         </main>
         <footer className="border-t border-border px-6 py-3 text-[11px] text-text-dim">
           SecureRoot VAPT360 v0.1.0 (development) · SecureRoot Risk Advisory LLP

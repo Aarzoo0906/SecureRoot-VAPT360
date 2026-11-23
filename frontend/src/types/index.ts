@@ -22,9 +22,7 @@ export type ModuleKey =
   | "web"
   | "api"
   | "mobile"
-  | "network"
-  | "public-cloud"
-  | "private-cloud";
+  | "network";
 
 /**
  * Truthful integration state for a scanner module.
@@ -67,17 +65,26 @@ export interface SeverityCount {
 
 export interface OverviewStat {
   label: string;
-  value: number;
+  /** "—" when the caller may not see the figure (never a fabricated 0). */
+  value: number | string;
   description: string;
   trend?: { value: string; direction: "up" | "down" | "flat" };
 }
 
 /** Public pages: not in the sidebar, reachable while signed out. */
-export type PublicPageKey = "home" | "login";
+export type PublicPageKey = "home" | "login" | "register" | "forgot-password" | "reset-password" | "accept-invitation";
+
+/** Organisation administration (Organisation Admin only). */
+export type OrganisationPageKey = "organization-profile" | "organization-users" | "audit-activity";
+
+/** Platform operation (Super Admin only; no tenant data). */
+export type PlatformPageKey = "platform-overview" | "platform-organizations" | "system-health";
 
 /** Identifiers for every routable page (sidebar pages plus the public ones). */
 export type PageKey =
   | PublicPageKey
+  | OrganisationPageKey
+  | PlatformPageKey
   | "dashboard"
   | "clients"
   | "projects"
@@ -88,8 +95,6 @@ export type PageKey =
   | "api-security"
   | "mobile-security"
   | "network-security"
-  | "public-cloud"
-  | "private-cloud"
   | "vulnerabilities"
   | "scan-history"
   | "reports"

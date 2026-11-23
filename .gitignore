@@ -19,3 +19,8 @@ dist/
 .idea/
 .DS_Store
 *.log
+
+# Coverage data (2026-11-23)
+.coverage
+.coverage.*
+htmlcov/

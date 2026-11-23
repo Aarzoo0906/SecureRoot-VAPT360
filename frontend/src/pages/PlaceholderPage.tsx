@@ -7,16 +7,7 @@ import type { PageKey } from "../types";
  * Where each page stands. "backend ready" means the API exists (Days 4–13)
  * and only the screen is missing; the day is when the screen is scheduled.
  */
-const plannedDay: Partial<Record<PageKey, string>> = {
-  "web-security": "Days 19–20 (ZAP and Nuclei adapters ready)",
-  "api-security": "Days 21–22 (Nuclei ready; OpenAPI import pending)",
-  "mobile-security": "a later phase (MobSF planned)",
-  "network-security": "Days 19–20 (Nmap adapter ready)",
-  "public-cloud": "a later phase (Prowler planned)",
-  "private-cloud": "a later phase (Kubescape / import planned)",
-  reports: "Day 25",
-  settings: "Day 23",
-};
+const plannedDay: Partial<Record<PageKey, string>> = {};
 
 /**
  * Honest stub for screens that do not exist yet. Each will be replaced by a

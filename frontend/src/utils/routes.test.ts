@@ -75,3 +75,27 @@ describe("sameRoute", () => {
     assert.ok(!sameRoute({ page: "projects", id: ID, section: "assets" }, { page: "projects", id: ID }));
   });
 });
+
+describe("filter queries (QUERY_PAGES)", () => {
+  it("keeps the raw query on the findings page, with or without an id", () => {
+    assert.deepEqual(parseHash("#/vulnerabilities?severity=high&cwe_id=CWE-79", isPage),
+      { page: "vulnerabilities", query: "severity=high&cwe_id=CWE-79" });
+    assert.deepEqual(parseHash(`#/vulnerabilities/${ID}?status=open`, isPage), { page: "vulnerabilities", id: ID, query: "status=open" });
+    assert.deepEqual(parseHash("#/vulnerabilities/bad%20id?status=open", isPage), { page: "vulnerabilities", query: "status=open" });
+    assert.deepEqual(parseHash("#/vulnerabilities?", isPage), { page: "vulnerabilities" });
+  });
+
+  it("ignores queries on other pages and over-long queries", () => {
+    assert.deepEqual(parseHash("#/clients?severity=high", isPage), { page: "clients" });
+    assert.deepEqual(parseHash(`#/vulnerabilities?search=${"a".repeat(1200)}`, isPage), { page: "vulnerabilities" });
+  });
+
+  it("builds and round-trips the query, and compares it in sameRoute", () => {
+    const route = { page: "vulnerabilities" as const, id: ID, query: "module=web" };
+    assert.equal(buildHash(route), `#/vulnerabilities/${ID}?module=web`);
+    assert.deepEqual(parseHash(buildHash(route), isPage), route);
+    assert.equal(buildHash({ page: "clients", query: "x=1" }), "#/clients");
+    assert.ok(!sameRoute({ page: "vulnerabilities", query: "a=1" }, { page: "vulnerabilities" }));
+    assert.ok(sameRoute({ page: "vulnerabilities", query: "a=1" }, { page: "vulnerabilities", query: "a=1" }));
+  });
+});

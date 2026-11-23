@@ -17,11 +17,12 @@ def read_current_user(current_user: User = Depends(get_current_user)) -> User:
 
 @router.get("", response_model=list[UserResponse])
 def list_users(
-    _: User = Depends(require_admin),
+    current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> list[User]:
-    """Admin-only directory listing. Read-only; user management arrives later."""
-    stmt = select(User).order_by(User.created_at).limit(limit).offset(offset)
+    """Organisation Admin: the users of their OWN organisation only (2026-11-23)."""
+    stmt = (select(User).where(User.organization_id == current_user.organization_id)
+            .order_by(User.created_at).limit(limit).offset(offset))
     return list(db.scalars(stmt))

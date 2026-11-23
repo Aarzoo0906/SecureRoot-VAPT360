@@ -13,6 +13,7 @@ from app.models.scan_job import ScanJob
 from app.scanners.identity import FINGERPRINT_VERSION, compute_finding_fingerprint
 from app.services import finding_lifecycle as lc
 from app.services.exceptions import NotFoundError, ValidationFailed
+from tests.conftest import default_org_id
 
 NOW = datetime.now(UTC)
 
@@ -215,7 +216,7 @@ def test_concurrent_status_changes_are_serialised(test_engine, analyst):
     ids: dict = {}
     try:
         with Session(test_engine) as s:
-            client_row = Client(name=marker); s.add(client_row); s.flush()
+            client_row = Client(name=marker, organization_id=default_org_id(s)); s.add(client_row); s.flush()
             project = Project(client_id=client_row.id, name=marker); s.add(project); s.flush()
             asset = Asset(project_id=project.id, name=marker, asset_type=AssetType.DOMAIN, target=f"{marker}.example.com"); s.add(asset); s.flush()
             job = ScanJob(project_id=project.id, asset_id=asset.id, module=ScanModule.WEB, scanner="zap-baseline", status=ScanStatus.COMPLETED); s.add(job); s.flush()
@@ -227,7 +228,8 @@ def test_concurrent_status_changes_are_serialised(test_engine, analyst):
             ids.update(asset=asset.id, finding=row.id)
         # The analyst from the test transaction is invisible to other connections; make a committed one.
         with Session(test_engine) as s:
-            actor = User(email=f"{marker}@example.com", full_name="Analyst B", password_hash=analyst.password_hash, role=analyst.role, is_active=True)
+            actor = User(email=f"{marker}@example.com", full_name="Analyst B", password_hash=analyst.password_hash, role=analyst.role, is_active=True,
+                         organization_id=analyst.organization_id)
             s.add(actor); s.commit(); ids["user"] = actor.id
 
         a_locked = threading.Event()

@@ -6,6 +6,7 @@ from app.models.asset import Asset
 from app.models.client import Client
 from app.models.enums import AssetType, ProjectStatus
 from app.models.project import Project
+from tests.conftest import default_org_id
 
 CLIENTS = "/api/v1/clients"
 PROJECTS = "/api/v1/projects"
@@ -19,7 +20,7 @@ NEW_PROJECT = {
 }
 
 EXPECTED_KEYS = {
-    "id", "client_id", "name", "description", "status", "start_date", "end_date",
+    "id", "client_id", "name", "code", "project_type", "priority", "description", "status", "start_date", "end_date",
     "created_by_id", "created_at", "updated_at",
 }
 
@@ -34,7 +35,7 @@ def owner(db, admin) -> Client:
 
 @pytest.fixture
 def other_client(db) -> Client:
-    c = Client(name="Other Co")
+    c = Client(name="Other Co", organization_id=default_org_id(db))
     db.add(c)
     db.commit()
     return c
@@ -96,14 +97,22 @@ def test_analyst_cannot_create_project(client, owner, analyst_headers):
 
 
 # 13 / 14. Analyst lists and reads -------------------------------------------
-def test_analyst_lists_and_reads_projects(client, owner, other_client, project, analyst_headers):
+def test_analyst_lists_and_reads_projects(client, db, owner, other_client, project, analyst, analyst_headers):
+    # Day 28: without membership the project (and its client) are invisible: 404, never an empty 200.
+    from sqlalchemy import delete
+    from app.models.project_member import ProjectMember as _M
+    db.execute(delete(_M).where(_M.user_id == analyst.id)); db.commit()  # drop the fixture membership
+    assert client.get(f"{CLIENTS}/{owner.id}/projects", headers=analyst_headers).status_code == 404
+    assert client.get(f"{PROJECTS}/{project.id}", headers=analyst_headers).status_code == 404
+    from app.models.project_member import ProjectMember
+    db.add(ProjectMember(project_id=project.id, user_id=analyst.id, role="analyst")); db.commit()
+
     listing = client.get(f"{CLIENTS}/{owner.id}/projects", headers=analyst_headers)
     assert listing.status_code == 200
     assert [p["id"] for p in listing.json()] == [str(project.id)]
 
-    empty = client.get(f"{CLIENTS}/{other_client.id}/projects", headers=analyst_headers)
-    assert empty.status_code == 200 and empty.json() == []
-
+    # A client with no visible project is not revealed.
+    assert client.get(f"{CLIENTS}/{other_client.id}/projects", headers=analyst_headers).status_code == 404
     assert client.get(f"{CLIENTS}/{uuid.uuid4()}/projects", headers=analyst_headers).status_code == 404
 
     detail = client.get(f"{PROJECTS}/{project.id}", headers=analyst_headers)
@@ -191,3 +200,95 @@ def test_unauthenticated_401(client, owner, project):
     assert client.get(f"{PROJECTS}/{project.id}").status_code == 401
     assert client.patch(f"{PROJECTS}/{project.id}", json={"name": "x"}).status_code == 401
     assert client.delete(f"{PROJECTS}/{project.id}").status_code == 401
+
+
+
+# Project code, type and priority ---------------------------------------------
+def _create(client, client_id, headers, **fields):
+    body = {"name": f"P-{uuid.uuid4().hex[:6]}", **fields}
+    return client.post(f"{CLIENTS}/{client_id}/projects", json=body, headers=headers)
+
+
+def test_create_with_code_type_priority(client, db, owner, admin_headers):
+    r = _create(client, owner.id, admin_headers, code="  nexa-vapt-001 ", project_type="web_application",
+                priority="high", status="active")
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["code"] == "NEXA-VAPT-001"                       # trimmed and upper-cased
+    assert body["project_type"] == "web_application" and body["priority"] == "high" and body["status"] == "active"
+    row = db.get(Project, uuid.UUID(body["id"]))
+    assert row.code == "NEXA-VAPT-001" and row.priority.value == "high"
+    fetched = client.get(f"{PROJECTS}/{body['id']}", headers=admin_headers).json()
+    assert (fetched["code"], fetched["project_type"], fetched["priority"]) == ("NEXA-VAPT-001", "web_application", "high")
+
+
+def test_new_fields_default_sensibly(client, owner, admin_headers):
+    body = _create(client, owner.id, admin_headers).json()
+    assert body["code"] is None and body["project_type"] is None
+    assert body["priority"] == "medium" and body["status"] == "planning"
+
+
+def test_existing_project_reads_as_medium_priority(client, project, admin_headers):
+    body = client.get(f"{PROJECTS}/{project.id}", headers=admin_headers).json()
+    assert body["priority"] == "medium" and body["code"] is None
+
+
+def test_every_project_type_and_priority_is_accepted(client, owner, admin_headers):
+    for t in ("web_application", "api", "network", "mobile_application", "infrastructure", "other"):
+        assert _create(client, owner.id, admin_headers, project_type=t).status_code == 201, t
+    # "cloud" was retired with the cloud categories (2026-11-23)
+    assert _create(client, owner.id, admin_headers, project_type="cloud").status_code == 422
+    for pr in ("low", "medium", "high", "critical"):
+        assert _create(client, owner.id, admin_headers, priority=pr).status_code == 201, pr
+
+
+def test_project_code_is_unique_across_clients_ignoring_case(client, owner, other_client, admin_headers):
+    assert _create(client, owner.id, admin_headers, code="ACME-001").status_code == 201
+    for cid, code in ((owner.id, "ACME-001"), (other_client.id, "acme-001")):
+        r = _create(client, cid, admin_headers, code=code)
+        assert r.status_code == 409 and r.json()["detail"] == "A project with this code already exists", r.text
+    # Projects without a code never collide.
+    assert _create(client, owner.id, admin_headers).status_code == 201
+    assert _create(client, owner.id, admin_headers, code="").status_code == 201
+
+
+def test_duplicate_name_message_is_unchanged(client, owner, admin_headers):
+    assert _create(client, owner.id, admin_headers, name="Same").status_code == 201
+    r = _create(client, owner.id, admin_headers, name="same", code="UNIQUE-1")
+    assert r.status_code == 409 and "name" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("field, value", [
+    ("code", "A"), ("code", "-ABC"), ("code", "ABC-"), ("code", "AB C"), ("code", "ABC/1"), ("code", "X" * 51),
+    ("project_type", "pentest"), ("project_type", "Web Application"),
+    ("priority", "urgent"), ("priority", None),
+    ("status", "done"),
+])
+def test_create_rejects_invalid_values(client, owner, admin_headers, field, value):
+    assert _create(client, owner.id, admin_headers, **{field: value}).status_code == 422, (field, value)
+
+
+def test_update_code_type_priority_and_clear(client, owner, admin_headers):
+    pid = _create(client, owner.id, admin_headers, code="UPD-1", project_type="api").json()["id"]
+    url = f"{PROJECTS}/{pid}"
+    body = client.patch(url, json={"code": "upd-2", "project_type": "infrastructure", "priority": "critical", "status": "on_hold"},
+                        headers=admin_headers).json()
+    assert (body["code"], body["project_type"], body["priority"], body["status"]) == ("UPD-2", "infrastructure", "critical", "on_hold")
+    assert client.patch(url, json={"project_type": "cloud"}, headers=admin_headers).status_code == 422
+    body = client.patch(url, json={"code": None, "project_type": None}, headers=admin_headers).json()
+    assert body["code"] is None and body["project_type"] is None and body["priority"] == "critical"
+    for field in ("priority", "status", "name"):
+        assert client.patch(url, json={field: None}, headers=admin_headers).status_code == 422, field
+
+
+def test_update_to_taken_code_conflicts_but_own_code_is_fine(client, owner, admin_headers):
+    _create(client, owner.id, admin_headers, code="TAKEN-1")
+    pid = _create(client, owner.id, admin_headers, code="MINE-1").json()["id"]
+    r = client.patch(f"{PROJECTS}/{pid}", json={"code": "taken-1"}, headers=admin_headers)
+    assert r.status_code == 409 and "code" in r.json()["detail"]
+    assert client.patch(f"{PROJECTS}/{pid}", json={"code": "MINE-1", "priority": "low"}, headers=admin_headers).status_code == 200
+
+
+def test_analyst_cannot_set_project_fields(client, project, owner, analyst_headers):
+    assert _create(client, owner.id, analyst_headers, code="AN-1").status_code == 403
+    assert client.patch(f"{PROJECTS}/{project.id}", json={"priority": "critical"}, headers=analyst_headers).status_code == 403

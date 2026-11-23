@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  ALL_SEVERITIES, ALL_STATUSES, MAX_REPORT_ASSETS, buildReportRequest, defaultReportOptions, describeOptions, hasErrors,
+  safeDownloadName, toggle, validateReportOptions,
+} from "./reports.ts";
+
+describe("report options", () => {
+  it("defaults to the whole project and validates clean", () => {
+    const o = defaultReportOptions();
+    assert.deepEqual(o.severities, [...ALL_SEVERITIES]);
+    assert.deepEqual(o.statuses, [...ALL_STATUSES]);
+    assert.equal(o.assetIds, null);
+    assert.equal(hasErrors(validateReportOptions(o)), false);
+    assert.deepEqual(buildReportRequest(o), {}); // backend defaults = everything
+  });
+  it("rejects empty severity, status and asset selections", () => {
+    const e = validateReportOptions({ ...defaultReportOptions(), severities: [], statuses: [], assetIds: [] });
+    assert.ok(e.severities && e.statuses && e.assets);
+  });
+  it("rejects unknown values and too many assets", () => {
+    const bad = validateReportOptions({ ...defaultReportOptions(), severities: ["catastrophic" as never], statuses: ["reopened" as never] });
+    assert.ok(bad.severities && bad.statuses);
+    const many = validateReportOptions({ ...defaultReportOptions(), assetIds: Array.from({ length: MAX_REPORT_ASSETS + 1 }, (_, i) => `a${i}`) });
+    assert.match(many.assets ?? "", /at most 200/);
+  });
+  it("validates the detection window", () => {
+    assert.ok(validateReportOptions({ ...defaultReportOptions(), detectedFrom: "2026-11-10", detectedTo: "2026-11-01" }).dates);
+    assert.ok(validateReportOptions({ ...defaultReportOptions(), detectedFrom: "2026-02-30" }).dates);
+    assert.ok(validateReportOptions({ ...defaultReportOptions(), detectedTo: "13/11/2026" }).dates);
+    assert.equal(validateReportOptions({ ...defaultReportOptions(), detectedFrom: "2026-11-01", detectedTo: "2026-11-01" }).dates, undefined);
+  });
+  it("sends only non-default values, in canonical order, without duplicates", () => {
+    const body = buildReportRequest({
+      ...defaultReportOptions(), severities: ["low", "critical"], statuses: ["resolved", "open"], assetIds: ["a1", "a1", "a2"],
+      detectedFrom: "2026-11-01", includeEvidence: false, includeComments: false, includeStatusHistory: false, classification: "Restricted",
+    });
+    assert.deepEqual(body, {
+      severities: ["critical", "low"], statuses: ["open", "resolved"], asset_ids: ["a1", "a2"], detected_from: "2026-11-01",
+      include_evidence: false, include_comments: false, include_status_history: false, classification: "Restricted",
+    });
+  });
+  it("toggle adds and removes", () => {
+    assert.deepEqual(toggle(["a", "b"], "a"), ["b"]);
+    assert.deepEqual(toggle(["b"], "a"), ["b", "a"]);
+  });
+  it("describes the selection for review", () => {
+    const lines = describeOptions({ ...defaultReportOptions(), assetIds: ["a1"], includeComments: false }, 3);
+    assert.ok(lines.includes("All severities") && lines.includes("1 of 3 asset(s)"));
+    assert.ok(lines.some((l) => l.includes("comments excluded")));
+  });
+});
+
+describe("safeDownloadName", () => {
+  const day = new Date(2026, 10, 13);
+  it("keeps a well-formed server filename", () => {
+    assert.equal(safeDownloadName("VAPT360-Report-Acme-Web-20261113.pdf", "Web", day), "VAPT360-Report-Acme-Web-20261113.pdf");
+  });
+  it("never keeps a path or a suspicious name", () => {
+    assert.equal(safeDownloadName("../../evil.pdf", "Web", day), "VAPT360-Report-Web-20261113.pdf");
+    assert.equal(safeDownloadName("C:\\temp\\x.pdf", "Web", day), "VAPT360-Report-Web-20261113.pdf");
+    assert.equal(safeDownloadName("report.exe", "Web", day), "VAPT360-Report-Web-20261113.pdf");
+    assert.equal(safeDownloadName("a..b.pdf", "Web", day), "VAPT360-Report-Web-20261113.pdf");
+  });
+  it("builds a safe local name from the project when the header is missing", () => {
+    // Non-ASCII is dropped, never transliterated into something misleading.
+    assert.equal(safeDownloadName(null, "Acme / Prod <API> ünï", day), "VAPT360-Report-Acme-Prod-API-n-20261113.pdf");
+    assert.equal(safeDownloadName(null, "../..", day), "VAPT360-Report-project-20261113.pdf");
+  });
+});

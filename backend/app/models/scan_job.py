@@ -2,12 +2,19 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import DateTime, ForeignKey, ForeignKeyConstraint, String, Text, UniqueConstraint, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from app.models.enums import ScanModule, ScanStatus, db_enum
+
+JOB_OUTCOMES = (
+    "succeeded", "partial", "timed_out", "interrupted", "cancelled", "target_unreachable", "scope_rejected",
+    "execution_failed", "adapter_unavailable", "invalid_configuration", "unsupported_target", "parsing_failed",
+    "invalid_output", "unsupported_version", "lease_expired", "worker_restarted", "worker_error", "ingestion_failed",
+)
+OUTCOME_CHECK = "outcome IS NULL OR outcome IN (" + ", ".join(f"'{o}'" for o in JOB_OUTCOMES) + ")"
 
 if TYPE_CHECKING:
     from app.models.asset import Asset
@@ -42,6 +49,7 @@ class ScanJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         # Referenced by the composite FKs on findings and finding_occurrences.
         UniqueConstraint("id", "asset_id", name="uq_scan_jobs_id_asset_id"),
+        CheckConstraint(OUTCOME_CHECK, name="outcome_values"),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(
@@ -97,8 +105,22 @@ class ScanJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # failed by any worker (its owner is presumed dead).
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Final sprint Day 1: what actually happened (see migration c7e1a4b9d3f2).
+    # Lifecycle stays in `status`; `outcome` tells succeeded from partial,
+    # timed_out, target_unreachable, scope_rejected, cancelled, ...
+    outcome: Mapped[str | None] = mapped_column(String(32))
+    # A user asked to stop a RUNNING job; the worker honours it.
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_requested_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
     # Sanitised, user-safe summary only; never a stack trace.
     error_message: Mapped[str | None] = mapped_column(Text)
+    # Day 2 mobile: the uploaded binary a mobsf-static job analyses. SET NULL
+    # keeps the job history if an artifact is later deleted.
+    artifact_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("mobile_artifacts.id", ondelete="SET NULL"), index=True
+    )
 
     # Each relationship writes only its own column; project_id takes part in
     # two foreign keys, so the join paths are made explicit.

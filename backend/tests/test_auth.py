@@ -165,7 +165,7 @@ def test_analyst_forbidden_from_admin_endpoint(client, analyst_headers):
 
 
 # 14. Hash never leaks -------------------------------------------------------
-def test_password_hash_never_in_responses(client, admin, analyst, admin_headers, analyst_headers):
+def test_password_hash_never_in_responses(client, admin, analyst, admin_headers, analyst_headers, registration_enabled):
     responses = [
         client.post(REGISTER, json=NEW_USER),
         client.get(ME, headers=analyst_headers),

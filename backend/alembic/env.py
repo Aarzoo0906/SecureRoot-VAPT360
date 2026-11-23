@@ -16,7 +16,8 @@ from app.models import Base  # noqa: F401  (imports every model module)
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Keep the app's loggers (e.g. vapt360.email) enabled when migrations run in-process (tests).
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # Inject the URL at runtime unless the caller already supplied one (the test
 # suite does, to migrate TEST_DATABASE_URL). Escape "%" for configparser.

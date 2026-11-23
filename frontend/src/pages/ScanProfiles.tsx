@@ -16,14 +16,14 @@ import { StatusBadge } from "../components/ui/StatusBadge";
 import { useAuth } from "../hooks/useAuth";
 import { useProject } from "../hooks/useProject";
 import { useResource } from "../hooks/useResource";
-import type { ScanModule } from "../services/assets";
+import { ACTIVE_SCAN_MODULES, type ScanModule } from "../services/assets";
 import { canChangeFindings } from "../services/auth";
 import { listScanProfiles, type ScanProfile } from "../services/scanProfiles";
 import { assetTypeLabel } from "../utils/assets";
 import { formatDateTime } from "../utils/findings";
 import { configSummary, moduleLabel } from "../utils/scans";
 
-const MODULES: ScanModule[] = ["web", "api", "mobile", "network", "public_cloud", "private_cloud"];
+const MODULES: readonly ScanModule[] = ACTIVE_SCAN_MODULES;
 
 interface Props {
   selectedId: string | null;

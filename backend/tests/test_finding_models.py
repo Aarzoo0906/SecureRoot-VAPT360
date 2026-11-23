@@ -1,11 +1,13 @@
 """Day 14 phase 1: finding tables, constraints, relationships and the migration.
 
 Every test except the migration round trip runs inside the rolled-back test
-transaction. The migration round trip changes the schema of the *test*
-database and is skipped unless TEST_DATABASE_URL is set, so it can never run
-against the development database.
+transaction. The migration round trip is opt-in: it runs only when
+VAPT360_RUN_MIGRATION_ROUNDTRIP=1, and then in its own disposable database
+(created on the TEST_DATABASE_URL server, dropped afterwards), never in the
+shared test database and never in the development database.
 """
 import hashlib
+import os
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -15,6 +17,7 @@ from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 
@@ -26,13 +29,20 @@ from app.models.enums import AssetType, Confidence, FindingStatus, ScanModule, S
 from app.models.finding import Finding
 from app.models.finding_occurrence import FindingOccurrence
 from app.models.finding_status_change import FindingStatusChange
-from app.models.project import Project
+
 from app.models.scan_job import ScanJob
 from app.scanners.identity import FINGERPRINT_VERSION, compute_finding_fingerprint
+from tests.db_guard import (
+    DISPOSABLE_MIGRATION_DB_PREFIX,
+    UnsafeTestDatabase,
+    assert_disposable_migration_database,
+)
+
+ROUNDTRIP_ENV = "VAPT360_RUN_MIGRATION_ROUNDTRIP"
 
 NOW = datetime.now(UTC)
 PREVIOUS_REVISION = "a3c368f65aad"
-THIS_REVISION = "c41f7b92d5e8"
+THIS_REVISION = "b8d1f3a5c7e9"   # head after multi-tenancy, identity lifecycle and persisted reports
 
 
 def make_job(db, asset: Asset, scanner="zap-baseline") -> ScanJob:
@@ -374,21 +384,47 @@ def test_models_and_migrated_schema_agree(db):
 
 
 # --------------------------------------------------------------------------
-# Migration round trip (test database only)
+# Migration round trip (opt-in, disposable database only)
 # --------------------------------------------------------------------------
-def test_migration_upgrade_and_downgrade_preserve_rows(test_engine):
+@pytest.mark.parametrize("name", [
+    "vapt360", "vapt360_test", "", DISPOSABLE_MIGRATION_DB_PREFIX, "postgres", "vapt360_test_migration_x; drop",
+])
+def test_disposable_migration_database_guard_refuses(name):
+    dev = "postgresql+psycopg://u@127.0.0.1:5433/vapt360"
+    test = "postgresql+psycopg://u@127.0.0.1:5433/vapt360_test"
+    with pytest.raises(UnsafeTestDatabase):
+        assert_disposable_migration_database(name, test, dev)
+
+
+def test_disposable_migration_database_guard_accepts_prefixed_name():
+    dev = "postgresql+psycopg://u@127.0.0.1:5433/vapt360"
+    test = "postgresql+psycopg://u@127.0.0.1:5433/vapt360_test"
+    name = f"{DISPOSABLE_MIGRATION_DB_PREFIX}abc123"
+    assert assert_disposable_migration_database(name, test, dev) == name
+
+
+@pytest.mark.skipif(os.environ.get(ROUNDTRIP_ENV) != "1",
+                    reason=f"opt-in: set {ROUNDTRIP_ENV}=1 to run the destructive migration round trip "
+                           "(it uses its own disposable database)")
+def test_migration_upgrade_and_downgrade_preserve_rows():
     settings = get_settings()
-    if not settings.test_database_url:
-        pytest.skip("needs TEST_DATABASE_URL: this test alters the schema and must never touch the development database")
-    assert settings.test_database_url != settings.database_url
+    test_url = make_url(str(settings.test_database_url or ""))
+    db_name = assert_disposable_migration_database(
+        f"{DISPOSABLE_MIGRATION_DB_PREFIX}{uuid.uuid4().hex[:12]}",
+        settings.test_database_url, settings.database_url)
+    url = test_url.set(database=db_name)
+    admin = create_engine(test_url.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(text(f'CREATE DATABASE "{db_name}"'))
+    url_str = url.render_as_string(hide_password=False)
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
-    cfg.set_main_option("sqlalchemy.url", settings.test_database_url.replace("%", "%%"))
-    engine = create_engine(settings.test_database_url, pool_pre_ping=True)
-    test_engine.dispose()  # no pooled connection may hold a lock while the schema changes
+    cfg.set_main_option("sqlalchemy.url", url_str.replace("%", "%%"))
+    engine = create_engine(url_str, pool_pre_ping=True)
 
     marker = f"migration-roundtrip-{uuid.uuid4().hex[:8]}"
     ids: dict[str, uuid.UUID] = {}
     try:
+        command.upgrade(cfg, "head")
         command.downgrade(cfg, PREVIOUS_REVISION)
         with engine.connect() as conn:
             assert MigrationContext.configure(conn).get_current_revision() == PREVIOUS_REVISION
@@ -398,19 +434,33 @@ def test_migration_upgrade_and_downgrade_preserve_rows(test_engine):
 
         # Rows in the *old* shape, committed for real (removed in `finally`).
         with Session(engine) as session:
-            client_row = Client(name=marker)
-            session.add(client_row)
-            session.flush()
-            project = Project(client_id=client_row.id, name=marker)
-            session.add(project)
-            session.flush()
+            # Explicit columns: the Client model has columns (website, status, ...)
+            # that do not exist at PREVIOUS_REVISION.
+            client_id = uuid.uuid4()
+            session.execute(text("INSERT INTO clients (id, name) VALUES (:id, :n)"), {"id": client_id, "n": marker})
+
+            class client_row:  # noqa: N801 - minimal stand-in
+                id = client_id
+            # Explicit columns again: Project gained code/project_type/priority later.
+            project_id = uuid.uuid4()
+            session.execute(text("INSERT INTO projects (id, client_id, name) VALUES (:id, :c, :n)"),
+                            {"id": project_id, "c": client_row.id, "n": marker})
+
+            class project:  # noqa: N801 - minimal stand-in
+                id = project_id
             asset = Asset(project_id=project.id, name=marker, asset_type=AssetType.DOMAIN, target=f"{marker}.example.com")
             session.add(asset)
             session.flush()
-            job = ScanJob(project_id=project.id, asset_id=asset.id, module=ScanModule.WEB, scanner="zap-baseline",
-                          status=ScanStatus.COMPLETED)
-            session.add(job)
-            session.flush()
+            # Explicit columns: the ORM model now has columns (outcome, ...)
+            # that do not exist at PREVIOUS_REVISION.
+            job_id = uuid.uuid4()
+            session.execute(text(
+                "INSERT INTO scan_jobs (id, project_id, asset_id, module, scanner, status, config) "
+                "VALUES (:id, :p, :a, 'web', 'zap-baseline', 'completed', '{}'::jsonb)"),
+                {"id": job_id, "p": project.id, "a": asset.id})
+
+            class job:  # noqa: N801 - minimal stand-in for the rows below
+                id = job_id
             ids.update(client=client_row.id, project=project.id, asset=asset.id, job=job.id)
             for title, status, evidence in (("legacy open", "open", "token=abc " * 400), ("legacy review", "in_review", None),
                                             ("legacy resolved", "resolved", "short"), ("legacy open", "open", None)):
@@ -463,13 +513,9 @@ def test_migration_upgrade_and_downgrade_preserve_rows(test_engine):
         with engine.connect() as conn:
             assert conn.execute(text("SELECT count(*) FROM findings WHERE asset_id = :a"), {"a": ids["asset"]}).scalar_one() == 4
     finally:
-        command.upgrade(cfg, "head")   # whatever happened, leave the test database at head
-        with engine.begin() as conn:
-            # Children first: findings RESTRICT the deletion of their scan job.
-            if "asset" in ids:
-                conn.execute(text("DELETE FROM findings WHERE asset_id = :a"), {"a": ids["asset"]})
-                conn.execute(text("DELETE FROM scan_jobs WHERE asset_id = :a"), {"a": ids["asset"]})
-                conn.execute(text("DELETE FROM assets WHERE id = :a"), {"a": ids["asset"]})
-            conn.execute(text("DELETE FROM projects WHERE name = :n"), {"n": marker})
-            conn.execute(text("DELETE FROM clients WHERE name = :n"), {"n": marker})
+        # The whole disposable database goes, rows and dropped columns alike.
         engine.dispose()
+        assert db_name.startswith(DISPOSABLE_MIGRATION_DB_PREFIX)
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)'))
+        admin.dispose()

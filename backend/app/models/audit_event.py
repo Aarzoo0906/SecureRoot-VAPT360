@@ -27,15 +27,21 @@ class AuditEvent(UUIDPrimaryKeyMixin, Base):
     event_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     # "user" | "worker" | "system"
     actor_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Tenant (2026-11-23). NULL only for platform-level events (worker
+    # lifecycle, super-admin actions on the platform itself).
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), index=True
+    )
+    # RESTRICT (2026-11-23): history can never be detached from its subject.
     actor_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT")
     )
     worker_id: Mapped[str | None] = mapped_column(String(100))
     project_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="SET NULL"), index=True
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="RESTRICT"), index=True
     )
     scan_job_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("scan_jobs.id", ondelete="SET NULL"), index=True
+        UUID(as_uuid=True), ForeignKey("scan_jobs.id", ondelete="RESTRICT"), index=True
     )
     asset_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("assets.id", ondelete="SET NULL")

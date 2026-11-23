@@ -14,8 +14,11 @@
  *   GET    /api/v1/projects/{id}                             analyst, admin → Project
  *
  * Validation (422, field-level): name 1–200 chars, not blank; industry ≤100;
- * contact_name ≤150; contact_email valid e-mail ≤255; notes ≤10 000; unknown
- * fields are rejected (`extra="forbid"`). Viewers get 403 from every route.
+ * contact_name ≤150; contact_email valid e-mail ≤255; notes ≤10 000;
+ * website http(s) URL ≤255 without credentials; phone ≤32 (digits, spaces,
+ * + - ( ) ., at least 5 digits); country, city ≤100; description ≤5 000;
+ * status one of active | prospect | inactive (default active, cannot be
+ * cleared). Unknown fields are rejected (`extra="forbid"`). Viewers get 403 from every route.
  * The list is ordered by name and has no server-side search.
  */
 // `.ts` extension on purpose: lets Node's test runner import this module directly (Vite resolves it too).
@@ -28,17 +31,35 @@ export interface Client {
   contact_name: string | null;
   contact_email: string | null;
   notes: string | null;
+  website: string | null;
+  phone: string | null;
+  country: string | null;
+  city: string | null;
+  description: string | null;
+  status: ClientStatus;
   created_by_id: string | null;
   created_at: string;
   updated_at: string;
 }
 
+export type ClientStatus = "active" | "prospect" | "inactive";
+export type ClientStatusLabel = "Active" | "Prospect" | "Inactive";
+export const CLIENT_STATUSES: readonly ClientStatus[] = ["active", "prospect", "inactive"];
+export const clientStatusLabel: Record<ClientStatus, ClientStatusLabel> = {
+  active: "Active", prospect: "Prospect", inactive: "Inactive",
+};
+
 export type ProjectStatus = "planning" | "active" | "on_hold" | "completed" | "archived";
+export type ProjectType = "web_application" | "api" | "network" | "mobile_application" | "cloud" | "infrastructure" | "other";
+export type ProjectPriority = "low" | "medium" | "high" | "critical";
 
 export interface Project {
   id: string;
   client_id: string;
   name: string;
+  code: string | null;
+  project_type: ProjectType | null;
+  priority: ProjectPriority;
   description: string | null;
   status: ProjectStatus;
   start_date: string | null;
@@ -66,6 +87,12 @@ export interface ClientCreate {
   contact_name?: string | null;
   contact_email?: string | null;
   notes?: string | null;
+  website?: string | null;
+  phone?: string | null;
+  country?: string | null;
+  city?: string | null;
+  description?: string | null;
+  status?: ClientStatus;
 }
 
 /** Body of PATCH /clients/{id}: only the keys present are changed; `null` clears a field. */

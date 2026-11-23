@@ -56,3 +56,34 @@ def assert_safe_test_database(test_url: str | None, dev_url: str | None) -> str:
                 "Tests must use a separate database. Refusing."
             )
     return test_url
+
+
+# The opt-in migration round trip runs in its own throwaway database, created
+# and dropped by the test, never in the shared test database (repeated
+# downgrade/upgrade cycles leave dropped columns behind, and PostgreSQL counts
+# them toward its 1600-column limit) and never in the development database.
+DISPOSABLE_MIGRATION_DB_PREFIX = "vapt360_test_migration_"
+
+
+def assert_disposable_migration_database(name: str, test_url: str | None, dev_url: str | None) -> str:
+    """Return `name` if it is safe to create, migrate and drop, else raise.
+
+    Rules:
+    1. It must start with DISPOSABLE_MIGRATION_DB_PREFIX and have a suffix.
+    2. It must be neither the shared test database nor the development database.
+    3. TEST_DATABASE_URL itself must pass `assert_safe_test_database`, since the
+       disposable database is created on that server.
+    """
+    assert_safe_test_database(test_url, dev_url)
+    lowered = (name or "").lower()
+    if not lowered.startswith(DISPOSABLE_MIGRATION_DB_PREFIX) or len(lowered) <= len(DISPOSABLE_MIGRATION_DB_PREFIX):
+        raise UnsafeTestDatabase(
+            f"Disposable migration database '{name}' must start with '{DISPOSABLE_MIGRATION_DB_PREFIX}'. Refusing."
+        )
+    if not lowered.replace("_", "").isalnum():
+        raise UnsafeTestDatabase(f"Disposable migration database '{name}' contains unexpected characters. Refusing.")
+    for label, url in (("TEST_DATABASE_URL", test_url), ("DATABASE_URL", dev_url)):
+        other = (urlsplit(url).path or "").lstrip("/").lower() if url else ""
+        if other and other == lowered:
+            raise UnsafeTestDatabase(f"Disposable migration database '{name}' is the {label} database. Refusing.")
+    return name

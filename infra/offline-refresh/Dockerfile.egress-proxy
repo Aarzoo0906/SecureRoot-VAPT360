@@ -1,0 +1,19 @@
+# Offline policy refresh on top of the already-built local proxy image (Squid
+# unchanged, no package download). Same parse + read-only permissions and the
+# same start sequence as infra/egress-proxy/Dockerfile.
+#
+# Phase 1: Squid listens only on its egress-control address and loopback
+# (select_listen.py), not on the lab or scanner_egress address.
+# Build context: infra/egress-proxy. NOT BUILT YET (Docker VM recovery pending).
+FROM secureroot-vapt360-egress-proxy:pre-day2-20261117
+USER root
+COPY squid.conf /etc/squid/squid.conf
+COPY select_listen.py /usr/local/lib/vapt360/select_listen.py
+RUN mkdir -p /run/vapt360-squid \
+    && printf 'http_port 127.0.0.1:3128\n' > /run/vapt360-squid/listen.conf \
+    && squid -k parse -f /etc/squid/squid.conf \
+    && rm -rf /run/vapt360-squid \
+    && chown root:root /etc/squid/squid.conf /usr/local/lib/vapt360/select_listen.py \
+    && chmod 0444 /etc/squid/squid.conf /usr/local/lib/vapt360/select_listen.py
+USER proxy
+CMD ["sh", "-c", "python3 -I /usr/local/lib/vapt360/select_listen.py && exec squid -N -f /etc/squid/squid.conf"]

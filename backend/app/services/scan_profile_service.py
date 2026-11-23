@@ -12,11 +12,12 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.enums import AssetType, ScanModule
+from app.models.enums import ACTIVE_SCAN_MODULES, AssetType, ScanModule
 from app.models.scan_profile import ScanProfile
 from app.scanners.base import AdapterCapabilities
 from app.scanners.errors import AdapterError
 from app.scanners.registry import UnknownAdapter, registry
+from app.scanners.imports.base import ImportAdapter
 from app.services.exceptions import ConflictError, NotFoundError, ValidationFailed
 from app.services.scope_service import MODULE_ASSET_TYPES
 
@@ -36,7 +37,7 @@ def adapter_for(profile: ScanProfile) -> AdapterCapabilities:
 
 def supported_asset_types(profile: ScanProfile) -> list[AssetType]:
     caps = adapter_for(profile)
-    return sorted(caps.asset_types & MODULE_ASSET_TYPES[profile.module], key=lambda t: t.value)
+    return sorted(caps.asset_types & MODULE_ASSET_TYPES.get(profile.module, frozenset()), key=lambda t: t.value)
 
 
 def get_profile(db: Session, profile_id: uuid.UUID) -> ScanProfile:
@@ -49,7 +50,10 @@ def get_profile(db: Session, profile_id: uuid.UUID) -> ScanProfile:
 def list_profiles(
     db: Session, *, module: ScanModule | None = None, include_disabled: bool = False
 ) -> list[ScanProfile]:
-    stmt = select(ScanProfile).order_by(ScanProfile.module, ScanProfile.key)
+    # Only the four active categories are offered; rows of retired modules
+    # (public/private cloud) are never listed, even if one were re-inserted.
+    stmt = (select(ScanProfile).where(ScanProfile.module.in_(ACTIVE_SCAN_MODULES))
+            .order_by(ScanProfile.module, ScanProfile.key))
     if module is not None:
         stmt = stmt.where(ScanProfile.module == module)
     if not include_disabled:
@@ -64,6 +68,17 @@ def assert_profile_usable(profile: ScanProfile, asset_type: AssetType) -> None:
         raise ValidationFailed(
             f"Scan profile '{profile.key}' ({profile.module.value}) does not support "
             f"asset type '{asset_type.value}'"
+        )
+    # Day 28: a profile whose adapter is registered but not implemented
+    # (e.g. the Greenbone import adapter) cannot be
+    # queued at all. The registry is the source of truth, so no profile row,
+    # historical job or seed changes; the worker keeps refusing such jobs too.
+    if isinstance(registry.get(adapter_for(profile).scanner_id), ImportAdapter):
+        raise ConflictError(f"Scan profile '{profile.key}' names an import adapter; reports are imported, not queued")
+    if not adapter_for(profile).implemented:
+        raise ConflictError(
+            f"Scan profile '{profile.key}' uses '{profile.scanner_adapter}', which is not available in this "
+            "release (registered but not implemented); no job was queued"
         )
 
 
@@ -103,6 +118,8 @@ def create_profile(
         raise ValidationFailed(
             f"scanner adapter '{scanner_adapter}' belongs to module {caps.module.value}, not {module.value}"
         )
+    if isinstance(registry.get(scanner_adapter), ImportAdapter):
+        raise ValidationFailed(f"scanner adapter '{scanner_adapter}' imports reports and cannot back a scan profile")
     if caps.synthetic and not allow_synthetic:
         raise ValidationFailed(f"scanner adapter '{scanner_adapter}' is synthetic and cannot back a profile")
     try:

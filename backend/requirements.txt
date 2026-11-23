@@ -38,7 +38,27 @@ cffi==2.1.1
 pycparser==3.12
 dnspython==2.9.1
 
+# --- Day 25: PDF reports (Jinja2 + WeasyPrint) ---
+# WeasyPrint also needs native Pango/HarfBuzz/fontconfig libraries:
+#   Debian/Ubuntu: apt-get install libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b fonts-dejavu-core
+#   Windows: MSYS2 `pacman -S mingw-w64-x86_64-pango`, then PDF_NATIVE_LIBRARY_DIR=C:\msys64\mingw64\bin
+Jinja2==3.1.6
+weasyprint==70.0
+# transitive (weasyprint)
+brotli==1.2.1
+cssselect2==0.10.1
+fonttools==4.68.0
+pillow==13.0.0
+pydyf==0.13.0
+pyphen==0.18.1
+tinycss2==1.5.1
+tinyhtml5==2.1.0
+webencodings==0.6.1
+zopfli==0.4.3
+
 # --- test tooling ---
+# pypdf: PDF text extraction in tests/test_reports.py only.
+pypdf==7.0.1
 pytest==9.2.0
 httpx==0.28.1
 httpcore==1.0.9

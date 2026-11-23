@@ -32,16 +32,10 @@ SEVERITY_LABELS: dict[str, dict[str, Severity]] = {
     "mobsf-static": {**_COMMON, "warning": Severity.MEDIUM, "secure": Severity.INFORMATIONAL, "good": Severity.INFORMATIONAL},
     # Nmap has no severity concept; ports/services are informational facts.
     "nmap-discovery": {"open": Severity.INFORMATIONAL, "info": Severity.INFORMATIONAL},
-    # Prowler check status/severity
-    "prowler": {**_COMMON},
-    # Kubescape control severity scores/names
-    "kubescape": {**_COMMON, "unknown": Severity.INFORMATIONAL},
     # OpenAPI conformance checks
     "openapi-checks": {**_COMMON},
     # Greenbone exports a threat label as well as a CVSS score.
     "greenbone-import": {**_COMMON, "log": Severity.INFORMATIONAL, "alarm": Severity.HIGH, "debug": Severity.INFORMATIONAL},
-    # Imported private-cloud assessments (VMware, generic CSV)
-    "private-cloud-import": {**_COMMON},
     # Synthetic
     "mock": {**_COMMON},
 }

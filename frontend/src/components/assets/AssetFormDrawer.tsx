@@ -1,8 +1,9 @@
 /**
  * Register / edit an asset. The form adapts to the asset type: the target
  * field's label, placeholder, hint and validator change, and the per-type
- * attribute fields (API spec URL; mobile platform/file/version; cloud
- * provider/region) appear. On edit the type is fixed (backend rule).
+ * attribute fields (API spec URL; mobile platform/file/version) appear.
+ * On edit the type is fixed (backend rule). Retired cloud types are never
+ * offered; a historical row of one is shown read-only with its label.
  *
  * Registering an asset never approves it for assessment; the form says so.
  */
@@ -10,7 +11,7 @@ import { ShieldAlert } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { useToast } from "../../hooks/useToast";
 import { ApiError } from "../../services/api";
-import { ASSET_TYPES, createAsset, updateAsset, type Asset, type AssetType } from "../../services/assets";
+import { ASSET_TYPES, createAsset, isRegistrableAssetType, updateAsset, type Asset, type AssetType } from "../../services/assets";
 import {
   ASSET_LIMITS, EMPTY_ASSET_FORM, assetErrorMessage, assetTypeLabel, attributeFields, formFromAsset, hasErrors, targetSpec,
   toAssetCreateBody, toAssetUpdateBody, validateAssetForm, type AssetFormErrors, type AssetFormValues,
@@ -123,7 +124,7 @@ export function AssetFormDrawer({ editor, onClose, onSaved }: Props) {
         <FormField label="Asset type" required hint={original ? undefined : "Determines what the target must look like."}>
           {(control) => (
             <Select {...control} value={values.asset_type} onChange={setType} disabled={busy || Boolean(original)}
-                    options={ASSET_TYPES.map((t) => ({ value: t, label: assetTypeLabel[t] }))} />
+                    options={(original && !isRegistrableAssetType(original.asset_type) ? [...ASSET_TYPES, original.asset_type] : ASSET_TYPES).map((t) => ({ value: t, label: assetTypeLabel[t] }))} />
           )}
         </FormField>
         <FormField label="Asset name" required error={errors.name} hint="How the asset is referred to in reports.">

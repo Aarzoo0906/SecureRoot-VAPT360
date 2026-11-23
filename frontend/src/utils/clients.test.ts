@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  EMPTY_CLIENT_FORM, clientErrorMessage, filterClients, formFromClient, toCreateBody, toUpdateBody, validateClientForm,
+  EMPTY_CLIENT_FORM, clientErrorMessage, clientLocation, filterClients, formFromClient, isValidWebsite, toCreateBody, toUpdateBody,
+  validateClientForm, websiteHref,
 } from "./clients.ts";
+import type { Client } from "../services/clients.ts";
 
-const base = {
+const base: Omit<Client, "name"> = {
   id: "1", industry: null, contact_name: null, contact_email: null, notes: null, created_by_id: null,
+  website: null, phone: null, country: null, city: null, description: null, status: "active",
   created_at: "2026-11-11T10:00:00Z", updated_at: "2026-11-11T10:00:00Z",
 };
 const acme = { ...base, id: "a", name: "Acme Retail", industry: "Retail", contact_name: "Priya Nair", contact_email: "priya@acme.example" };
@@ -48,11 +51,11 @@ describe("validateClientForm", () => {
 
 describe("request bodies", () => {
   it("toCreateBody trims and omits empty optional fields", () => {
-    assert.deepEqual(toCreateBody({ name: "  Acme ", industry: "", contact_name: " Priya ", contact_email: "", notes: "" }),
-      { name: "Acme", contact_name: "Priya" });
+    assert.deepEqual(toCreateBody({ ...EMPTY_CLIENT_FORM, name: "  Acme ", contact_name: " Priya " }),
+      { name: "Acme", status: "active", contact_name: "Priya" });
   });
   it("formFromClient round-trips nulls as empty strings", () => {
-    assert.deepEqual(formFromClient({ ...base, name: "Bare" }), { name: "Bare", industry: "", contact_name: "", contact_email: "", notes: "" });
+    assert.deepEqual(formFromClient({ ...base, name: "Bare" }), { ...EMPTY_CLIENT_FORM, name: "Bare" });
     assert.equal(formFromClient(acme).contact_email, "priya@acme.example");
   });
   it("toUpdateBody sends only changed fields and null for cleared ones", () => {
@@ -77,5 +80,49 @@ describe("clientErrorMessage", () => {
   });
   it("covers the documented statuses", () => {
     for (const s of [400, 401, 403, 404, 422]) assert.ok(clientErrorMessage(s, null, "create").length > 10, String(s));
+  });
+});
+
+describe("client profile fields", () => {
+  const full: Client = {
+    ...base, id: "p", name: "Profile Co", website: "https://profile.example", phone: "+91 11 4000 1234",
+    country: "India", city: "Pune", description: "Fintech", status: "prospect",
+  };
+  it("formFromClient and toCreateBody carry every new field", () => {
+    const form = formFromClient(full);
+    assert.equal(form.status, "prospect");
+    assert.deepEqual(toCreateBody({ ...form, city: "  Pune  " }), {
+      name: "Profile Co", status: "prospect", website: "https://profile.example", phone: "+91 11 4000 1234",
+      country: "India", city: "Pune", description: "Fintech",
+    });
+  });
+  it("toUpdateBody sends a changed status and nulls cleared profile fields", () => {
+    assert.deepEqual(toUpdateBody(full, formFromClient(full)), {});
+    assert.deepEqual(toUpdateBody(full, { ...formFromClient(full), status: "inactive", website: "", city: "Mumbai" }),
+      { status: "inactive", website: null, city: "Mumbai" });
+  });
+  it("validates website like the backend", () => {
+    for (const ok of ["https://acme.example", "http://10.0.0.5:8080/path"]) assert.equal(isValidWebsite(ok), true, ok);
+    for (const bad of ["acme.example", "ftp://acme.example", "javascript:alert(1)", "https://u:p@acme.example", "https://a b.example"])
+      assert.equal(isValidWebsite(bad), false, bad);
+    assert.ok(validateClientForm({ ...EMPTY_CLIENT_FORM, name: "a", website: "acme.example" }).website?.includes("http"));
+    assert.equal(websiteHref("javascript:alert(1)"), null);
+    assert.equal(websiteHref("https://acme.example"), "https://acme.example");
+  });
+  it("validates phone like the backend", () => {
+    assert.deepEqual(validateClientForm({ ...EMPTY_CLIENT_FORM, name: "a", phone: "+91 (11) 4000-1234" }), {});
+    for (const bad of ["call me", "1234", "+1 555 0100 ext 9", "1".repeat(33)])
+      assert.ok(validateClientForm({ ...EMPTY_CLIENT_FORM, name: "a", phone: bad }).phone, bad);
+  });
+  it("enforces the new length limits", () => {
+    assert.ok(validateClientForm({ ...EMPTY_CLIENT_FORM, name: "a", country: "x".repeat(101) }).country);
+    assert.ok(validateClientForm({ ...EMPTY_CLIENT_FORM, name: "a", city: "x".repeat(101) }).city);
+    assert.ok(validateClientForm({ ...EMPTY_CLIENT_FORM, name: "a", description: "x".repeat(5_001) }).description);
+  });
+  it("search covers phone, website, city and country; location joins city and country", () => {
+    for (const q of ["4000", "profile.example", "pune", "india"]) assert.deepEqual(filterClients([full, acme], q).map((c) => c.id), ["p"], q);
+    assert.equal(clientLocation(full), "Pune, India");
+    assert.equal(clientLocation({ city: null, country: "India" }), "India");
+    assert.equal(clientLocation({ city: null, country: null }), null);
   });
 });

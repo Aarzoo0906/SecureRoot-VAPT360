@@ -6,7 +6,8 @@
 
 services:
   postgres:
-    image: postgres:16-alpine
+    # Pinned by digest (2026-11-23): the image the database has run on since 2026-11-02.
+    image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
     container_name: vapt360-postgres
     restart: unless-stopped
     environment:
@@ -14,8 +15,10 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
-      # Host port is configurable; container port stays 5432.
-      - "${POSTGRES_PORT:-5432}:5432"
+      # Host port is configurable; container port stays 5432. Loopback only
+      # (K4, 2026-11-20): the host-run API and tests use 127.0.0.1; the worker
+      # uses the internal `db` network (postgres:5432) and is unaffected.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - vapt360_postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -39,6 +42,27 @@ services:
     container_name: vapt360-worker
     profiles: ["worker"]
     restart: unless-stopped
+    # Explicit entry point (same as the image CMD) so the running command is
+    # visible here. SIGTERM from `docker stop` triggers the graceful path:
+    # stop claiming, stop the scanner's process tree, fail the job with a
+    # safe reason, mark the worker stopped.
+    command: ["python", "-m", "app.workers.scan_worker"]
+    # tini as PID 1: forwards SIGTERM to the worker and reaps any orphaned
+    # scanner grandchildren.
+    init: true
+    # Process-tree kill grace (EXECUTION_GRACE_SECONDS, 10 s) + final DB
+    # writes. Past this Docker sends SIGKILL and stale detection takes over.
+    stop_grace_period: 45s
+    # Healthy only while the worker keeps writing its health file, which it
+    # does after every *successful* database heartbeat (no DB call here).
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.workers.healthcheck"]
+      interval: 30s
+      # K13 (2026-11-23): the check needs ~5.5 s idle and timed out under heavy
+      # host load at 10 s; 30 s keeps a real hang detectable (3 retries).
+      timeout: 30s
+      retries: 3
+      start_period: 60s
     depends_on:
       postgres:
         condition: service_healthy
@@ -49,10 +73,19 @@ services:
       APP_ENV: ${APP_ENV:-development}
       # Inside the compose network the database is reachable by service name.
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      # Approval 2 (2026-11-23): every worker transaction runs as the
+      # vapt360_worker role (no BYPASSRLS): queue scope for claiming, the job's
+      # organisation for processing (migration f9b2d6e4a8c3). Not overridable.
+      DB_SESSION_ROLE: vapt360_worker
       QUEUE_BACKEND: database
       WORKER_LEASE_SECONDS: ${WORKER_LEASE_SECONDS:-900}
       WORKER_POLL_INTERVAL_SECONDS: ${WORKER_POLL_INTERVAL_SECONDS:-5}
       WORKER_HEARTBEAT_SECONDS: ${WORKER_HEARTBEAT_SECONDS:-30}
+      # Liveness (operational readiness): stale after 3 missed heartbeats.
+      WORKER_STALE_SECONDS: ${WORKER_STALE_SECONDS:-90}
+      # On the container's tmpfs; read by the healthcheck above. Fixed path,
+      # not overridable from .env.
+      WORKER_HEALTH_FILE: /tmp/vapt360-worker.health
       EXECUTION_MAX_DURATION_SECONDS: ${EXECUTION_MAX_DURATION_SECONDS:-3600}
       EXECUTION_STDOUT_LIMIT_BYTES: ${EXECUTION_STDOUT_LIMIT_BYTES:-5242880}
       EXECUTION_STDERR_LIMIT_BYTES: ${EXECUTION_STDERR_LIMIT_BYTES:-1048576}
@@ -63,13 +96,28 @@ services:
       # Nuclei (Day 13): vetted templates baked into the image, and the only
       # way out is the egress proxy. Not overridable from .env on purpose.
       NUCLEI_TEMPLATES_DIR: /opt/nuclei-templates
-      SCANNER_EGRESS_PROXY_URL: http://egress-proxy:3128
+      # Network-scoped alias that exists ONLY on egress_control (see the
+      # egress-proxy service). The worker also shares scanner_lab with the
+      # proxy, so the plain service name could resolve to the proxy's lab
+      # address, where Squid no longer listens (2026-11-19 audit).
+      SCANNER_EGRESS_PROXY_URL: http://egress-proxy-control:3128
       SCANNER_ALLOW_PRIVATE_TARGETS: "false"
       # ZAP daemon (Day 12). The worker only talks to the API; it has no
-      # egress itself. Leave ZAP_API_KEY unset to keep the adapter unavailable.
+      # egress itself. The key is read from a mounted secret file (2026-11-19
+      # recovery): never in the container environment or on a command line.
       ZAP_API_URL: http://zap:8080
-      ZAP_API_KEY: ${ZAP_API_KEY:-}
+      ZAP_API_KEY_FILE: /run/secrets/zap_api_key
       ZAP_ALLOW_PRIVATE_TARGETS: ${ZAP_ALLOW_PRIVATE_TARGETS:-false}
+      # Day 2 local lab: the only private range any scanner may reach (Nmap
+      # directly; ZAP/Nuclei through the proxy's matching lab rule). Empty by
+      # default; set SCANNER_LAB_NETWORKS=10.250.250.0/24 in .env for the lab.
+      SCANNER_LAB_NETWORKS: ${SCANNER_LAB_NETWORKS:-}
+      # Day 2 mobile: internal MobSF API (mobsf_control). Unset key = adapter unavailable.
+      MOBSF_API_URL: http://mobsf:8000
+      MOBSF_API_KEY_FILE: /run/secrets/mobsf_api_key
+    secrets:
+      - zap_api_key
+      - mobsf_api_key
     user: "vapt"
     read_only: true
     tmpfs:
@@ -88,6 +136,10 @@ services:
       - db
       - zap_control
       - egress_control
+      # Day 2: MobSF API (internal) and the isolated lab (internal; Nmap's
+      # only direct path, limited further by SCANNER_LAB_NETWORKS).
+      - mobsf_control
+      - scanner_lab
 
   # OWASP ZAP daemon (Day 12). Opt-in: `docker compose --profile zap up -d`.
   # Internal only: no published port, API key required, active-scan and
@@ -95,43 +147,43 @@ services:
   # service that crawls targets, and it has no route to the outside: every
   # outgoing request goes through `egress-proxy` (network.connection.httpProxy).
   zap:
-    image: ghcr.io/zaproxy/zaproxy:stable
+    # Pinned by digest (2026-11-23): the exact image verified live on 2026-11-20 (ZAP 2.17.0).
+    image: ghcr.io/zaproxy/zaproxy:stable@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af
     container_name: vapt360-zap
     profiles: ["zap"]
     restart: unless-stopped
+    # The API key never appears on a command line or in the environment
+    # (2026-11-19: a process listing exposed the old `-config api.key=...`).
+    # The shell reads the mounted secret into a variable (only the *path* is
+    # an argument of `cat`), writes it with the printf builtin to a 0600
+    # properties file on ZAP's private tmpfs, and ZAP loads it via -configfile
+    # (supported by ZAP 2.17.0, org.parosproxy.paros.CommandLine).
     command:
-      - zap.sh
-      - -daemon
-      # No unsolicited requests (update and add-on checks) from ZAP itself.
-      - -silent
-      - -host
-      - 0.0.0.0
-      - -port
-      - "8080"
-      - -config
-      # Empty value: ZAP generates a random key nobody holds, so the daemon
-      # is unusable rather than open. Set ZAP_API_KEY in .env to enable it.
-      - api.key=${ZAP_API_KEY:-}
-      - -config
-      - api.addrs.addr.name=.*
-      - -config
-      - api.addrs.addr.regex=true
-      - -config
-      - api.disablekey=false
-      - -config
-      - spider.maxDuration=10
-      - -config
-      - spider.maxDepth=5
-      - -config
-      - ajaxSpider.maxDuration=0
-      - -config
-      - network.connection.httpProxy.enabled=true
-      - -config
-      - network.connection.httpProxy.host=egress-proxy
-      - -config
-      - network.connection.httpProxy.port=3128
-    environment:
-      ZAP_API_KEY: ${ZAP_API_KEY:-}
+      - sh
+      - -c
+      - |-
+        umask 077
+        cp /opt/vapt360-zap/log4j2.properties /home/zap/.ZAP/log4j2.properties || exit 1
+        k=$$(cat /run/secrets/zap_api_key) || exit 1
+        [ -n "$$k" ] || { echo "zap_api_key secret is empty" >&2; exit 1; }
+        printf 'api.key=%s\n' "$$k" > /home/zap/.ZAP/vapt360-api.properties
+        unset k
+        exec zap.sh -daemon -silent -host 0.0.0.0 -port 8080 \
+          -configfile /home/zap/.ZAP/vapt360-api.properties \
+          -config 'api.addrs.addr.name=.*' -config api.addrs.addr.regex=true \
+          -config api.disablekey=false \
+          -config spider.maxDuration=10 -config spider.maxDepth=5 -config ajaxSpider.maxDuration=0 \
+          -config network.connection.httpProxy.enabled=true \
+          -config network.connection.httpProxy.host=egress-proxy-control \
+          -config network.connection.httpProxy.port=3128
+    secrets:
+      - zap_api_key
+    # K1 (2026-11-20): ZAP logs every setting it loads at INFO, including
+    # "api.key" from -configfile. Its home log4j2.properties (copied into the
+    # tmpfs above before ZAP starts; ZAP keeps an existing file) is ZAP's own
+    # default plus ONE logger: org.parosproxy.paros.common.AbstractParam = warn.
+    volumes:
+      - ./infra/zap/log4j2.properties:/opt/vapt360-zap/log4j2.properties:ro
     read_only: true
     # ZAP's home and work dirs must be owned by uid 1000 (the image's `zap`
     # user); a tmpfs over an existing image dir would otherwise be root-owned
@@ -148,7 +200,8 @@ services:
     mem_limit: ${ZAP_MEMORY_LIMIT:-1536m}
     cpus: ${ZAP_CPU_LIMIT:-1.5}
     healthcheck:
-      test: ["CMD-SHELL", "python3 -c \"import os,urllib.request;r=urllib.request.Request('http://127.0.0.1:8080/JSON/core/view/version/',headers={'X-ZAP-API-Key':os.environ['ZAP_API_KEY']});urllib.request.urlopen(r,timeout=5)\""]
+      # Reads the key from the secret file inside the container (not argv/env).
+      test: ["CMD", "python3", "-c", "import urllib.request as u;k=open('/run/secrets/zap_api_key').read().strip();u.urlopen(u.Request('http://127.0.0.1:8080/JSON/core/view/version/',headers={'X-ZAP-API-Key':k}),timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -190,8 +243,148 @@ services:
       retries: 3
       start_period: 10s
     networks:
-      - egress_control
-      - scanner_egress
+      egress_control:
+        # The only name scanners use for the proxy. Docker resolves a
+        # network-scoped alias only for containers on that network, so it can
+        # only ever return the egress-control address, the one Squid listens
+        # on (select_listen.py). Lab hosts cannot resolve it at all.
+        aliases:
+          - egress-proxy-control
+      scanner_egress: {}
+      # Day 2 lab: lets ZAP/Nuclei reach lab targets on port 80 through the
+      # proxy policy. squid.conf refuses every request *from* the lab subnet,
+      # and Squid does not listen on its lab address.
+      # Pinned (2026-11-20): the scope exclusion 10.250.250.0/29 protects the
+      # gateway (.1) and this address; a dynamic address could drift outside
+      # it on recreation. Docker refuses to start the proxy elsewhere.
+      scanner_lab:
+        ipv4_address: 10.250.250.3
+
+  # MobSF v4.6.4 static analyzer (Day 2 mobile). Opt-in: `--profile mobsf`.
+  # Pinned by digest (verified in the Phase A2 lab), API-only, read-only root,
+  # non-root, on an internal network with no egress and no published port.
+  # Only the worker can reach it. Configuration per docs/mobsf-phase-a2-lab-report.md.
+  mobsf:
+    image: opensecurity/mobile-security-framework-mobsf@sha256:cf1465a3cc0c95488b9a6cdb1c7799d4b576d391ee28232c221f6a196bf2f74c
+    pull_policy: never
+    container_name: vapt360-mobsf
+    profiles: ["mobsf"]
+    restart: unless-stopped
+    # MobSF prints its REST API key once per Django process at start-up
+    # (mobsf/MobSF/utils.py print_version). The image is left untouched (pinned
+    # digest); instead stdout+stderr pass through sed, which replaces the key
+    # before anything reaches `docker logs`.
+    #  * tini (init: true) signals the whole process group on `docker stop`, so
+    #    gunicorn still gets SIGTERM and shuts down gracefully;
+    #  * sh and sed ignore SIGTERM: sh waits for the pipeline and sed exits only
+    #    when gunicorn closes the pipe, so shutdown output is still filtered and
+    #    the container ends only after gunicorn has finished. gunicorn installs
+    #    its own SIGTERM handler at start, overriding the inherited "ignore".
+    init: true
+    command:
+      - sh
+      - -c
+      - >-
+        trap '' TERM;
+        /home/mobsf/Mobile-Security-Framework-MobSF/scripts/entrypoint.sh 2>&1
+        | exec sed -u 's/\(REST API Key: \).*/\1[redacted]/'
+    environment:
+      MOBSF_API_ONLY: "1"
+      # The key comes from a mounted file, never argv or the environment.
+      MOBSF_API_KEY_FILE: /run/secrets/mobsf_api_key
+      TINI_KILL_PROCESS_GROUP: "1"
+    secrets:
+      - mobsf_api_key
+    user: "9901:9901"
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+      - /home/mobsf/.cache:size=256m,uid=9901,gid=9901,mode=0700
+      - /home/mobsf/.config:size=16m,uid=9901,gid=9901,mode=0700
+      - /home/mobsf/.local/share/apktool:size=64m,uid=9901,gid=9901,mode=0700
+      - /home/mobsf/Mobile-Security-Framework-MobSF/mobsf/StaticAnalyzer/migrations:size=4m,uid=9901,gid=9901,mode=0755
+    volumes:
+      # Named volume (not a bind mount): populated from the image, keeps the
+      # bundled offline tools (JADX) visible.
+      - vapt360_mobsf_home:/home/mobsf/.MobSF
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: ${MOBSF_MEMORY_LIMIT:-1536m}
+    cpus: ${MOBSF_CPU_LIMIT:-2.0}
+    # A graceful MobSF stop takes 12-15 s; the default 10 s ends in SIGKILL.
+    stop_grace_period: 30s
+    healthcheck:
+      # The image's own check (/login/) fails in API-only mode. Authenticated
+      # API call; the key is read from the file inside the container.
+      test: ["CMD", "python3", "-c", "import urllib.request as u;k=open('/run/secrets/mobsf_api_key').read().strip();u.urlopen(u.Request('http://127.0.0.1:8000/api/v1/scans',headers={'X-Mobsf-Api-Key':k}),timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    networks:
+      - mobsf_control
+
+  # --- Day 2 local lab targets (opt-in: `--profile lab`) ---------------------
+  # Deliberately weak, standard-library-only services on the internal lab
+  # network. No route anywhere, unprivileged, read-only, tiny limits. Built
+  # from the base image already on this machine (pull_policy: never).
+  lab-web:
+    image: python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30
+    pull_policy: never
+    container_name: vapt360-lab-web
+    profiles: ["lab"]
+    restart: unless-stopped
+    command: ["python", "-I", "/lab/lab_web.py"]
+    volumes:
+      - ./infra/lab:/lab:ro
+    user: "65534:65534"
+    read_only: true
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.25
+    networks:
+      scanner_lab:
+        ipv4_address: 10.250.250.10
+
+  lab-net:
+    image: python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30
+    pull_policy: never
+    container_name: vapt360-lab-net
+    profiles: ["lab"]
+    restart: unless-stopped
+    command: ["python", "-I", "/lab/lab_net.py"]
+    volumes:
+      - ./infra/lab:/lab:ro
+    user: "65534:65534"
+    read_only: true
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 64m
+    cpus: 0.25
+    networks:
+      scanner_lab:
+        ipv4_address: 10.250.250.20
+
+secrets:
+  # Generated locally, stored outside the repository; never committed.
+  zap_api_key:
+    file: ${ZAP_API_KEY_HOST_FILE:-../VAPT360-secrets/zap_api_key}
+  mobsf_api_key:
+    file: ${MOBSF_API_KEY_HOST_FILE:-../VAPT360-secrets/mobsf_api_key}
 
 networks:
   # Compose-managed bridge (secureroot-vapt360_default); PostgreSQL only,
@@ -213,7 +406,21 @@ networks:
   # it; Docker cannot filter destinations, the proxy policy does.
   scanner_egress:
     name: vapt360_scanner_egress
+  # worker <-> MobSF API. `internal`: MobSF has no route anywhere.
+  mobsf_control:
+    name: vapt360_mobsf_control
+    internal: true
+  # Day 2 local lab: worker (Nmap), egress proxy (ZAP/Nuclei) and the lab
+  # targets. `internal`: no gateway to the host LAN or the internet.
+  scanner_lab:
+    name: vapt360_scanner_lab
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.250.250.0/24
 
 volumes:
   vapt360_postgres_data:
     name: vapt360_postgres_data
+  vapt360_mobsf_home:
+    name: vapt360_mobsf_home

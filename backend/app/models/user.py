@@ -1,6 +1,10 @@
+from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, String, text
+import uuid
+
+from sqlalchemy import DateTime, Boolean, ForeignKey, String, text
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -25,9 +29,16 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         default=UserRole.ANALYST,
         server_default=text("'analyst'"),
     )
+    # Tenant. NULL only for a platform super admin (CHECK ck_users_org_matches_role).
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), index=True
+    )
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
+    # Final sprint Day 1: set on every password change. Tokens carry the value
+    # they were issued under (claim "pwd"); a mismatch ends the session.
+    password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     created_clients: Mapped[list["Client"]] = relationship(back_populates="created_by")
     created_projects: Mapped[list["Project"]] = relationship(back_populates="created_by")

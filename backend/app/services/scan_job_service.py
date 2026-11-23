@@ -19,10 +19,11 @@ from sqlalchemy.orm import Session
 
 from app.models.asset import Asset
 from app.models.enums import ScanStatus, UserRole
-from app.models.scan_job import ScanJob
+from app.models.scan_job import JOB_OUTCOMES, ScanJob
 from app.models.user import User
 from app.schemas.scan_job import ScanJobCreate
 from app.services import audit_service, scan_profile_service, scope_service
+from app.workers.redaction import redact_text
 from app.services.authorization_service import utcnow
 from app.services.exceptions import (
     ConflictError,
@@ -55,6 +56,9 @@ def sanitize_error(message: str | None) -> str | None:
     """Keep a one-line, bounded, trace-free summary for API consumers."""
     if message is None:
         return None
+    # Day 27 fix: redact before anything is cut, so a credential in an adapter
+    # or service message can never be persisted (or half-persisted) here.
+    message = redact_text(message) or ""
     first_line = message.strip().splitlines()[0] if message.strip() else ""
     lowered = first_line.lower()
     if any(marker in lowered for marker in _TRACE_MARKERS):
@@ -110,6 +114,16 @@ def create_scan_job(
     scan_profile_service.assert_profile_usable(profile, asset.asset_type)
     config = scan_profile_service.effective_config(profile, data.config_overrides)
 
+    # 6. Mobile static analysis needs the uploaded binary of this very asset;
+    # no other profile takes one.
+    artifact_id = None
+    if profile.scanner_adapter == "mobsf-static":
+        from app.services import mobile_artifact_service
+
+        artifact_id = mobile_artifact_service.require_for_job(db, data.artifact_id, asset).id
+    elif data.artifact_id is not None:
+        raise ValidationFailed("artifact_id is only accepted for mobile static analysis")
+
     # 7-8. Authorization and scope approval, evaluated now, under the lock.
     # Raises ScanNotAuthorized; nothing is created in that case.
     decision = scope_service.validate_asset_for_scan(db, asset.id, profile.module)
@@ -126,6 +140,7 @@ def create_scan_job(
         authorization_id=decision.authorization_id,
         scope_approval_id=decision.approval_id,
         queued_at=utcnow(),
+        artifact_id=artifact_id,
     )
     db.add(job)
     try:
@@ -196,21 +211,44 @@ def transition(
 
 
 def cancel_scan_job(db: Session, job_id: uuid.UUID, actor: User, reason: str | None = None) -> ScanJob:
-    """Users may cancel only queued jobs; a running job needs the worker to
-    stop it (worker milestone). Admins may cancel any queued job, analysts
-    only their own."""
+    """Admins may cancel any job, analysts only their own.
+
+    * QUEUED: cancelled at once (outcome `cancelled`).
+    * RUNNING (final sprint Day 1): a cancellation *request* is recorded. The
+      owning worker sees it at its next lease renewal, stops the scanner's
+      process tree and finishes the job as CANCELLED. Nothing of a partial
+      run is ingested. Asking twice is harmless.
+    * Finished jobs cannot be cancelled (409)."""
     job = get_scan_job(db, job_id)
     if actor.role is not UserRole.ADMIN and job.requested_by_id != actor.id:
         raise PermissionDenied("Only an administrator or the requesting user can cancel this job")
+    if job.status is ScanStatus.RUNNING:
+        if job.cancel_requested_at is None:
+            job.cancel_requested_at = utcnow()
+            job.cancel_requested_by_id = actor.id
+            audit_service.record(
+                db, "scan_job.cancel_requested", outcome="success",
+                detail=f"cancellation requested while running: {reason or 'no reason given'}",
+                actor=actor, project_id=job.project_id, scan_job_id=job.id, asset_id=job.asset_id,
+            )
+            db.commit()
+            db.refresh(job)
+        return job
     if job.status is not ScanStatus.QUEUED:
-        raise ConflictError(f"Only queued jobs can be cancelled (job is '{job.status.value}')")
+        raise ConflictError(f"Only queued or running jobs can be cancelled (job is '{job.status.value}')")
     if reason:
         job.error_message = sanitize_error(f"Cancelled: {reason}")
+    job.outcome = "cancelled"
     audit_service.record(
         db, "scan_job.cancelled", outcome="success", detail=f"cancelled by user: {reason or 'no reason given'}",
         actor=actor, project_id=job.project_id, scan_job_id=job.id, asset_id=job.asset_id,
     )
     return transition(db, job, ScanStatus.CANCELLED, actor=actor)
+
+
+def cancel_requested(db: Session, job_id: uuid.UUID) -> bool:
+    """Has a user asked to stop this (running) job? One indexed lookup."""
+    return db.scalar(select(ScanJob.cancel_requested_at).where(ScanJob.id == job_id)) is not None
 
 
 def claim_next_job(db: Session, worker_id: str, *, lease_seconds: int = 900) -> ScanJob | None:
@@ -237,7 +275,8 @@ def renew_lease(
 ) -> bool:
     """Extend the lease with one ownership-checked UPDATE. Returns False when
     the job is not running under `worker_id` any more (recovered by another
-    worker, cancelled, or finished), in which case nothing is changed.
+    worker, cancelled, or finished) or its lease has already expired, in
+    which case nothing is changed.
 
     The ownership predicate is in the SQL itself, so two workers can never
     both believe they hold the lease: the row's `worker_id` is the single
@@ -249,6 +288,9 @@ def renew_lease(
             ScanJob.id == job_id,
             ScanJob.status == ScanStatus.RUNNING,
             ScanJob.worker_id == worker_id,
+            # An expired lease is a lost lease, even if nobody recovered the
+            # job yet: the owner must not resurrect it (operational readiness).
+            ScanJob.lease_expires_at > now,
         )
         .values(heartbeat_at=now, lease_expires_at=now + timedelta(seconds=lease_seconds))
     )
@@ -262,3 +304,126 @@ def heartbeat(db: Session, job: ScanJob, worker_id: str, *, lease_seconds: int =
     if not renew_lease(db, job.id, worker_id, lease_seconds=lease_seconds):
         raise ConflictError("Cannot heartbeat a job this worker does not own")
     db.refresh(job)
+
+
+# --------------------------------------------------------------------------
+# Strict ownership (operational readiness milestone)
+#
+# Every status change a worker makes goes through one of the functions
+# below. Each one carries the full ownership predicate in SQL:
+#
+#     status = 'running' AND worker_id = :me AND lease_expires_at > now
+#
+# so a worker that lost its lease (expired, recovered, cancelled, reassigned)
+# changes nothing, and two workers can never both finish the same job.
+# None of them commits: the caller commits together with its audit events.
+# --------------------------------------------------------------------------
+def _owned(job_id: uuid.UUID, worker_id: str, now: datetime):
+    return (
+        ScanJob.id == job_id,
+        ScanJob.status == ScanStatus.RUNNING,
+        ScanJob.worker_id == worker_id,
+        ScanJob.lease_expires_at > now,
+    )
+
+
+def lock_owned_job(db: Session, job_id: uuid.UUID, worker_id: str) -> ScanJob | None:
+    """Row-lock the job if, and only if, `worker_id` still owns a live lease.
+
+    Held until the caller's commit or rollback. Recovery selects with
+    SKIP LOCKED, so it cannot fail the job while the owner is ingesting and
+    completing it; after the commit the job is terminal and recovery ignores
+    it. Returns None when ownership is gone."""
+    return db.scalar(
+        select(ScanJob).where(*_owned(job_id, worker_id, utcnow())).with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+def finish_owned_job(
+    db: Session, job_id: uuid.UUID, worker_id: str, new_status: ScanStatus, *, error_message: str | None = None,
+    outcome: str | None = None,
+) -> bool:
+    """Move an owned RUNNING job to COMPLETED, FAILED or (user-requested)
+    CANCELLED, record its outcome and release its lease, in one conditional
+    UPDATE. Returns False (nothing changed) when the worker no longer owns a
+    live lease. Does not commit."""
+    if new_status not in (ScanStatus.COMPLETED, ScanStatus.FAILED, ScanStatus.CANCELLED):
+        raise ValueError("a worker may only complete, fail or cancel a job")
+    if outcome is not None and outcome not in JOB_OUTCOMES:
+        raise ValueError(f"unknown job outcome '{outcome}'")
+    now = utcnow()
+    values: dict = {"status": new_status, "finished_at": now, "lease_expires_at": None, "updated_at": now,
+                    "outcome": outcome or {ScanStatus.COMPLETED: "succeeded", ScanStatus.FAILED: "execution_failed",
+                                           ScanStatus.CANCELLED: "cancelled"}[new_status]}
+    if new_status is ScanStatus.CANCELLED:
+        values.update(cancelled_at=now, cancelled_by_id=ScanJob.cancel_requested_by_id,
+                      error_message=sanitize_error(error_message) or "Cancelled by user while running")
+    if new_status is ScanStatus.FAILED:
+        values["error_message"] = sanitize_error(error_message) or "Scan failed"
+    result = db.execute(
+        update(ScanJob).where(*_owned(job_id, worker_id, now)).values(**values)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        return False
+    job = db.get(ScanJob, job_id)
+    if job is not None:
+        db.refresh(job)  # the identity map must not keep the pre-update status
+    return True
+
+
+def recover_expired_jobs(db: Session, *, limit: int = 50) -> list[tuple[ScanJob, str | None]]:
+    """Fail RUNNING jobs whose lease has expired; never retry them.
+
+    Bounded (`limit` per pass). SKIP LOCKED leaves rows an owner is
+    finalising alone, and the UPDATE repeats the expiry predicate, so a
+    lease renewed between the SELECT and the UPDATE is never overwritten.
+    Returns (job, previous_worker_id) pairs. Does not commit."""
+    now = utcnow()
+    candidates = list(db.scalars(
+        select(ScanJob)
+        .where(ScanJob.status == ScanStatus.RUNNING, ScanJob.lease_expires_at < now)
+        .order_by(ScanJob.lease_expires_at)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    ))
+    recovered: list[tuple[ScanJob, str | None]] = []
+    for job in candidates:
+        previous = job.worker_id
+        result = db.execute(
+            update(ScanJob)
+            .where(ScanJob.id == job.id, ScanJob.status == ScanStatus.RUNNING, ScanJob.lease_expires_at < now)
+            .values(status=ScanStatus.FAILED, finished_at=now, updated_at=now, outcome="lease_expired",
+                    error_message="worker lease expired; execution outcome unknown")
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount == 1:
+            db.refresh(job)
+            recovered.append((job, previous))
+    return recovered
+
+
+def fail_jobs_of_previous_instance(db: Session, worker_id: str) -> list[ScanJob]:
+    """A worker id being taken over (its previous process stopped or went
+    stale) may still own RUNNING jobs. Nobody is executing them any more:
+    fail them now instead of waiting for their leases to expire. Called only
+    after the registry has granted the takeover. Does not commit."""
+    now = utcnow()
+    jobs = list(db.scalars(
+        select(ScanJob).where(ScanJob.status == ScanStatus.RUNNING, ScanJob.worker_id == worker_id)
+        .with_for_update(skip_locked=True)
+    ))
+    failed = []
+    for job in jobs:
+        result = db.execute(
+            update(ScanJob)
+            .where(ScanJob.id == job.id, ScanJob.status == ScanStatus.RUNNING, ScanJob.worker_id == worker_id)
+            .values(status=ScanStatus.FAILED, finished_at=now, updated_at=now, lease_expires_at=None,
+                    outcome="worker_restarted", error_message="worker restarted; execution outcome unknown")
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount == 1:
+            db.refresh(job)
+            failed.append(job)
+    return failed

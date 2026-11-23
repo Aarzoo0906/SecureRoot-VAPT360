@@ -32,6 +32,20 @@ class RegisterRequest(BaseModel):
         return value
 
 
+class PasswordChangeRequest(BaseModel):
+    """Signed-in user changes their own password. Same rules as registration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)
+    new_password: str = Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
+
+    @field_validator("new_password")
+    @classmethod
+    def _new_password_not_trivial(cls, value: str) -> str:
+        return RegisterRequest._password_not_trivial(value)
+
+
 class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

@@ -33,37 +33,27 @@ The platform enables security analysts to manage clients, projects, assets, scan
 
 ## Quick Start (Local Development)
 
-> **Current state (Days 1–10 checkpoint).**
+> **Current state (Phase 1, 2026-11-23).** See
+> [docs/phase1-completion-report.md](docs/phase1-completion-report.md) for the
+> evidence behind every item and its status label.
 >
-> **Implemented (backend, `/api/v1`):** JWT authentication with Argon2id and
-> admin/analyst/viewer roles; clients, projects and a validated asset
-> inventory; written-authorization records, scope entries and immutable,
-> versioned scope approvals; scan profiles and a scan-job lifecycle on a
-> PostgreSQL-backed queue; a scanner adapter contract and registry; an
-> independently run worker with lease-based claiming, authorization
-> revalidation, a safe process runner and an append-only audit log. 300+
-> tests run against an isolated test database.
->
-> **Scanner integrations:** three real adapters run inside an isolated
-> worker container and only against approved assets: Nmap TCP inventory
-> (`network-discovery`), OWASP ZAP passive baseline (`web-passive`) and a
-> fixed set of reviewed Nuclei templates (`api-passive`). ZAP and Nuclei can
-> only reach targets through a default-deny egress proxy (ports 80/443,
-> public addresses only). 578 backend tests; none starts a scanner.
->
-> **Findings (Day 14):** completed scans are ingested into a deduplicated
-> findings store (one row per unique issue per asset, occurrence history,
-> analyst-controlled lifecycle with status history), exposed through
-> `/api/v1/findings` and the Vulnerabilities page. The frontend now requires
-> sign-in. Dashboard severity counts and recent findings are live; the
-> statistics, scan-activity and module cards remain labelled demonstration
-> data.
->
-> **Not implemented:** MobSF, Prowler, Kubescape, Greenbone import and
-> OpenAPI checks are registered as *planned* and refuse to run. No reports
-> are generated. No live scan of a real target has been run.
-> Self-registration is off by default; create the first admin with the CLI
-> (see [backend/README.md](backend/README.md)).
+> * **Four assessment categories only:** Web, API, Mobile and Network
+>   (Greenbone results import is part of Network). Public and private cloud
+>   modules were removed; historical cloud rows still load read-only.
+> * **Multi-tenant organisations** with four roles: Super Admin (platform
+>   operator, no tenant data access), Organisation Admin, Security Analyst and
+>   Viewer. Every route is organisation-scoped (out-of-organisation resources
+>   return 404) and PostgreSQL row-level security policies back this up once
+>   `DB_SESSION_ROLE` is configured. See [docs/multi-tenancy.md](docs/multi-tenancy.md).
+> * **Identity lifecycle:** invitations (SMTP or a development link), password
+>   reset, refresh tokens in an httpOnly cookie with rotation and reuse
+>   detection, logout with access-token revocation, user activation and
+>   deactivation.
+> * **Persisted reports** with history, download by id, retention and
+>   organisation branding; organisation-aware dashboard APIs; bulk finding
+>   triage; an append-only audit log enforced by database triggers.
+> * Self-registration is off by default; create the first accounts with the
+>   CLI (see [backend/README.md](backend/README.md)).
 
 All commands below are for **Windows PowerShell**.
 
@@ -177,21 +167,13 @@ docker compose down -v       # stop PostgreSQL and delete the data volume
 ### 4. Network Security
 
 * Nmap network inventory.
-* Greenbone results integration where available.
+* Greenbone results integration (report import).
 
-### 5. Public Cloud Security
-
-* Prowler AWS security assessment.
-* Read-only cloud access.
-
-### 6. Private Cloud Security
-
-* Kubernetes security posture assessment.
-* VMware integration or imported assessment results.
+> Public and private cloud assessment were removed from scope in Phase 1.
 
 ## Core Platform Features
 
-* Authentication and authorization.
+* Authentication and authorization (organisations, four roles, invitations, password reset, refresh tokens).
 * Client and project management.
 * Asset inventory.
 * Scan authorization and scope management.
@@ -218,8 +200,8 @@ The frontend communicates with the FastAPI backend. Background workers execute s
 | Phase 4  | Web and network scanner integrations         |
 | Phase 5  | API security integration                     |
 | Phase 6  | Mobile security integration                  |
-| Phase 7  | Public cloud integration                     |
-| Phase 8  | Private cloud integration                    |
+| Phase 7  | Multi-tenancy and identity lifecycle         |
+| Phase 8  | Dashboard, reporting history, audit integrity|
 | Phase 9  | Findings, evidence and reporting             |
 | Phase 10 | Testing, deployment and handover             |
 
@@ -227,7 +209,7 @@ The frontend communicates with the FastAPI backend. Background workers execute s
 
 Version 0.1.0 focuses on integrating existing open-source tools rather than developing new scanning engines.
 
-Advanced authenticated scanning, complex business-logic testing, dynamic mobile testing, enterprise multi-tenancy and high-availability deployment are outside the initial MVP scope.
+Advanced authenticated scanning, complex business-logic testing, dynamic mobile testing, cloud security assessment and high-availability deployment are outside the initial MVP scope.
 
 All active scanning must be performed against explicitly authorized targets and within approved assessment scopes.
 

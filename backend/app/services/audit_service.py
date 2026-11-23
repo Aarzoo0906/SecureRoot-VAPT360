@@ -35,6 +35,7 @@ def record(
     scan_job_id: uuid.UUID | None = None,
     asset_id: uuid.UUID | None = None,
     metadata: dict[str, Any] | None = None,
+    organization_id: uuid.UUID | None = None,
 ) -> AuditEvent:
     if actor is not None:
         actor_type: ActorType = "user"
@@ -42,6 +43,20 @@ def record(
         actor_type = "worker"
     else:
         actor_type = "system"
+
+    # Tenant (2026-11-23): explicit, else the project's, else the actor's
+    # organisation. NULL only for platform events (worker lifecycle, platform
+    # administration by a super admin).
+    if organization_id is None and project_id is not None:
+        from app.models.project import Project
+        organization_id = db.scalar(select(Project.organization_id).where(Project.id == project_id))
+    if organization_id is None and scan_job_id is not None:
+        from app.models.project import Project
+        from app.models.scan_job import ScanJob
+        organization_id = db.scalar(select(Project.organization_id).join(ScanJob, ScanJob.project_id == Project.id)
+                                    .where(ScanJob.id == scan_job_id))
+    if organization_id is None and actor is not None:
+        organization_id = actor.organization_id
 
     safe_meta = redact_mapping(dict(list((metadata or {}).items())[:MAX_METADATA_KEYS]))
     event = AuditEvent(
@@ -51,6 +66,7 @@ def record(
         event_type=event_type[:64],
         actor_type=actor_type,
         actor_id=actor.id if actor is not None else None,
+        organization_id=organization_id,
         worker_id=worker_id,
         project_id=project_id,
         scan_job_id=scan_job_id,
@@ -72,8 +88,18 @@ def list_events(
     event_type: str | None = None,
     limit: int = 100,
     offset: int = 0,
+    organization_id: uuid.UUID | None = None,
+    platform: bool = False,
 ) -> list[AuditEvent]:
+    """`organization_id`: that tenant's events. `platform=True`: platform-level
+    events only (organization_id IS NULL). One of the two is always required."""
     stmt = select(AuditEvent).order_by(AuditEvent.occurred_at.desc(), AuditEvent.id)
+    if platform:
+        stmt = stmt.where(AuditEvent.organization_id.is_(None))
+    elif organization_id is not None:
+        stmt = stmt.where(AuditEvent.organization_id == organization_id)
+    else:
+        raise ValueError("list_events needs an organisation or the platform scope")
     if project_id is not None:
         stmt = stmt.where(AuditEvent.project_id == project_id)
     if scan_job_id is not None:

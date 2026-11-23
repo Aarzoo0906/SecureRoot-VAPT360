@@ -1,22 +1,34 @@
+/**
+ * Session state for the whole app (2026-11-23: refresh-cookie sessions).
+ *
+ * - On load the session is restored from the httpOnly refresh cookie
+ *   (POST /auth/refresh, then GET /auth/me); nothing is read from storage.
+ * - While signed in, the access token is renewed shortly before it expires
+ *   (`refreshDelayMs`); a 401 anywhere also renews once and repeats the
+ *   request (services/api.ts). Only when renewal fails does the session end,
+ *   with a banner on the sign-in page.
+ * - Sign-out calls POST /auth/logout (revokes the token and the refresh
+ *   session) and then forgets everything locally.
+ */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AuthContext, type AuthStatus } from "../../hooks/useAuth";
-import { ApiError, tokenStore } from "../../services/api";
-import { fetchCurrentUser, login as apiLogin, logout as apiLogout, type CurrentUser } from "../../services/auth";
+import { ApiError, refreshAccessToken, refreshDelayMs, tokenStore } from "../../services/api";
+import { login as apiLogin, logout as apiLogout, restoreSession, type CurrentUser } from "../../services/auth";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [status, setStatus] = useState<AuthStatus>(tokenStore.get() ? "loading" : "signed-out");
+  const [status, setStatus] = useState<AuthStatus>("loading");
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [sessionMessage, setSessionMessage] = useState<string | null>(null);
 
-  // A remembered token is only trusted once /auth/me accepts it.
+  // Restore the session from the refresh cookie (single-flight in api.ts, so
+  // StrictMode's double effect does not present the cookie twice).
   useEffect(() => {
-    if (!tokenStore.get()) return;
     let cancelled = false;
-    fetchCurrentUser()
+    restoreSession()
       .then((me) => {
         if (cancelled) return;
         setUser(me);
-        setStatus("signed-in");
+        setStatus(me ? "signed-in" : "signed-out");
       })
       .catch((error: unknown) => {
         if (cancelled) return;
@@ -30,7 +42,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Any 401 anywhere in the app ends the session with a clear message.
+  // Renew the access token before it expires; rescheduled on every new token.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      const expiresAt = tokenStore.expiresAt();
+      if (!tokenStore.get() || expiresAt === null) return;
+      // A failed renewal is not fatal here: the next API call's 401 retries
+      // once more and ends the session only if that fails too.
+      timer = setTimeout(() => void refreshAccessToken(), refreshDelayMs((expiresAt - Date.now()) / 1000));
+    };
+    schedule();
+    const unsubscribe = tokenStore.onChange(schedule);
+    return () => {
+      unsubscribe();
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, []);
+
+  // The session ended on the server (401 and renewal failed).
   useEffect(
     () =>
       tokenStore.onUnauthorized(() => {
@@ -48,8 +80,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus("signed-in");
   }, []);
 
-  const logout = useCallback(() => {
-    apiLogout();
+  const logout = useCallback(async () => {
+    await apiLogout();
     setUser(null);
     setSessionMessage(null);
     setStatus("signed-out");

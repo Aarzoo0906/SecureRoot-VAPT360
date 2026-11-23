@@ -35,9 +35,19 @@ Rules:
   through, so `useResource` can cancel them.
 - **Writes** return the server's record; callers feed it to
   `resource.setData()` or `reload()`.
-- **Auth**: on by default. Only `/health` and `/auth/login` pass
-  `auth: false`. A 401 anywhere clears the token and signs the user out
-  with a banner; pages do not handle 401 themselves.
+- **Auth**: on by default. Only `/health` and the public `/auth/*` routes
+  (login, refresh, password reset, invitation preview/accept) pass
+  `auth: false`. The access token lives in memory only (never
+  sessionStorage/localStorage); the session survives reloads through the
+  httpOnly `vapt360_refresh` cookie, renewed by `refreshAccessToken()` with
+  the `X-VAPT360-Request: 1` header. Refreshes are single-flight, because the
+  server rotates the cookie and treats a reused one as theft. On a 401 the
+  client refreshes once and retries the request once; if that fails it
+  clears the token and signs the user out with a banner. Pages do not handle
+  401 themselves.
+- **Development origin**: open the app at `http://127.0.0.1:5173` when the API
+  is on `127.0.0.1:8000`. `localhost` versus `127.0.0.1` is cross-site, so
+  the `SameSite=Strict` refresh cookie is not sent and a reload signs you out.
 - **No fake data**: a service exports only functions that hit a real route
   in `backend/app/api/routes`. If the backend lacks an endpoint, the page
   shows an honest empty/placeholder state (see `PlaceholderPage`).

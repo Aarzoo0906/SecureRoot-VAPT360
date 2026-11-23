@@ -6,14 +6,20 @@ export type ProjectStatusLabel = "Planning" | "Active" | "On hold" | "Archived";
 /** Authorization lifecycle as reported by the backend's `effective_status`. */
 export type AuthorizationStatusLabel = "Draft" | "Pending" | "Expired" | "Revoked";
 
-type BadgeStatus = ScanStatus | FindingStatus | IntegrationStatus | ProjectStatusLabel | AuthorizationStatusLabel;
+/** Client relationship labels (services/clients.ts `clientStatusLabel`; "Active" shares the project style). */
+export type ClientStatusBadgeLabel = "Active" | "Prospect" | "Inactive";
+
+type BadgeStatus = ScanStatus | FindingStatus | IntegrationStatus | ProjectStatusLabel | AuthorizationStatusLabel | ClientStatusBadgeLabel;
 
 const styles: Record<BadgeStatus, string> = {
+  // Client relationship
+  Prospect: "bg-secondary/15 text-cyan-300 ring-secondary/40",
+  Inactive: "bg-info/15 text-slate-400 ring-info/40",
   // Authorization lifecycle ("Active" shares the project style)
   Draft: "bg-info/15 text-slate-300 ring-info/40",
   Pending: "bg-primary/15 text-blue-300 ring-primary/40",
   Expired: "bg-warning/15 text-amber-300 ring-warning/40",
-  Revoked: "bg-critical/15 text-red-300 ring-critical/40",
+  Revoked: "bg-critical/15 text-critical-fg ring-critical/40",
   // Project lifecycle ("Completed" shares the scan style below)
   Planning: "bg-info/15 text-slate-300 ring-info/40",
   Active: "bg-success/15 text-emerald-300 ring-success/40",
@@ -23,10 +29,10 @@ const styles: Record<BadgeStatus, string> = {
   Queued: "bg-info/15 text-slate-300 ring-info/40",
   Running: "bg-primary/15 text-blue-300 ring-primary/40",
   Completed: "bg-success/15 text-emerald-300 ring-success/40",
-  Failed: "bg-critical/15 text-red-300 ring-critical/40",
+  Failed: "bg-critical/15 text-critical-fg ring-critical/40",
   Cancelled: "bg-warning/15 text-amber-300 ring-warning/40",
   // Finding workflow
-  New: "bg-critical/15 text-red-300 ring-critical/40",
+  New: "bg-critical/15 text-critical-fg ring-critical/40",
   Confirmed: "bg-high/15 text-orange-300 ring-high/40",
   "In Progress": "bg-primary/15 text-blue-300 ring-primary/40",
   Resolved: "bg-success/15 text-emerald-300 ring-success/40",

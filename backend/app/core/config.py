@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -22,6 +22,9 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        # Validation errors must never echo a value: settings hold secrets
+        # (JWT, ZAP, MobSF keys, database URL) and errors reach logs.
+        hide_input_in_errors=True,
     )
 
     app_name: str = "SecureRoot VAPT360 API"
@@ -61,6 +64,18 @@ class Settings(BaseSettings):
     worker_poll_interval_seconds: float = Field(default=5.0, ge=0.5, le=300)
     worker_lease_seconds: int = Field(default=900, ge=60, le=8 * 3600)
     worker_heartbeat_seconds: int = Field(default=30, ge=5, le=600)
+    # Operational readiness: liveness registry (worker_instances).
+    # A worker whose last heartbeat is older than this is reported stale.
+    # Must exceed two heartbeat intervals (checked by the worker at start).
+    worker_stale_seconds: int = Field(default=90, ge=15, le=3600)
+    # Optional fixed identity; random `worker-<hex>` when unset. Never
+    # derived from the hostname.
+    worker_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+    # File the worker touches after every successful heartbeat, for the
+    # container healthcheck (tmpfs in compose). Unset on the host: no file.
+    worker_health_file: str | None = None
+    # Rows of stopped/stale workers older than this are pruned at startup.
+    worker_registry_retention_days: int = Field(default=7, ge=1, le=365)
     execution_max_duration_seconds: int = Field(default=3600, ge=30, le=8 * 3600)
     execution_stdout_limit_bytes: int = Field(default=5 * 1024 * 1024, ge=1024)
     execution_stderr_limit_bytes: int = Field(default=1024 * 1024, ge=1024)
@@ -76,20 +91,96 @@ class Settings(BaseSettings):
     # credential): python -c "import secrets; print(secrets.token_hex(32))"
     zap_api_url: str | None = None
     zap_api_key: str | None = Field(default=None, repr=False, exclude=True)
+    # Preferred in containers: path of a mounted secret file holding the key
+    # (e.g. /run/secrets/zap_api_key). Keeps the key out of the environment,
+    # so `docker inspect` and process listings never show it. Used only when
+    # ZAP_API_KEY itself is unset.
+    zap_api_key_file: str | None = None
     zap_api_timeout_seconds: int = Field(default=30, ge=5, le=300)
     # Operator-level switch: allow loopback / RFC 1918 / link-local targets
     # (isolated lab). Never settable through the API or a scan profile.
     zap_allow_private_targets: bool = False
+    # --- PDF reports (Day 25) ------------------------------------------------
+    # Windows only: folder holding WeasyPrint's native libraries (Pango,
+    # GObject, HarfBuzz...), e.g. C:\msys64\mingw64\bin. Unset: WeasyPrint's
+    # own lookup (WEASYPRINT_DLL_DIRECTORIES / PATH). Linux hosts use the
+    # distribution packages and leave this empty.
+    pdf_native_library_dir: str | None = None
+    # --- Rate limiting (Day 28) ----------------------------------------------
+    # In-process limits on login, registration, job creation/rerun, PDF reports
+    # and comments (app/core/rate_limit.py). Per process: see the Day 28 report.
+    rate_limit_enabled: bool = True
+    # --- Persisted reports (2026-11-23) -----------------------------------------
+    # Stored PDF content older than this is cleared (row kept as history).
+    report_retention_days: int = Field(default=365, ge=1, le=3650)
+    # Uploaded APKs older than this (and not used by a queued/running job) are
+    # deleted by `python -m app.cli purge-retention --apply` (audited).
+    mobile_artifact_retention_days: int = Field(default=90, ge=1, le=3650)
+    # --- Identity lifecycle (2026-11-23) ---------------------------------------
+    # Public URL of the web app; invitation and reset links point here.
+    public_app_url: str = "http://localhost:5173"
+    invitation_ttl_hours: int = Field(default=72, ge=1, le=24 * 14)
+    password_reset_ttl_minutes: int = Field(default=30, ge=5, le=24 * 60)
+    refresh_token_ttl_days: int = Field(default=7, ge=1, le=90)
+    # Refresh cookie: httpOnly, SameSite=Strict, Path=/api/v1/auth. `Secure`
+    # is forced on outside development.
+    refresh_cookie_name: str = "vapt360_refresh"
+    # SMTP (invitations, password resets). The password is read from a file
+    # (Compose/Docker secret), never from the environment. Unset host: email
+    # delivery is unavailable; in development the API returns the link to the
+    # acting administrator instead, in staging/production the action fails.
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password_file: str | None = None
+    smtp_from: str = "VAPT360 <no-reply@localhost>"
+    smtp_starttls: bool = True
+    # Database role each transaction switches to (SET LOCAL ROLE) so that
+    # PostgreSQL row-level security applies: `vapt360_app` for the API,
+    # `vapt360_worker` for the worker (migration c3f9a7d2e5b8). Unset: the
+    # connecting role is used as is (local development as the table owner).
+    db_session_role: str | None = None
+    # Project and organisation isolation is always on: the Day 28
+    # PROJECT_ISOLATION_ENABLED rollback switch was removed with multi-tenancy
+    # (2026-11-23). An old value in an env file is ignored.
     # --- Nuclei and scanner egress (Day 13) ----------------------------------
     # Read-only directory in the worker image holding the vetted templates.
     nuclei_templates_dir: str = "/opt/nuclei-templates"
     # Forward proxy every outbound scanner request must use, e.g.
-    # http://egress-proxy:3128. Unset by default: nuclei-api then reports
+    # http://egress-proxy-control:3128 (an alias that exists only on the
+    # egress_control network). Unset by default: nuclei-api then reports
     # adapter_unavailable and nothing is started (fail closed).
     scanner_egress_proxy_url: str | None = None
     # Operator-level switch for the nuclei-api adapter (isolated lab only).
     # Never settable through the API or a scan profile.
     scanner_allow_private_targets: bool = False
+    # Direct-connection scanners (Nmap): private / reserved destinations are
+    # refused unless inside one of these lab networks (comma-separated CIDRs,
+    # e.g. "10.77.0.0/24"). Empty by default. Loopback, link-local,
+    # multicast and unspecified space can never be listed (app/core/netpolicy.py).
+    scanner_lab_networks: str = ""
+
+    # --- Report import (Greenbone XML) -----------------------------------------
+    import_max_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=10 * 1024 * 1024)
+
+    # --- MobSF static analysis (Day 2 mobile) --------------------------------
+    # Internal API of the pinned MobSF v4.6.4 service, reachable only from the
+    # worker over the internal mobsf_control network. Unset: mobsf-static
+    # reports adapter_unavailable (fail closed). The key is generated locally
+    # and shared by the mobsf and worker containers; it is never logged.
+    mobsf_api_url: str | None = None
+    mobsf_api_key: str | None = Field(default=None, repr=False, exclude=True)
+    # Same file-based delivery as ZAP_API_KEY_FILE.
+    mobsf_api_key_file: str | None = None
+    # MobSF analysis of a large APK takes minutes (JADX); per-request ceiling.
+    mobsf_request_timeout_seconds: int = Field(default=900, ge=30, le=3600)
+    # --- Mobile artifact upload (Day 2 mobile) ---------------------------------
+    # Platform-side limits; MobSF's own limit is not relied on.
+    mobile_upload_max_bytes: int = Field(default=100 * 1024 * 1024, ge=1024, le=250 * 1024 * 1024)
+    # Zip-bomb guards evaluated from the central directory (nothing is extracted).
+    mobile_zip_max_entries: int = Field(default=30_000, ge=10, le=200_000)
+    mobile_zip_max_uncompressed_bytes: int = Field(default=1024 * 1024 * 1024, ge=1024 * 1024, le=8 * 1024 * 1024 * 1024)
+    mobile_zip_max_ratio: int = Field(default=200, ge=10, le=10_000)
 
     # Documented only; enforced by the container runtime (docker-compose).
     worker_memory_limit: str = "1g"
@@ -111,6 +202,30 @@ class Settings(BaseSettings):
             raise ValueError("JWT_SECRET_KEY has too little variety; generate a random value")
         return value
 
+    @model_validator(mode="before")
+    @classmethod
+    def _keys_from_files(cls, data):
+        """Load ZAP/MobSF API keys from mounted secret files when the plain
+        variables are unset. Fails closed with a message that names the
+        setting, never the file content."""
+        if not isinstance(data, dict):
+            return data
+        for name in ("zap_api_key", "mobsf_api_key"):
+            lookup = {k.lower(): k for k in data}
+            if data.get(lookup.get(name, name)):
+                continue
+            path = data.get(lookup.get(f"{name}_file", f"{name}_file"))
+            if not path:
+                continue
+            try:
+                value = Path(str(path)).read_text(encoding="ascii").strip()
+            except (OSError, UnicodeError):
+                raise ValueError(f"{name.upper()}_FILE is set but the file cannot be read") from None
+            if not value:
+                raise ValueError(f"{name.upper()}_FILE points to an empty file")
+            data[name] = value
+        return data
+
     @field_validator("zap_api_key")
     @classmethod
     def _zap_key_is_strong(cls, value: str | None) -> str | None:
@@ -118,6 +233,33 @@ class Settings(BaseSettings):
             return None
         if len(value) < 32 or any(m in value.lower() for m in WEAK_SECRET_MARKERS):
             raise ValueError("ZAP_API_KEY must be a generated secret of at least 32 characters")
+        return value
+
+    @field_validator("mobsf_api_key")
+    @classmethod
+    def _mobsf_key_is_strong(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if len(value) < 32 or any(m in value.lower() for m in WEAK_SECRET_MARKERS):
+            raise ValueError("MOBSF_API_KEY must be a generated secret of at least 32 characters")
+        return value
+
+    @field_validator("mobsf_api_url")
+    @classmethod
+    def _mobsf_url_shape(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        value = value.strip().rstrip("/")
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("MOBSF_API_URL must start with http:// or https://")
+        return value
+
+    @field_validator("scanner_lab_networks")
+    @classmethod
+    def _lab_networks_valid(cls, value: str) -> str:
+        from app.core.netpolicy import parse_lab_networks  # stdlib-only module
+
+        parse_lab_networks(value)
         return value
 
     @field_validator("zap_api_url")

@@ -50,6 +50,8 @@ class ExecutionStatus(str, enum.Enum):
     PARSING_FAILED = "parsing_failed"
     INVALID_OUTPUT = "invalid_output"
     UNSUPPORTED_VERSION = "unsupported_version"
+    INTERRUPTED = "interrupted"
+    TARGET_UNREACHABLE = "target_unreachable"
 
 
 STATUS_FOR_CATEGORY: dict[ErrorCategory, ExecutionStatus] = {
@@ -61,6 +63,8 @@ STATUS_FOR_CATEGORY: dict[ErrorCategory, ExecutionStatus] = {
     ErrorCategory.OUTPUT_PARSING_FAILURE: ExecutionStatus.PARSING_FAILED,
     ErrorCategory.INVALID_SCANNER_OUTPUT: ExecutionStatus.INVALID_OUTPUT,
     ErrorCategory.UNSUPPORTED_SCANNER_VERSION: ExecutionStatus.UNSUPPORTED_VERSION,
+    ErrorCategory.EXECUTION_INTERRUPTED: ExecutionStatus.INTERRUPTED,
+    ErrorCategory.TARGET_UNREACHABLE: ExecutionStatus.TARGET_UNREACHABLE,
 }
 
 

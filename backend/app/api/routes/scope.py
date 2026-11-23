@@ -3,6 +3,9 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
+from app.api.access import WRITE, ensure_project, ensure_resource
+from app.models.authorization import Authorization
+from app.models.asset import Asset
 from app.api.deps import require_admin, require_analyst_or_admin
 from app.db.session import get_db
 from app.models.enums import ScanModule
@@ -44,6 +47,7 @@ def add_scope_entry(
 ):
     """Include or exclude an asset of the same project. Invalidates the
     current approval."""
+    ensure_resource(db, current_user, Authorization, authorization_id, WRITE, not_found="Authorization not found")
     try:
         return scope_service.add_scope_entry(db, authorization_id, payload, current_user)
     except (NotFoundError, ConflictError, ValidationFailed) as exc:
@@ -53,9 +57,10 @@ def add_scope_entry(
 @router.get("/{authorization_id}/scope", response_model=list[ScopeEntryResponse])
 def list_scope_entries(
     authorization_id: uuid.UUID,
-    _: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_analyst_or_admin),
     db: Session = Depends(get_db),
 ):
+    ensure_resource(db, current_user, Authorization, authorization_id, not_found="Authorization not found")  # Day 28: project membership
     try:
         return scope_service.list_scope_entries(db, authorization_id)
     except NotFoundError as exc:
@@ -70,6 +75,7 @@ def remove_scope_entry(
     db: Session = Depends(get_db),
 ) -> Response:
     """Invalidates the current approval."""
+    ensure_resource(db, current_user, Authorization, authorization_id, WRITE, not_found="Authorization not found")
     try:
         scope_service.remove_scope_entry(db, authorization_id, entry_id, current_user)
     except (NotFoundError, ConflictError) as exc:
@@ -89,6 +95,7 @@ def approve_scope(
 ):
     """Record a new immutable approval revision. The approver and timestamp
     come from the server, never from the request."""
+    ensure_resource(db, current_user, Authorization, authorization_id, WRITE, not_found="Authorization not found")
     try:
         return scope_service.approve_scope(db, authorization_id, current_user)
     except (NotFoundError, ConflictError) as exc:
@@ -98,10 +105,11 @@ def approve_scope(
 @router.get("/{authorization_id}/approvals", response_model=list[ScopeApprovalResponse])
 def list_approvals(
     authorization_id: uuid.UUID,
-    _: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_analyst_or_admin),
     db: Session = Depends(get_db),
 ):
     """Full approval history, newest first; invalidated revisions included."""
+    ensure_resource(db, current_user, Authorization, authorization_id, not_found="Authorization not found")  # Day 28: project membership
     try:
         return scope_service.list_approvals(db, authorization_id)
     except NotFoundError as exc:
@@ -114,11 +122,12 @@ def asset_authorization_status(
     module: ScanModule | None = Query(
         default=None, description="Assessment workflow to check asset-type support for"
     ),
-    _: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_analyst_or_admin),
     db: Session = Depends(get_db),
 ):
     """Explain whether the asset may be assessed right now and why (not).
     Read-only with respect to authorization data; performs no network activity."""
+    ensure_resource(db, current_user, Asset, asset_id, not_found="Asset not found")  # Day 28: project membership
     try:
         decision = scope_service.get_asset_authorization_status(db, asset_id, module=module)
     except NotFoundError as exc:

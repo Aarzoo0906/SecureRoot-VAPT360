@@ -22,9 +22,20 @@
  */
 import { request } from "./api.ts";
 
-/** Registrable types (enums.REGISTRABLE_ASSET_TYPES). */
-export type AssetType = "domain" | "ip_address" | "network_range" | "web_application" | "api" | "mobile_application" | "cloud_account";
-export const ASSET_TYPES: readonly AssetType[] = ["domain", "ip_address", "network_range", "web_application", "api", "mobile_application", "cloud_account"];
+/** Registrable types: the four assessment categories (web, API, mobile, network). */
+export type RegistrableAssetType = "domain" | "ip_address" | "network_range" | "web_application" | "api" | "mobile_application";
+/**
+ * Retired cloud types. The backend keeps these enum values for historical
+ * rows, so the API may still return them; the UI only displays them and
+ * never offers them for registration.
+ */
+export type RetiredAssetType = "cloud_account" | "kubernetes_cluster";
+/** Any asset type the API may return (registrable plus retired historical values). */
+export type AssetType = RegistrableAssetType | RetiredAssetType;
+export const ASSET_TYPES: readonly RegistrableAssetType[] = ["domain", "ip_address", "network_range", "web_application", "api", "mobile_application"];
+export const RETIRED_ASSET_TYPES: readonly RetiredAssetType[] = ["cloud_account", "kubernetes_cluster"];
+export const isRegistrableAssetType = (type: string): type is RegistrableAssetType =>
+  (ASSET_TYPES as readonly string[]).includes(type);
 
 /** Scalar-only attributes (≤20 keys, ≤500 chars each, ≤4 KiB, no credential-like keys). */
 export type AssetAttributes = Record<string, string | number | boolean | null>;
@@ -45,7 +56,7 @@ export interface Asset {
 
 export interface AssetCreate {
   name: string;
-  asset_type: AssetType;
+  asset_type: RegistrableAssetType;
   target: string;
   description?: string | null;
   attributes?: AssetAttributes;
@@ -59,9 +70,17 @@ export interface AssetUpdate {
   attributes?: AssetAttributes;
 }
 
-export type ScanModule = "web" | "api" | "mobile" | "network" | "public_cloud" | "private_cloud";
+/** The four active assessment modules. */
+export type ActiveScanModule = "web" | "api" | "mobile" | "network";
+/** Retired cloud modules: historical jobs/profiles only, never selectable. */
+export type RetiredScanModule = "public_cloud" | "private_cloud";
+/** Any module the API may return (active plus retired historical values). */
+export type ScanModule = ActiveScanModule | RetiredScanModule;
+export const ACTIVE_SCAN_MODULES: readonly ActiveScanModule[] = ["web", "api", "mobile", "network"];
 export type AuthorizationStatus = "draft" | "active" | "revoked";
-export type DecisionReason = "approved" | "no_authorization" | "asset_excluded" | "not_in_scope" | "asset_type_unsupported";
+export type DecisionReason = "approved" | "no_authorization" | "asset_excluded" | "not_in_scope" | "asset_type_unsupported"
+  // Day 2: the target's address overlaps an excluded IP/range (any asset).
+  | "target_overlaps_exclusion";
 
 export interface AuthorizationEvaluation {
   authorization_id: string;

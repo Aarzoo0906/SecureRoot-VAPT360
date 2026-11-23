@@ -22,6 +22,7 @@ import { assetTypeLabel } from "../utils/assets";
 import { useMemo, useState, type ReactNode } from "react";
 import { AssetFormDrawer } from "../components/assets/AssetFormDrawer";
 import { ProjectFormDrawer, type ProjectEditor } from "../components/projects/ProjectFormDrawer";
+import { ProjectMembersPanel } from "../components/projects/ProjectMembersPanel";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
@@ -38,9 +39,25 @@ import { ApiError } from "../services/api";
 import { canManageClients } from "../services/auth";
 import { MAX_CLIENT_PAGE, listClients } from "../services/clients";
 import {
-  PROJECT_STATUSES, deleteProject, getProject, listClientProjects, projectStatusLabel, type Project, type ProjectStatus,
+  PROJECT_STATUSES, deleteProject, getProject, listClientProjects, projectPriorityLabel, projectStatusLabel, projectTypeLabel,
+  projectTypeShortLabel, type Project, type ProjectPriority, type ProjectStatus,
 } from "../services/projects";
-import { filterProjects, formatDate, projectErrorMessage, sortProjects } from "../utils/projects";
+import { currentProjectAction, filterProjects, formatDate, projectErrorMessage, sortProjects } from "../utils/projects";
+
+const PRIORITY_STYLE: Record<ProjectPriority, string> = {
+  low: "bg-info/15 text-slate-300 ring-info/40",
+  medium: "bg-primary/15 text-blue-300 ring-primary/40",
+  high: "bg-high/15 text-orange-300 ring-high/40",
+  critical: "bg-critical/15 text-red-300 ring-critical/40",
+};
+
+function PriorityBadge({ priority }: { priority: ProjectPriority }) {
+  return (
+    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${PRIORITY_STYLE[priority]}`}>
+      {projectPriorityLabel[priority]}
+    </span>
+  );
+}
 import { formatDateTime } from "../utils/findings";
 
 interface ProjectsPageProps {
@@ -51,9 +68,11 @@ interface ProjectsPageProps {
   onOpenAsset: (projectId: string, assetId: string) => void;
   /** Open the Authorizations page for this project (optionally one authorization). */
   onOpenAuthorizations: (projectId: string, authorizationId?: string) => void;
+  /** Open the current project's workspace (the Assets page). */
+  onOpenWorkspace: () => void;
 }
 
-export function ProjectsPage({ selectedId, onSelect, onOpenClient, onOpenAsset, onOpenAuthorizations }: ProjectsPageProps) {
+export function ProjectsPage({ selectedId, onSelect, onOpenClient, onOpenAsset, onOpenAuthorizations, onOpenWorkspace }: ProjectsPageProps) {
   const { user } = useAuth();
   const toast = useToast();
   const canManage = canManageClients(user); // same admin rule as clients (routes/projects.py)
@@ -93,16 +112,22 @@ export function ProjectsPage({ selectedId, onSelect, onOpenClient, onOpenAsset, 
   const reloadAll = () => { clients.reload(); projects.reload(); };
   const afterChange = (message: string) => { toast.success(message); projects.reload(); setVersion((n) => n + 1); };
 
-  const columns: Column<Project, "name" | "client" | "status" | "dates" | "created" | "actions">[] = [
+  const columns: Column<Project, "name" | "client" | "type" | "priority" | "status" | "dates" | "created" | "actions">[] = [
     { key: "name", header: "Project", className: "max-w-xs",
       render: (p) => (
         <>
-          <p className="truncate font-medium text-text-main">{p.name}</p>
+          <p className="truncate font-medium text-text-main">
+            {p.name}{currentProjectId === p.id && <span className="ml-1.5 text-[10px] font-normal text-primary">· current</span>}
+          </p>
+          {p.code && <p className="truncate font-mono text-[11px] text-text-muted">{p.code}</p>}
           {p.description && <p className="truncate text-[11px] text-text-dim">{p.description}</p>}
         </>
       ) },
     { key: "client", header: "Client", hideBelow: "sm", className: "text-text-muted",
       render: (p) => clientNames.get(p.client_id) ?? <span className="font-mono text-[11px]">{p.client_id}</span> },
+    { key: "type", header: "Type", hideBelow: "lg", className: "whitespace-nowrap text-text-muted",
+      render: (p) => p.project_type ? <span title={projectTypeLabel[p.project_type]}>{projectTypeShortLabel[p.project_type]}</span> : "—" },
+    { key: "priority", header: "Priority", hideBelow: "md", render: (p) => <PriorityBadge priority={p.priority} /> },
     { key: "status", header: "Status", render: (p) => <StatusBadge status={projectStatusLabel[p.status]} /> },
     { key: "dates", header: "Dates", hideBelow: "md", className: "whitespace-nowrap text-text-muted",
       render: (p) => p.start_date || p.end_date ? `${formatDate(p.start_date)} → ${formatDate(p.end_date)}` : "—" },
@@ -144,7 +169,7 @@ export function ProjectsPage({ selectedId, onSelect, onOpenClient, onOpenAsset, 
           <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-border bg-surface-base px-2.5 py-1.5 text-xs sm:max-w-xs">
             <Search className="h-3.5 w-3.5 shrink-0 text-text-dim" aria-hidden="true" />
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} maxLength={100}
-                   placeholder="Search name, description, client" aria-label="Search loaded projects"
+                   placeholder="Search name, code, description, client" aria-label="Search loaded projects"
                    className="min-w-0 flex-1 bg-transparent text-text-main placeholder:text-text-dim focus:outline-none" />
             {query && (
               <button type="button" onClick={() => setQuery("")} aria-label="Clear search" className="rounded p-0.5 text-text-dim hover:text-text-main">
@@ -191,7 +216,7 @@ export function ProjectsPage({ selectedId, onSelect, onOpenClient, onOpenAsset, 
 
       {selectedId && (
         <ProjectDetailDrawer id={selectedId} version={version} clientNames={clientNames} canManage={canManage} onClose={() => onSelect(null)}
-                             onOpenClient={onOpenClient} onOpenAsset={onOpenAsset} onOpenAuthorizations={onOpenAuthorizations}
+                             onOpenClient={onOpenClient} onOpenAsset={onOpenAsset} onOpenAuthorizations={onOpenAuthorizations} onOpenWorkspace={onOpenWorkspace}
                              onEdit={(p) => setEditor({ mode: "edit", project: p, clientName: clientNames.get(p.client_id) ?? p.client_id })}
                              onDelete={setDeleting} />
       )}
@@ -213,10 +238,10 @@ export function ProjectsPage({ selectedId, onSelect, onOpenClient, onOpenAsset, 
 // --------------------------------------------------------------------------
 // Detail drawer
 // --------------------------------------------------------------------------
-function ProjectDetailDrawer({ id, version, clientNames, canManage, onClose, onOpenClient, onOpenAsset, onOpenAuthorizations, onEdit, onDelete }: {
+function ProjectDetailDrawer({ id, version, clientNames, canManage, onClose, onOpenClient, onOpenAsset, onOpenAuthorizations, onOpenWorkspace, onEdit, onDelete }: {
   id: string; version: number; clientNames: ReadonlyMap<string, string>; canManage: boolean; onClose: () => void;
   onOpenClient: (clientId: string) => void; onOpenAsset: (projectId: string, assetId: string) => void;
-  onOpenAuthorizations: (projectId: string, authorizationId?: string) => void;
+  onOpenAuthorizations: (projectId: string, authorizationId?: string) => void; onOpenWorkspace: () => void;
   onEdit: (p: Project) => void; onDelete: (p: Project) => void;
 }) {
   const detail = useResource(`project:${id}:${version}`, (signal) => getProject(id, signal), { keepPreviousOnReload: true });
@@ -229,6 +254,12 @@ function ProjectDetailDrawer({ id, version, clientNames, canManage, onClose, onO
   const [registering, setRegistering] = useState(false);
   const p = detail.data;
   const isCurrent = p !== null && projectId === p.id;
+  const contextAction = currentProjectAction(isCurrent);
+  const onContextAction = (project: Project) => {
+    if (contextAction.kind === "open") { onOpenWorkspace(); return; }
+    select(project.id);   // the provider re-reads GET /projects/{id}; a 404 clears it again
+    toast.success(`“${project.name}” is now the current project.`, "Assets, Authorizations, Scans and Findings now open this project.");
+  };
   return (
     <>
     {registering && p && (
@@ -245,9 +276,9 @@ function ProjectDetailDrawer({ id, version, clientNames, canManage, onClose, onO
               <>
                 {canManage && <Button size="sm" variant="ghost" onClick={() => onDelete(p)} icon={<Trash2 className="h-3.5 w-3.5 text-red-300" aria-hidden="true" />}>Delete</Button>}
                 {canManage && <Button size="sm" variant="secondary" onClick={() => onEdit(p)} icon={<Pencil className="h-3.5 w-3.5" aria-hidden="true" />}>Edit</Button>}
-                <Button size="sm" variant="primary" disabled={isCurrent} onClick={() => { select(p.id); toast.success(`“${p.name}” is now the current project.`); }}
+                <Button size="sm" variant="primary" title={contextAction.hint} onClick={() => onContextAction(p)}
                         icon={<ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />}>
-                  {isCurrent ? "Current project" : "Open in context"}
+                  {contextAction.label}
                 </Button>
               </>
             ) : undefined}>
@@ -257,11 +288,16 @@ function ProjectDetailDrawer({ id, version, clientNames, canManage, onClose, onO
           <dl className="grid grid-cols-1 gap-x-4 gap-y-2 text-xs sm:grid-cols-[8rem_1fr]">
             {([
               ["Client", <button type="button" className="text-primary hover:underline" onClick={() => onOpenClient(project.client_id)}>{clientNames.get(project.client_id) ?? project.client_id}</button>],
+              ["Project code", project.code ? <span className="font-mono">{project.code}</span> : "—"],
+              ["Type", project.project_type ? projectTypeLabel[project.project_type] : "—"],
+              ["Priority", <PriorityBadge priority={project.priority} />],
               ["Status", <StatusBadge status={projectStatusLabel[project.status]} />],
               ["Start date", formatDate(project.start_date)],
               ["End date", formatDate(project.end_date)],
               ["Description", project.description ? <span className="whitespace-pre-wrap">{project.description}</span> : "—"],
-              ["Context", isCurrent ? `Selected in the project switcher${current ? ` (${current.name})` : ""}.` : "Not the current project."],
+              ["Current project", isCurrent
+                ? `Yes${current ? ` (${current.name})` : ""}. Assets, Authorizations, Scans and Findings open this project.`
+                : "No. Use “Set as current project” below to work in it."],
               ["Id", <span className="font-mono text-text-dim">{project.id}</span>],
             ] as [string, ReactNode][]).map(([label, value]) => (
               <div key={label} className="contents">
@@ -270,14 +306,18 @@ function ProjectDetailDrawer({ id, version, clientNames, canManage, onClose, onO
               </div>
             ))}
           </dl>
+          {canManage && <ProjectMembersPanel projectId={project.id} projectName={project.name} />}
           <section aria-labelledby="project-authorizations-title">
             <div className="flex items-center justify-between gap-3">
               <h3 id="project-authorizations-title" className="text-xs font-semibold text-text-main">Authorizations{authorizations.data ? ` (${authorizations.data.length})` : ""}</h3>
               <span className="flex gap-1">
                 <Button size="sm" variant="ghost" onClick={() => onOpenAuthorizations(project.id)} icon={<ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />}>Manage</Button>
-                {canManage && <Button size="sm" variant="secondary" onClick={() => setRecordingAuthorization(true)} icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}>Record</Button>}
+                {canManage && <Button size="sm" variant="secondary" onClick={() => setRecordingAuthorization(true)} icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}>Record authorization</Button>}
               </span>
             </div>
+            <p className="mt-1 text-[11px] text-text-dim">
+              The client's written permission to test (engagement letter, reference, validity dates). Nothing in this project can be scanned until an authorization is recorded and its scope approved.
+            </p>
             <ResourceState state={authorizations.state} onRetry={authorizations.reload} compact isEmpty={(rows) => rows.length === 0}
                            empty={<p className="mt-2 text-xs text-text-dim">No authorizations recorded. Assets cannot be assessed until one is recorded, scoped and approved.</p>}>
               {(rows) => (
@@ -304,8 +344,11 @@ function ProjectDetailDrawer({ id, version, clientNames, canManage, onClose, onO
               <h3 id="project-assets-title" className="text-xs font-semibold text-text-main">Assets{assets.data ? ` (${assets.data.length})` : ""}</h3>
               {canManage && <Button size="sm" variant="secondary" onClick={() => setRegistering(true)} icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}>Register asset</Button>}
             </div>
+            <p className="mt-1 text-[11px] text-text-dim">
+              Targets to assess in this project: a domain, IP address, network range, web application, API or mobile app. Each target can be registered once per project; add it to an authorization's scope before scanning.
+            </p>
             <ResourceState state={assets.state} onRetry={assets.reload} compact isEmpty={(rows) => rows.length === 0}
-                           empty={<p className="mt-2 text-xs text-text-dim">No assets registered yet.</p>}>
+                           empty={<p className="mt-2 text-xs text-text-dim">No assets registered yet.{canManage ? " Use “Register asset” to add the first target." : ""}</p>}>
               {(rows) => (
                 <ul className="mt-2 divide-y divide-border rounded-lg border border-border" aria-label="Project assets">
                   {rows.map((a) => (

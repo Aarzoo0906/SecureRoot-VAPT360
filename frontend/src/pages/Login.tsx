@@ -2,17 +2,25 @@ import { ArrowLeft, LockKeyhole, ShieldCheck } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button } from "../components/ui/Button";
 import { useAuth } from "../hooks/useAuth";
+import { useResource } from "../hooks/useResource";
 import { ApiError } from "../services/api";
+import { getRegistrationStatus } from "../services/auth";
 
 interface LoginPageProps {
   /** Return to the public landing page. */
   onBack?: () => void;
   /** Called after a successful sign-in (the shell decides where to go). */
   onSignedIn?: () => void;
+  /** Open the self-registration page (shown only while sign-up is open). */
+  onRegister?: () => void;
+  /** Open #/forgot-password. */
+  onForgotPassword?: () => void;
 }
 
-export function LoginPage({ onBack, onSignedIn }: LoginPageProps = {}) {
+export function LoginPage({ onBack, onSignedIn, onRegister, onForgotPassword }: LoginPageProps = {}) {
   const { login, sessionMessage } = useAuth();
+  const registration = useResource("registration-status", (signal) => getRegistrationStatus(signal), { enabled: !!onRegister });
+  const canRegister = !!onRegister && registration.state.kind === "ready" && registration.state.data.enabled;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -27,7 +35,9 @@ export function LoginPage({ onBack, onSignedIn }: LoginPageProps = {}) {
       onSignedIn?.();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) setError("Invalid e-mail address or password.");
-      else if (err instanceof ApiError && err.status === 403) setError("This account is inactive.");
+      else if (err instanceof ApiError && err.status === 403) {
+        setError(err.detail === "Organisation is suspended" ? "Your organisation is suspended. Contact the platform operator." : "This account is inactive.");
+      } else if (err instanceof ApiError && err.status === 429) setError("Too many sign-in attempts. Wait a few minutes and try again.");
       else setError(err instanceof ApiError ? err.message : "Sign-in failed.");
     } finally {
       setBusy(false);
@@ -74,9 +84,17 @@ export function LoginPage({ onBack, onSignedIn }: LoginPageProps = {}) {
               className="mt-1 w-full rounded-lg border border-border bg-surface-base px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none"
             />
           </label>
-          <label className="block text-xs font-medium text-text-muted">
-            Password
+          <div className="flex items-center justify-between">
+            <label htmlFor="login-password" className="block text-xs font-medium text-text-muted">Password</label>
+            {onForgotPassword && (
+              <button type="button" onClick={onForgotPassword} className="text-[11px] font-medium text-primary hover:underline">
+                Forgot password?
+              </button>
+            )}
+          </div>
+          <div className="-mt-3">
             <input
+              id="login-password"
               type="password"
               name="password"
               autoComplete="current-password"
@@ -85,7 +103,7 @@ export function LoginPage({ onBack, onSignedIn }: LoginPageProps = {}) {
               onChange={(e) => setPassword(e.target.value)}
               className="mt-1 w-full rounded-lg border border-border bg-surface-base px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none"
             />
-          </label>
+          </div>
           {error && (
             <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300">
               {error}
@@ -97,8 +115,14 @@ export function LoginPage({ onBack, onSignedIn }: LoginPageProps = {}) {
           </Button>
         </form>
         <p className="mt-4 text-[11px] text-text-dim">
-          Sessions last 15 minutes and end when this tab is closed. Accounts are created by an administrator.
+          Sessions renew automatically while you work and end when you sign out.{canRegister ? "" : " Accounts are created by an administrator."}
         </p>
+        {canRegister && (
+          <p className="mt-2 text-xs text-text-muted">
+            No account yet?{" "}
+            <button type="button" onClick={onRegister} className="font-medium text-primary hover:underline">Create one</button>
+          </p>
+        )}
       </div>
     </main>
   );

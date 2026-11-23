@@ -35,6 +35,10 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         assert_safe_test_database(settings.test_database_url, settings.database_url)
     except UnsafeTestDatabase as exc:
         raise pytest.UsageError(str(exc)) from None
+    # Fixtures run as the table owner. DB_SESSION_ROLE from backend/.env (the
+    # live API's RLS role) must not leak in; tests/test_rls.py and the worker
+    # RLS tests switch roles explicitly.
+    settings.db_session_role = None
 
 
 @pytest.fixture(scope="session")
@@ -46,8 +50,26 @@ def test_engine() -> Generator[Engine, None, None]:
     cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
     command.upgrade(cfg, "head")
     engine = create_engine(url, pool_pre_ping=True)
+    # Operational readiness: code that opens its *own* session (worker lease
+    # renewer and liveness, adapter document loaders, the DB health route)
+    # must land on the test database too, never on DATABASE_URL. Before this,
+    # app.db.session stayed bound to the development database under pytest.
+    import app.main as main_module
+    from app.db import session as session_module
+    previous_bind, previous_engine = session_module.SessionLocal.kw.get("bind"), main_module.engine
+    session_module.SessionLocal.configure(bind=engine)
+    main_module.engine = engine
     yield engine
+    session_module.SessionLocal.configure(bind=previous_bind)
+    main_module.engine = previous_engine
     engine.dispose()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _app_sessions_use_test_database(test_engine: Engine) -> Generator[None, None, None]:
+    """Bind app-level sessions to the test database for every test, including
+    those that never request `db` (see test_engine)."""
+    yield
 
 
 @pytest.fixture
@@ -78,11 +100,24 @@ def client(db: Session) -> Generator[TestClient, None, None]:
         app.dependency_overrides.pop(get_db, None)
 
 
+def _join_existing_projects(db: Session, user):
+    """Day 28: the shared fixture users belong to the shared fixture projects
+    (mirrors the migration backfill: role = global role). Projects created
+    later through the API get no automatic members, as in production."""
+    from sqlalchemy import select as _select
+    from app.models.project import Project as _Project
+    from app.models.project_member import ProjectMember as _Member
+    for pid in db.scalars(_select(_Project.id)):
+        db.add(_Member(project_id=pid, user_id=user.id, role=user.role.value, origin="backfill"))
+    db.commit()
+    return user
+
+
 @pytest.fixture
 def analyst(db: Session):
-    return auth_service.register_user(
+    return _join_existing_projects(db, auth_service.register_user(
         db, email="analyst@example.com", full_name="Ana Lyst", password=STRONG_PASSWORD
-    )
+    ))
 
 
 @pytest.fixture
@@ -97,14 +132,23 @@ def admin(db: Session):
 
 
 @pytest.fixture
-def viewer(db: Session):
+def super_admin(db: Session):
+    """Platform operator: no organisation, no tenant data access (2026-11-23)."""
     return auth_service.register_user(
+        db, email="super@example.com", full_name="Platform Operator", password=STRONG_PASSWORD,
+        role=UserRole.SUPER_ADMIN,
+    )
+
+
+@pytest.fixture
+def viewer(db: Session):
+    return _join_existing_projects(db, auth_service.register_user(
         db,
         email="viewer@example.com",
         full_name="Vee Wer",
         password=STRONG_PASSWORD,
         role=UserRole.VIEWER,
-    )
+    ))
 
 
 @pytest.fixture
@@ -139,6 +183,11 @@ def admin_headers(client: TestClient, admin) -> dict[str, str]:
 
 
 @pytest.fixture
+def super_admin_headers(client: TestClient, super_admin) -> dict[str, str]:
+    return _login(client, super_admin.email)
+
+
+@pytest.fixture
 def viewer_headers(client: TestClient, viewer) -> dict[str, str]:
     return _login(client, viewer.email)
 
@@ -156,12 +205,25 @@ from app.schemas.authorization import AuthorizationCreate  # noqa: E402
 from app.services import authorization_service  # noqa: E402
 
 
+def default_org_id(db: Session):
+    """The seeded default organisation (migration b6e2f8a4c1d7)."""
+    return auth_service.default_organization_id(db)
+
+
 def _make_project(db: Session, admin, suffix: str) -> Project:
     client_row = Client(name=f"Scope Client {suffix}", created_by_id=admin.id)
     db.add(client_row)
     db.flush()
     project = Project(client_id=client_row.id, name=f"Scope project {suffix}", created_by_id=admin.id)
     db.add(project)
+    db.commit()
+    # Day 28: existing fixture users (analyst/viewer) become members, role = global role.
+    from sqlalchemy import select as _select
+    from app.models.enums import UserRole as _Role
+    from app.models.project_member import ProjectMember as _Member
+    from app.models.user import User as _User
+    for user in db.scalars(_select(_User).where(_User.role.notin_([_Role.ADMIN, _Role.SUPER_ADMIN]))):
+        db.add(_Member(project_id=project.id, user_id=user.id, role=user.role.value, origin="backfill"))
     db.commit()
     return project
 
@@ -218,3 +280,56 @@ def authorization(db: Session, project_a: Project, admin):
     """An active authorization for project A, valid from yesterday for 30 days."""
     data = AuthorizationCreate(**authorization_body())
     return authorization_service.create_authorization(db, project_a.id, data, admin)
+
+
+# Scanner name resolution never leaves the test process (operational
+# readiness: Nmap targets are resolved by the platform, not by Nmap). The
+# fixture assets' names map to public, never-contacted addresses; any
+# other name fails closed.
+TEST_DNS = {"a.example.com": ["93.184.215.9"], "a2.example.com": ["93.184.215.10"], "b.example.com": ["93.184.215.11"]}
+
+
+@pytest.fixture(autouse=True)
+def _no_real_dns_for_scanners(monkeypatch):
+    import app.scanners.network.nmap as nmap_module
+
+    def resolver(host: str) -> list[str]:
+        if host in TEST_DNS:
+            return list(TEST_DNS[host])
+        raise OSError("test DNS: unknown name")
+
+    monkeypatch.setattr(nmap_module, "system_resolver", resolver)
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    """Day 28: rate-limit counters are process-wide; start every test clean."""
+    from app.core.rate_limit import limiter
+    limiter.reset()
+    yield
+    limiter.reset()
+
+
+@pytest.fixture
+def planned_profile(db, monkeypatch):
+    """A registered-but-unimplemented adapter and a profile using it.
+
+    Every registered adapter is implemented, so the "planned" refusal paths
+    (API, rerun, worker) are exercised with this temporary network-module one
+    (cloud modules were retired on 2026-11-23).
+    It exists only in the in-process registry for the duration of the test."""
+    from app.models.enums import AssetType, ScanModule
+    from app.scanners.base import AdapterCapabilities, PlannedAdapter
+    from app.scanners.registry import registry
+    from app.scanners.schemas import ExecutionMode
+    from app.services import scan_profile_service
+
+    adapter = PlannedAdapter(AdapterCapabilities(
+        scanner_id="future-network", display_name="Future network tool", module=ScanModule.NETWORK,
+        asset_types=frozenset({AssetType.HOST}), execution_mode=ExecutionMode.SUBPROCESS, implemented=False,
+    ))
+    monkeypatch.setitem(registry._adapters, "future-network", adapter)
+    profile = scan_profile_service.create_profile(db, key="future-network-planned", name="Future network tool (planned)",
+                                                  module=ScanModule.NETWORK, scanner_adapter="future-network", config={})
+    db.commit()
+    return profile

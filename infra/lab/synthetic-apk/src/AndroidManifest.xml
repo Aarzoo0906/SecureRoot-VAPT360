@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SYNTHETIC VAPT360 LAB APP. Deliberately weak for static analysis only.
+     No secrets, no real endpoints, no network code. Never install it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.vapt360.lab">
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.READ_SMS"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <application android:label="@string/app_name" android:debuggable="true" android:allowBackup="true"
+                 android:usesCleartextTraffic="true">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".ExportedDebugActivity" android:exported="true"/>
+    </application>
+</manifest>

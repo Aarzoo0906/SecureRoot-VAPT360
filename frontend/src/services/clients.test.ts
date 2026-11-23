@@ -26,6 +26,7 @@ const { createClient, deleteClient, getClient, listClients, listClientProjects, 
 
 const CLIENT = {
   id: "3f2504e0-4f89-11d3-9a0c-0305e82c3301", name: "Acme", industry: null, contact_name: null, contact_email: null,
+  website: null, phone: null, country: null, city: null, description: null, status: "active",
   notes: null, created_by_id: null, created_at: "2026-11-11T10:00:00Z", updated_at: "2026-11-11T10:00:00Z",
 };
 

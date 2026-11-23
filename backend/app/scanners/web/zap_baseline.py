@@ -18,6 +18,7 @@ import json
 import re
 import threading
 import time
+from contextlib import contextmanager
 from typing import Any, ClassVar, Literal
 from urllib.parse import urlsplit
 
@@ -38,10 +39,59 @@ from app.scanners.errors import (
 from app.scanners.schemas import ExecutionMode, ExecutionRequest, NormalizedFinding, RawOutput, ScanTarget
 from app.scanners.web.zap_client import ZapClient
 from app.scanners.web.zap_results import ParseStats, origin_of, parse_zap_results
+from app.workers.cancellation import check_cancelled, current_token
 from app.schemas.asset import _http_url
 from app.schemas.scan_profile import _BaseConfig, _check_shape
 
 MIN_ZAP_VERSION = (2, 14)
+
+# Final sprint Day 1: per-job isolation in the shared daemon.
+# Spider options, the passive-scan queue, the site tree and the alert store
+# are global to a ZAP daemon; two concurrent jobs would read or delete each
+# other's alerts. So ZAP jobs are serialized across every worker with a
+# PostgreSQL advisory lock, each job runs in a brand-new ZAP session (no
+# history, no alerts from anyone else), and the daemon is reset to an empty
+# session afterwards so nothing of this job remains for the next one.
+ZAP_LOCK_KEY = 0x5A415000  # constant across workers
+ZAP_LOCK_MAX_WAIT_SECONDS = 600
+
+
+@contextmanager
+def postgres_zap_lock(deadline: float, poll_seconds: float = 2.0):
+    """Hold the cluster-wide ZAP advisory lock for the duration of a job.
+
+    The lock is session-level in PostgreSQL, i.e. owned by one *connection*.
+    So one dedicated connection is checked out (autocommit, no open
+    transaction) and held for the whole job: it cannot go back to the pool,
+    where another job could reuse it and re-enter the lock. If the worker
+    dies, the connection drops and PostgreSQL releases the lock.
+    Waits at most until `deadline` (never longer than ZAP_LOCK_MAX_WAIT_SECONDS)."""
+    from sqlalchemy import text as sql_text
+
+    from app.db.session import SessionLocal
+
+    engine = SessionLocal.kw["bind"]
+    conn = engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+    acquired = False
+    try:
+        wait_until = min(deadline, time.monotonic() + ZAP_LOCK_MAX_WAIT_SECONDS)
+        while True:
+            acquired = bool(conn.execute(sql_text("SELECT pg_try_advisory_lock(:k)"), {"k": ZAP_LOCK_KEY}).scalar())
+            if acquired:
+                break
+            if time.monotonic() >= wait_until:
+                raise ExecutionTimeout("ZAP is busy with another job; this job waited for its turn and timed out")
+            check_cancelled()
+            time.sleep(poll_seconds)
+        yield
+    finally:
+        try:
+            if acquired:
+                conn.execute(sql_text("SELECT pg_advisory_unlock(:k)"), {"k": ZAP_LOCK_KEY})
+        finally:
+            conn.close()
+
+
 _PRIVATE_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home", ".arpa", ".corp", ".intranet")
 _PRIVATE_NAMES = frozenset({"localhost", "localhost.localdomain"})
 
@@ -72,8 +122,10 @@ class ZapBaselineAdapter(ScannerAdapter):
         description="Bounded spider and passive-only scan of an approved web application through an internal ZAP daemon.",
     )
 
-    def __init__(self, client: ZapClient | None = None, *, poll_interval_seconds: float = 2.0) -> None:
+    def __init__(self, client: ZapClient | None = None, *, poll_interval_seconds: float = 2.0, lock=None) -> None:
         self._client = client
+        # Cross-worker serialization (see ZAP_LOCK_KEY); tests may inject one.
+        self._lock = lock or postgres_zap_lock
         self.poll_interval = poll_interval_seconds
         self._local = threading.local()
 
@@ -114,7 +166,7 @@ class ZapBaselineAdapter(ScannerAdapter):
             # and other special-purpose ranges that is_private does not cover.
             if getattr(ip, "ipv4_mapped", None) is not None:
                 ip = ip.ipv4_mapped
-            if not ip.is_global or ip.is_multicast:
+            if (not ip.is_global or ip.is_multicast) and not _in_lab_network(ip):
                 raise UnsupportedTarget("private, loopback or reserved IP targets are not permitted (ZAP_ALLOW_PRIVATE_TARGETS)")
             return
         if host in _PRIVATE_NAMES or host.endswith(_PRIVATE_SUFFIXES) or "." not in host:
@@ -147,7 +199,17 @@ class ZapBaselineAdapter(ScannerAdapter):
         if not self._version_ok(version):
             raise UnsupportedScannerVersion(f"ZAP {version or 'unknown'} is older than the supported 2.14")
 
-        stats: dict[str, Any] = {"zap_version": version, "spider_percent": 0, "urls_found": 0}
+        with self._lock(deadline):
+            return self._execute_isolated(client, config, target_url, origin, deadline, context_name, version)
+
+    def _execute_isolated(self, client: ZapClient, config, target_url: str, origin: str,
+                          deadline: float, context_name: str, version: str) -> RawOutput:
+        """Runs while this job holds the ZAP lock, inside its own ZAP session."""
+        stats: dict[str, Any] = {"zap_version": version, "spider_percent": 0, "urls_found": 0,
+                                 "zap_isolation": "serialized+fresh_session"}
+        # A brand-new session: empty site tree, history and alert store. Every
+        # alert read below was raised by this job's own requests.
+        client.call("core", "action", "newSession", name=context_name, overwrite="true")
         try:
             client.call("context", "action", "newContext", contextName=context_name)
             client.call("context", "action", "includeInContext", contextName=context_name, regex=self._scope_regex(origin))
@@ -156,6 +218,11 @@ class ZapBaselineAdapter(ScannerAdapter):
             client.call("spider", "action", "setOptionMaxDepth", Integer=int(config["max_depth"]))
             client.call("spider", "action", "setOptionMaxChildren", Integer=int(config["spider_max_children"]))
             client.call("spider", "action", "setOptionMaxDuration", Integer=int(config["spider_max_minutes"]))
+            # Day 2 live-lab finding: ZAP's spider submits POST forms by default
+            # (it posted the lab login form). A passive baseline must not submit
+            # data, so form POSTs are disabled for every job; links and GET forms
+            # are still followed.
+            client.call("spider", "action", "setOptionPostForm", Boolean="false")
 
             scan_id = str(client.call("spider", "action", "scan", url=target_url, contextName=context_name, subtreeOnly="true").get("scan", ""))
             if not scan_id:
@@ -177,27 +244,37 @@ class ZapBaselineAdapter(ScannerAdapter):
             self._local.stats = stats
             return RawOutput(format="json", content=json.dumps(document), scanner_version=version)
         finally:
-            # Best effort cleanup; never masks the real outcome.
-            for component, action, params in (
-                ("alert", "action", {"name": "deleteAlerts", "baseurl": origin}),
-                ("context", "action", {"name": "removeContext", "contextName": context_name}),
+            # Best effort cleanup; never masks the real outcome. The context is
+            # removed and the daemon reset to an empty session, so none of this
+            # job's traffic or alerts survives into the next job.
+            for component, action, name, params in (
+                ("context", "action", "removeContext", {"contextName": context_name}),
+                ("core", "action", "newSession", {"name": "vapt360-idle", "overwrite": "true"}),
             ):
                 try:
-                    name = params.pop("name")
                     client.call(component, action, name, **params)
                 except Exception:  # noqa: BLE001 - cleanup only
                     pass
 
     def _wait(self, done, deadline: float, *, on_timeout, what: str) -> None:
+        token = current_token()
         while not done():
-            if time.monotonic() >= deadline:
+            interrupted = token is not None and token.cancelled
+            if interrupted or time.monotonic() >= deadline:
                 if on_timeout is not None:
                     try:
                         on_timeout()
                     except Exception:  # noqa: BLE001
                         pass
+                if interrupted:
+                    # Worker shutdown: stop the spider, then report; the
+                    # finally block in execute() still removes the context.
+                    token.raise_if_cancelled()
                 raise ExecutionTimeout(f"ZAP {what} did not finish within the allowed time")
-            time.sleep(self.poll_interval)
+            if token is not None:
+                token.wait(self.poll_interval)
+            else:
+                time.sleep(self.poll_interval)
 
     @staticmethod
     def _version_ok(version: str) -> bool:
@@ -238,3 +315,13 @@ class ZapBaselineAdapter(ScannerAdapter):
                 "alerts_truncated": parse_stats.alerts_truncated,
             })
         return meta
+
+
+def _in_lab_network(ip) -> bool:
+    """Day 2 lab: a private IP literal is acceptable only inside one of the
+    operator's SCANNER_LAB_NETWORKS (never loopback/link-local/multicast; see
+    app/core/netpolicy.py). Empty setting -> always False."""
+    from app.core.netpolicy import address_allowed, parse_lab_networks
+
+    lab = parse_lab_networks(get_settings().scanner_lab_networks)
+    return bool(lab) and address_allowed(ip, lab)

@@ -48,26 +48,14 @@ class NetworkScanConfig(_BaseConfig):
     service_detection: bool = False
 
 
-class PublicCloudScanConfig(_BaseConfig):
-    checks: Literal["cis-level-1", "cis-level-2", "all"] = "cis-level-1"
-    regions: list[str] = Field(default_factory=list, max_length=20)
-
-
-class PrivateCloudScanConfig(_BaseConfig):
-    framework: Literal["cis", "nsa-cisa", "all"] = "cis"
-    namespaces: list[str] = Field(default_factory=list, max_length=50)
-
-
 CONFIG_SCHEMAS: dict[ScanModule, type[_BaseConfig]] = {
     ScanModule.WEB: WebScanConfig,
     ScanModule.API: ApiScanConfig,
     ScanModule.MOBILE: MobileScanConfig,
     ScanModule.NETWORK: NetworkScanConfig,
-    ScanModule.PUBLIC_CLOUD: PublicCloudScanConfig,
-    ScanModule.PRIVATE_CLOUD: PrivateCloudScanConfig,
 }
 
-_IDENTIFIER_FIELDS = {"regions", "namespaces"}
+_IDENTIFIER_FIELDS: set[str] = set()  # cloud regions/namespaces retired 2026-11-23
 
 
 def _check_shape(config: Any) -> None:
@@ -101,7 +89,9 @@ def validate_profile_config(module: ScanModule, config: Any) -> dict[str, Any]:
     """Return the normalised configuration for `module` or raise ValueError
     with a client-safe message."""
     _check_shape(config)
-    schema = CONFIG_SCHEMAS[module]
+    schema = CONFIG_SCHEMAS.get(module)
+    if schema is None:  # retired module (public/private cloud)
+        raise ValueError(f"invalid config: module '{module.value}' is no longer supported")
     try:
         return schema.model_validate(config).model_dump()
     except ValidationError as exc:
