@@ -633,3 +633,319 @@ No database was reset or dropped, and no historical migration was edited. There 
 | Row-level security enforcement | **BLOCKED**: Approval 2 |
 | Worker rebuild (K9/K11/K13) | **BLOCKED**: Approval 2 |
 | Container recreation for digest pins | **BLOCKED**: Approval 2 |
+
+---
+
+## Deployment verification: Approval 2 (2026-11-23)
+
+The owner approved four things:
+1. activating row-level security;
+2. rebuilding and recreating the worker only;
+3. live multi-tenant verification;
+4. a local commit.
+
+The owner also made two decisions during this approval:
+* **Worker under RLS:** the worker role loses BYPASSRLS, which needs a new forward-only migration.
+* **Super Admin bootstrap:** the owner runs the CLI for the real account. A test-only Super Admin was used for verification and then deactivated.
+
+This section adds to the Approval 1 evidence; it does not replace it.
+
+### E1. Starting state (matched Approval 1)
+
+| Item | Value |
+| --- | --- |
+| Database revision | `e7a3b5c9d1f4` |
+| API | healthy |
+| Backup SHA-256 | `7e7513a8…723a` (re-verified) |
+| Worker container | `c0f8d155…` |
+| Worker image | `c056938c…` |
+
+### E2. Database changes (forward-only; rehearsed on `vapt360_phase1_rehearsal`; a fresh verified backup before each)
+
+| Revision | Purpose | Backup taken before it (all checked: 25 tables, 0 row-count mismatches) |
+| --- | --- | --- |
+| `f9b2d6e4a8c3` | Worker under RLS: `vapt360_worker` NOBYPASSRLS; `worker` queue-scope policies (SELECT/UPDATE `scan_jobs`, INSERT platform audit) granted to the worker role only; `scan_job_organization()` SECURITY DEFINER lookup; worker loses `platform_org_stats()` | `vapt360-dev-pre-approval2-f9b2d6e4a8c3-20261123-150959.dump`, 177,852 B, SHA-256 `ace9b5229aede1bf234d4f2c781a9abde4ef5406abae3b2315ee841a0c8ef307` |
+| `a3e5c7b9d2f6` | INSERT-only audit policy for `vapt360_app` in the `auth` and `platform` scopes. **Found by the live run:** the Super Admin's invitation failed with HTTP 500 under RLS. | `vapt360-dev-pre-a3e5c7b9d2f6-20261123-153125.dump`, 180,413 B, `1fd77e862ba4b2b3dad204c9159dcb1704768c372d4ff8dc7772802e77d1c3dd` |
+| `b8d1f3a5c7e9` | `organizations` check also allows `tenant` scope for the caller's own row. **Found by the live run:** `PATCH /organization` failed with HTTP 500. | `vapt360-dev-pre-b8d1f3a5c7e9-20261123-153518.dump`, 530,631 B, `70d2a20a850fec2647188d9c68845c2bce8d1ee10aca5be889199abff374643e` |
+
+* **Development database now:** `b8d1f3a5c7e9 (head)`.
+* **Row-level security:** 22 tables protected, by 22 `tenant_isolation` policies plus 4 additional policies.
+* **Existing data:** unchanged (findings 65; scan jobs as before).
+
+### E3. Row-level security activation: **DEPLOYED AND VERIFIED**
+
+* **API:** `backend/.env` sets `DB_SESSION_ROLE=vapt360_app`. Final API process: PID 25576, on 127.0.0.1:8000.
+* **Worker:** `docker-compose.yml` now sets `DB_SESSION_ROLE: vapt360_worker`. Not yet live; see E5.
+* **Context handling:**
+  * The context is applied with `SET LOCAL` / `set_config(..., true)` on every transaction.
+  * Without a session role, no context SQL is sent.
+  * The operator CLI always connects as the owner.
+  * `FORCE ROW LEVEL SECURITY` is not set. The owner login is a superuser, which bypasses RLS regardless; a dedicated non-superuser login is the production hardening step.
+
+Fixes made during activation, with tests:
+
+| Fix | File |
+| --- | --- |
+| CORS now allows `X-VAPT360-Request`. Without it the browser blocked `/auth/refresh`, so a reload signed the user out. Found by the live Playwright run. | `app/main.py` |
+| The operator CLI never assumes the API's RLS role | `app/cli.py` |
+| `GET /findings?module=public_cloud` returns 422 | `app/api/routes/findings.py`; the change was part of Approval 1 |
+| `test_password_hash_never_in_responses` now opts in to registration explicitly | `tests/test_auth.py` |
+
+### E4. Live multi-tenant verification against the running API with RLS enforced: **75 / 75 passed**
+
+The test records are controlled and labelled `zz-verify-20261123`. They were created through the real workflows: the Super Admin CLI bootstrap, then invitations from the Super Admin and from each Organisation Admin.
+
+**Cross-tenant**
+* Each of organisation A's admin, analyst and viewer called organisation B's resources on 40 route/method pairs (read, update, delete, members, scope, approvals, scan jobs, findings, comments, reports). Every call returned 404 or 403; none returned 2xx.
+* A's finding, project, user and audit lists exclude B's records. A's audit list excludes platform worker events.
+* A manipulated `project_id` filter returns 404.
+* Bulk status with B's IDs returned "Finding not found" for every item and changed 0 findings.
+* A's admin cannot deactivate a B user.
+* B sees exactly its own 2 findings and cannot open A's finding or scan job.
+
+**Roles**
+* A viewer cannot generate a report; an analyst cannot list organisation users.
+* An Organisation Admin cannot use the platform API, and cannot invite or promote anyone to `super_admin` (422).
+* The Super Admin sees no tenant findings. Their platform overview shows counts only, and their platform audit includes the worker platform events.
+
+**Organisations**
+* The Super Admin created and renamed organisation B.
+* B's admin updated B's profile (after the `b8d1f3a5c7e9` fix) and is refused (403) when trying to change its status.
+
+**Reports**
+* A PDF is generated, stored, listed in history and downloaded byte-identical by a viewer.
+* The branding text "Assessed by" and "SecureRoot" is present.
+* Organisation B gets 404 on A's report and its download, and vice versa.
+* The organisation report list is tenant-scoped.
+
+**Findings**
+* Category filter works; a malformed CWE returns 422.
+* Bulk confirm of 2 of B's findings succeeded and is audited, attributed to B's analyst; a viewer gets 403.
+
+**Authentication**
+* Login sets an httpOnly refresh cookie. Refresh rotates the session, and replaying a rotated cookie returns 401.
+* After a password change the old access token is rejected.
+* Password reset: requested, confirmed, the link is single-use, and the new password works. An unknown email gets the same answer and no link.
+* Logout revokes the access token.
+* Deactivation blocks both the token and login; re-activation works.
+
+**Connection pool:** 200 interleaved parallel requests from A and B returned 200 / 200 correct results, with no leaked context.
+
+**Direct SQL on the live `vapt360` database**
+
+| Role and context | Result |
+| --- | --- |
+| `vapt360_app`, organisation A | 0 of B's findings |
+| `vapt360_app`, organisation B | B's findings only |
+| `vapt360_app`, forged organisation id | 0 rows |
+| `vapt360_app`, no context | 0 findings, 0 users |
+| `vapt360_app`, `worker` scope | 0 jobs |
+| `vapt360_worker`, queue scope | all jobs, 0 findings |
+| `vapt360_worker`, job scope B | B's findings only |
+| Both roles: `UPDATE audit_events` | denied |
+| Owner (superuser): `DELETE audit_events` | blocked by trigger |
+
+Also passing on the live stack: the earlier 41-check API suite, run again with RLS enforced (41 / 41, including "public registration refused: 403").
+
+**Cleanup**
+* The test memberships on the existing project were removed.
+* All 7 `zz-verify` accounts were deactivated: through the API by their Organisation Admins, or by the operator with an audit record.
+* Test organisation B is suspended.
+* Nothing was deleted, because the append-only audit log references these records by design.
+* Test reports remain in report history.
+* The scratch credentials file was deleted.
+
+### E5. Worker rebuild and recreation: **BLOCKED (Docker engine)**
+
+1. The old image was tagged for rollback: `secureroot-vapt360-worker:pre-approval2-20261123` = `sha256:c056938c0cfe727b91eb39ae7e9d605f24bed0827db07acfb35525ecf1b93dc6`.
+2. **Offline build** (`--network none`, `infra/offline-refresh/Dockerfile.worker`): new image `sha256:ec6b579a4f302d949f524451dfc314dac99815389b343ef4ff81ce5ceacaba14`.
+3. `verify_worker_image.py`: **PASS**. 141 of 141 source files identical, K11/K9 markers present, 0 secret-looking variables, non-root user.
+4. `docker compose --profile worker up -d --no-deps worker`:
+   * Compose created the replacement container `c0f8d1555419_vapt360-worker`. It has stayed in **Created** state and never started.
+   * A one-off `--network none` container (`funny_johnson`) is stuck the same way.
+   * The old worker process received SIGTERM and stopped cleanly (its registry row is `stopped`). Its container, still on the old image, cannot finish stopping, and `docker logs` times out.
+   * This matches the 2026-11-19 incident: a kernel `rtnl_lock` hang in the Docker WSL VM.
+
+As a result **no worker is processing jobs**; there were no queued or running jobs, so nothing was lost. No Docker Desktop restart, WSL shutdown or process kill was attempted; those need owner approval.
+
+Blocked by this: the live worker heartbeat, queue polling and leases under RLS, and the scanner verification of section 7 (ZAP, Nuclei, OpenAPI, MobSF/K11, Nmap). The worker's RLS behaviour is covered by the automated tests: 5 worker-role policy tests in `tests/test_rls.py`, and `test_worker*.py` passing with the new context handling.
+
+**Known flaky test (pre-existing):** `test_job_outcome_and_cancel.py::test_cancel_while_running_stops_the_process_tree` fails about 1 run in 4. The cause is a race in the test harness: the main thread and the lease-keeper thread share one session. It fails 2 runs in 8 with the pre-Phase-1 worker too.
+
+### E6. Public self-registration and Super Admin
+
+* **Registration:** `ALLOW_PUBLIC_REGISTRATION=false` in `backend/.env`, the documented default. Live: `/auth/registration` reports `enabled=false` and `POST /auth/register` returns 403. No user was modified or deleted.
+* **Super Admin bootstrap:** **requires the owner.** On the server, run:
+
+  ```powershell
+  cd D:\SecureRoot-VAPT360\backend
+  .\venv\Scripts\python.exe -m app.cli create-super-admin --email <owner email> --full-name "<name>"
+  ```
+
+  The password is prompted twice and never shown. Organisation Admins cannot create or promote a `super_admin` (verified live, 422).
+
+### E7. Image pins (section 10: no recreation performed)
+
+The running ZAP (`9624669d…`), Postgres (`0cefaabd…`), lab-web and lab-net (`b18b261e…`) and MobSF (`cf1465a3…`) images are **identical to the pinned digests**. No image update is needed.
+
+### E8. Automated tests (Approval 2)
+
+| Suite | Result |
+| --- | --- |
+| Backend, full (`pytest --cov=app`) | **1609 passed, 0 failed, 1 skipped**: 1608 passed in the full run, plus the registration-dependent test fixed and re-run with its files (36 / 36) |
+| Backend coverage | **93%** (10,773 statements, 701 missed) |
+| Frontend unit | **478 passed, 0 failed**; type check, lint and build clean |
+| Playwright, **mocked API** (`npm run e2e`, Edge) | 5 / 5 (earlier run; unchanged) |
+| Playwright, **live API and frontend** (`playwright.live.config.ts`) | **4 / 4**: analyst sign-in, dashboard, server-filtered findings, role restriction, reload keeps the session; admin users list tenant-only; organisation B sees only its 2 findings; Super Admin platform pages and no tenant navigation |
+
+### E9. Git
+
+* Local commit **`7ab91b6`**: "feat: complete SecureRoot VAPT360 phase 1 multi-tenancy", on `main`.
+* 422 files staged from an explicit list. It also contains the previously uncommitted Day 21–28 and acceptance work that Phase 1 builds on (stated in the commit body).
+* Excluded: `infra/lab/synthetic-apk/src/build/` (binary build output), `.env` files, backups, logs, `node_modules`, build output, coverage data.
+* Secret scan: the only hits were synthetic test fixtures. Not pushed and not tagged.
+* `docs/multi-tenancy.md` (worker RLS design, extra policies, known limits) is included in the commit. Only this Approval 2 section of the report, which quotes the commit hash, was written afterwards and is uncommitted.
+
+### E10. Status after Approval 2
+
+| Category | Items |
+| --- | --- |
+| **Deployed and verified** | development database at `b8d1f3a5c7e9`; RLS enforced for the API; tenant isolation (75/75 live); roles; organisations; invitations; password reset; sessions and revocation; reports (generate, store, history, download, branding, isolation); findings filters and bulk triage with audit; audit immutability; registration off |
+| **Implemented and tested, not live** | worker RLS context handling (new image built and verified, not running); K11 MobSF severity fix and K13 health-check timeout (same image / Compose) |
+| **Blocked: Docker engine** | worker recreation; live scanner verification (ZAP, Nuclei, OpenAPI, MobSF, Nmap) |
+| **Requires owner** | real Super Admin bootstrap (CLI); live analyst comment demonstration; SMTP provider |
+| **Partially implemented** | dashboard deep links (risk distribution only); CWE grouping is per page |
+| **Not implemented** | scan-queue screens; accepted-risk expiry in bulk triage; scheduled retention (manual `purge-retention`); review of npm moderate advisories; production deployment (out of scope) |
+| **Environment** | No DPDPA container, image, network, volume, database, Compose file or environment variable was touched; all DPDPA containers still show "Up 3 days". The only VAPT360 container operation was the worker-only `up --no-deps`. ZAP, Postgres, lab, MobSF and proxy were untouched, and the scratch database `vapt360_phase1_rehearsal` is kept. |
+
+---
+
+## Docker / WSL recovery and worker deployment (2026-11-23, owner-approved)
+
+### R1. Before the recovery
+The approved `docker compose --profile worker up -d --no-deps worker` hung at around 15:5x:
+* the replacement container never started;
+* the old worker process stopped, but its container could not be torn down;
+* `docker logs` timed out.
+
+Diagnosis: the kernel `rtnl_lock` hang inside Docker Desktop's WSL VM, as on 2026-11-19.
+
+**Read-only inventory** (`D:\VAPT360-recovery-20261123\pre_recovery_inventory.txt`):
+
+| Item | Recorded |
+| --- | --- |
+| DPDPA containers | 9 (8 running, `dpdpa-minio-init` exited), all `unless-stopped` except `minio-init` |
+| DPDPA networks | 2 |
+| DPDPA named volumes | 5 |
+| Anonymous volumes | 33 |
+| Worker images | `ec6b579a…` (`latest`), `c056938c…` (`pre-approval2-20261123`) |
+
+**Fresh backup before the recovery:** `D:\VAPT360-db-backups\vapt360-dev-pre-docker-recovery-b8d1f3a5c7e9-20261123-162218.dump`
+* 533,300 bytes; SHA-256 `5175bc33a12c7a5ddbfb98b8647f2f524240119031eb075e2745391ad5034425`
+* 25 tables, 0 mismatches against the live database
+
+### R2. Recovery steps
+
+| Step | Result |
+| --- | --- |
+| `docker desktop stop` | clean |
+| `wsl --shutdown` (16:28) | **hung**: `vmmemWSL` and `vmwp` still alive after 14 minutes. Stopped and reported. |
+| Owner approved one Windows restart | Evidence, logs and scripts copied to `D:\VAPT360-recovery-20261123\` first. Host API and dev server stopped cleanly (Postgres was already down, so no writes possible). `shutdown /r /t 180`. |
+| Windows up at 16:49 | WSL clean: only `wslservice`, no VM |
+| `docker desktop start` | engine healthy: Docker 29.7.2, 17 containers, 14 running |
+
+### R3. DPDPA after the recovery: **fully recovered, unchanged**
+* All 9 DPDPA containers keep their **original container IDs**.
+* `dpdpa-api`, `-web`, `-postgres`, `-redis` and `-minio` are healthy with 0 restarts. `dpdpa-web` was *unhealthy* before the recovery and is healthy now.
+* `-proxy` and `-scanner` are up; `-minio-init` is exited (0), as before.
+* Both DPDPA networks have identical IDs, the named volumes are identical, and the anonymous volumes number 33 before and after.
+* Read-only checks:
+  * `dpdpa-postgres` `pg_isready`: accepting connections;
+  * Redis answers (authentication required);
+  * API `/api/health` 200, web `/` 200, MinIO `/minio/health/live` 200.
+
+No DPDPA resource was rebuilt, recreated, restarted individually or modified.
+
+### R4. VAPT360 after the recovery
+* **Containers:** all keep their original IDs. Postgres, ZAP, MobSF and the egress proxy are healthy (the proxy was *unhealthy* before). Neither lab container has a health check; both are up.
+* **Database:** revision `b8d1f3a5c7e9 (head)`. Row counts are **identical** to the pre-recovery backup in all 25 tables.
+* **API:** restarted with its existing configuration (PID 3324, RLS role `vapt360_app`). `/health/db` connected.
+* **Worker:** `docker compose --profile worker up -d --no-deps worker`.
+  * Compose removed the old exited container `c0f8d1555419` (image `c056938c…`) and started the replacement created during the hang.
+  * The replacement had kept its temporary name, so it was renamed to `vapt360-worker`. `docker rename` changes only the name.
+
+| | Before | After |
+| --- | --- | --- |
+| Container | `c0f8d1555419` | **`025127934a76`** |
+| Image | `c056938c…` | **`ec6b579a4f302d949f524451dfc314dac99815389b343ef4ff81ce5ceacaba14`** |
+| Environment | owner role | `DB_SESSION_ROLE=vapt360_worker` |
+| Restart policy | — | `unless-stopped` |
+
+* **Rollback image** `pre-approval2-20261123` (`c056938c…`) is preserved.
+* **Worker health:** container *healthy*; registered as `worker-8e9954b143ba`; heartbeat every 30 s; `GET /workers/status` → `operational`.
+  * Registration writes an organisation-less audit event, which only the worker role's queue scope may insert. A successful registration therefore also shows the worker running under RLS.
+
+### R5. Live scanner verification (sequential, lab targets of `SYNTHETIC-LAB-AUTH-2026-001` only)
+Actor: the test Organisation Admin A, temporarily re-activated with an audit record and deactivated again afterwards. All jobs run by the new worker under RLS.
+
+| Scanner (profile) | Target | Result | Time | Findings (occurrences) | Severity mapping (scanner → platform) |
+| --- | --- | --- | --- | --- | --- |
+| Nmap (`network-discovery`) | `10.250.250.20` | **succeeded** | 51 s | 2 (2) | none given by scanner → low:1, medium:1 |
+| ZAP (`web-passive`) | `http://10.250.250.10/` | **succeeded** | 30 s | 34 (34) | Low→low:23, Medium→medium:9, Informational→informational:2 |
+| Nuclei (`api-passive`) | `http://10.250.250.10/api/` | **succeeded** | 10 s | 11 (11) | info→informational:11 |
+| OpenAPI (`api-openapi-checks`) | lab API | **failed** (`adapter_unavailable`) | 10 s | 0 | (none) |
+| MobSF (`mobile-static`) | lab APK `vapt360-lab.apk` | **succeeded** | 20 s | 10 (10) | high→high:3, warning→medium:3, info→informational:2, low→low:2 |
+
+* **Every job and every audit event** belongs to organisation A. Each completed job has the full audit chain: queued → claimed → authorization.revalidated → execution.started → findings.ingested → execution.completed.
+* **Deduplication:** organisation A's findings stayed at **65** while occurrences grew from 69 to 126. All re-detections attached to the existing findings, and no asset has duplicate fingerprints.
+* **K11 verified live:** MobSF findings now keep the scanner's own severity label (`high`, `warning`, `info`, `low`).
+* **OpenAPI failure, a real bug:** the OpenAPI adapter's document loader opens its own session without the job's tenant context, so under `vapt360_worker` the specification is invisible. On 2026-11-20 the worker ran as the owner, which hid the bug.
+  * **Fixed in source** (`app/scanners/api/openapi_checks.py`, the same pattern as the APK loader), with a test (`tests/test_rls.py::test_worker_side_loaders_read_in_the_current_job_organisation`).
+  * **Not deployed:** the running worker image `ec6b579a…` predates the fix. Deploying it needs another offline worker rebuild and recreation, which requires owner approval.
+* **Greenbone** (import-only) was **not run live**, to avoid importing synthetic findings into the real project. It is covered by `tests/test_report_imports.py` and the scope tests.
+
+### R6. Regression after the recovery
+
+| Check | Result |
+| --- | --- |
+| Live API checks (`live_verify.py`, RLS enforced) | **41 / 41** |
+| Frontend: unit tests, type check, lint | **478 / 478**; clean |
+| Backend full suite with coverage | **1611 passed, 0 failed, 1 skipped**; coverage **94%** (10,775 statements, 688 missed) |
+
+### R7. Status
+
+| Status | Items |
+| --- | --- |
+| **Recovered and verified** | DPDPA (all original containers, networks and volumes; healthy); VAPT360 database (revision and row counts identical); API under RLS; worker on the Phase 1 image under RLS (healthy, heartbeat, queue processing); Nmap, ZAP, Nuclei and MobSF live with organisation ownership, deduplication, audit and K11 |
+| **Fixed in source, needs a worker redeploy (approval)** | OpenAPI loader tenant context |
+| **Not run live** | Greenbone import (automated tests only) |
+
+**Not done in this recovery:**
+* no Docker prune or cleanup;
+* no volume, network or image deleted;
+* no DPDPA resource touched;
+* no database reset;
+* no unrestricted Compose command; the only Compose action was the worker-only `up --no-deps`;
+* Postgres, ZAP and the lab containers were not recreated;
+* no git history change, push or tag.
+
+### R8. OpenAPI loader fix deployed and verified (owner-approved, 2026-11-23)
+
+**Deployment**
+* **Rollback image:** the previous working image `ec6b579a…` was tagged `secureroot-vapt360-worker:pre-openapi-fix-20261123`. The earlier rollback tag `pre-approval2-20261123` (`c056938c…`) is also kept.
+* **Offline rebuild** (`--network none`): new image **`sha256:1d0f5b5e9c18b5caf186f19caf7b96d9d70ee80b5da9fa4e40107756656be5f1`**.
+  * `verify_worker_image.py`: **PASS**. 141 of 141 source files identical, 0 secret-looking variables, user `vapt`.
+  * The fix is confirmed inside the image.
+* **Worker-only restart:** `docker compose --profile worker up -d --no-deps worker`, with 0 jobs queued or running at the time.
+  * New container **`36d2d6c2a00c`**, healthy, 0 restarts.
+  * Registered as `worker-d86bea60e298`, heartbeat 3 s old, `workers/status` = `operational`.
+* **Other containers:** every DPDPA and VAPT360 container was untouched (all "Up 55 minutes" at the time).
+
+**OpenAPI scan** (`api-openapi-checks`, lab API asset `c48ef0bb…`, job `1793c286`)
+* **Succeeded** in 10 s, under `vapt360_worker` with RLS enforced.
+* 8 findings ingested: informational 3, low 3, medium 2.
+* All 8 were de-duplicated onto existing findings: organisation A's findings stayed at 65, while occurrences went from 126 to 134. No asset has duplicate fingerprints.
+* The job and all of its audit events belong to organisation A, with the full chain: queued → claimed → authorization.revalidated → execution.started → findings.ingested → execution.completed.
+* After the scan the worker is still healthy, with 0 error lines in its log.
+
+**Result:** all five live scanners (Nmap, ZAP, Nuclei, OpenAPI, MobSF) now pass under the RLS-enforced worker. Greenbone import is covered by the automated tests only.

@@ -235,3 +235,47 @@ def test_org_admin_scope_updates_only_its_own_organisation_row(db, tenant_b, adm
     with AsRole(db, org=org_b, scope="tenant"):
         assert db.execute(text("UPDATE organizations SET contact_email = 'b@example.org' WHERE id = :b"), {"b": org_b}).rowcount == 1
         assert db.execute(text("UPDATE organizations SET contact_email = 'x@example.org' WHERE id = :a"), {"a": org_a}).rowcount == 0
+
+
+@pytest.mark.parametrize("loader", ["openapi", "apk"])
+def test_worker_side_loaders_read_in_the_current_job_organisation(monkeypatch, loader):
+    """Loaders that open their own session (OpenAPI document, APK bytes) must
+    carry the job's tenant context; the OpenAPI loader lacked it and failed
+    under vapt360_worker in the post-recovery live run."""
+    from app.db import rls
+    from app.db import session as session_mod
+    seen = {}
+
+    class FakeSession:
+        info: dict
+
+        def __init__(self):
+            self.info = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            seen["ctx"] = dict(self.info.get("rls", {}))
+            return False
+
+        def get(self, *a, **k):
+            return None
+
+        def scalar(self, *a, **k):
+            return None
+
+    monkeypatch.setattr(session_mod, "SessionLocal", FakeSession)
+    org = uuid.uuid4()
+    token = rls.set_job_org(org)
+    try:
+        if loader == "openapi":
+            from app.scanners.api import openapi_checks
+            monkeypatch.setattr("app.services.openapi_service.current_specification", lambda db, asset_id: None)
+            assert openapi_checks.load_current_document(uuid.uuid4()) is None
+        else:
+            from app.services.mobile_artifact_service import load_artifact_bytes
+            assert load_artifact_bytes(uuid.uuid4()) is None
+    finally:
+        rls.reset_job_org(token)
+    assert seen["ctx"] == {"org": str(org), "scope": "tenant"}

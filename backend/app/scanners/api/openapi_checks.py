@@ -47,10 +47,15 @@ DocumentLoader = Callable[[uuid.UUID], dict[str, Any] | None]
 def load_current_document(asset_id: uuid.UUID) -> dict[str, Any] | None:
     """Default loader: the asset's current, non-archived specification row.
     Read-only, short-lived session; nothing is written."""
+    from app.db import rls
     from app.db.session import SessionLocal
     from app.services.openapi_service import current_specification
 
     with SessionLocal() as db:
+        # Worker under RLS (found in the post-recovery live run, 2026-11-23):
+        # read in the organisation of the job being executed, as the APK
+        # loader does; without it the specification is invisible to the role.
+        rls.preset_context(db, organization_id=rls.current_job_org(), scope="tenant")
         spec = current_specification(db, asset_id)
         if spec is None:
             return None
