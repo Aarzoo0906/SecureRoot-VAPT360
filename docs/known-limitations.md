@@ -1,0 +1,106 @@
+# Known limitations
+
+Status as of 2026-11-25. One consolidated list. Each item has a required
+action and a classification:
+
+* **Phase 1 exception**: accepted gap in the Phase 1 delivery.
+* **User-dependent**: needs an action or decision by the owner.
+* **Phase 2**: planned for the production phase.
+
+Items marked "environment state" describe the development database or
+containers as recorded on 2026-11-23; they were not re-checked for this
+document.
+
+Related: [security.md](security.md), [testing.md](testing.md),
+[user-administration.md](user-administration.md),
+[multi-tenancy.md](multi-tenancy.md),
+[phase1-completion-report.md](phase1-completion-report.md).
+
+## 1. Features not completed
+
+| # | Limitation | Required action | Class |
+| --- | --- | --- | --- |
+| F1 | **Resolved 2026-11-26:** bulk triage can set an accepted-risk expiry ("Accept until"), validated like the single-finding form. | — | Resolved |
+| F2 | Group-by-CWE on the Findings page covers the current page only. | Server-side grouping. | Phase 1 exception |
+| F3 | **Resolved 2026-11-26:** the Findings page follows the selected project (with "Show all projects"); no selection lists every project the user can access. An asset filter is still API-only. | Asset filter in the UI. | Partly resolved |
+| F4 | Report types are project and asset only (`report_type` = `project`, or `asset` when one asset is selected). No organisation-level or scan-level report. | Design and add the further report types. | Phase 1 exception |
+| F5 | **Partly resolved 2026-11-26:** dashboard links now open Findings for the dashboard's selected project (shared project selection). The dashboard date range and the top-vulnerability CWE/title are not carried into the Findings filters. | Add date and CWE parameters to the Findings deep link. | Phase 1 exception |
+| F6 | No 3D or animated hero element on the dashboard. | Decide whether it is still wanted. | Phase 1 exception |
+| F7 | **Resolved 2026-11-25 (Task 4):** viewers read every project-level resource of their assigned projects (guard `require_tenant_member` + membership checks); all writes stay refused. | — | Resolved |
+| F8 | Report and APK retention is manual: `python -m app.cli purge-retention` (dry run unless `--apply`). No scheduler. | Schedule it (cron / task scheduler) or add a scheduler. | Phase 2 |
+| F9 | Expired rows in `revoked_access_tokens` and `refresh_tokens` are never purged. | Add a clean-up to `purge-retention` or a scheduled job. | Phase 2 |
+
+## 2. Outstanding administrative functionality
+
+| # | Limitation | Required action | Class |
+| --- | --- | --- | --- |
+| A1 | **Partly resolved 2026-11-25:** a Super Admin can list users across organisations, view details, and activate or deactivate **Organisation Admin** accounts (`/platform/users`). Changing roles, and changing the status of Analysts and Viewers, stays with the Organisation Admin by design. The platform user list has no pagination beyond 500 rows. | Add pagination if an installation exceeds 500 users. | Phase 2 |
+| A2 | **Resolved 2026-11-25:** a Super Admin lists, resends and revokes Organisation Admin invitations (`/platform/invitations`). | — | Resolved |
+| A3 | **Resolved 2026-11-25:** resend for Organisation Admins and Super Admins: new link, previous link invalidated, fresh expiry, audited, rate-limited. | — | Resolved |
+| A4 | **Resolved 2026-11-25:** an expired invitation no longer blocks inviting the same address. The expired row is closed and kept as history (it shows as Expired); a still-valid invitation keeps blocking (409). No migration: the open-invitation unique index is unchanged. | — | Resolved |
+| A5 | **Resolved 2026-11-25 (Task 5):** user-to-project overview for Organisation Admins (`GET /organization/users/{id}/projects`) and the Super Admin (`GET /platform/users/{id}/projects`); organisation-level access is shown separately from explicit memberships. | — | Resolved |
+| A6 | User full name and e-mail cannot be edited after creation. | Add profile editing. | Phase 1 exception |
+| A7 | Further Super Admins can be created only with the CLI (`create-super-admin`); no web UI. | None required; documented. | Phase 1 exception |
+| A8 | One organisation per user: `users.email` is unique platform-wide. | Accept, or redesign identity for multi-organisation users. | Phase 1 exception |
+| A9 | **Resolved 2026-11-26:** Platform Audit page for the Super Admin (`GET /platform/audit-events`, optional exact `event_type` filter, "Load more"). | — | Resolved |
+| A10 | The invite form's project picker loads projects per client (there is no single organisation-wide project list endpoint). | Add `GET /projects` for the organisation. | Phase 1 exception |
+| A11 | After acceptance, an employee's project access is changed on the project (Project team), not on Team Members (the user drawer shows it read-only). | Edit project access from the user drawer. | Phase 1 exception |
+
+## 3. Technical limitations
+
+| # | Limitation | Required action | Class |
+| --- | --- | --- | --- |
+| T1 | The development database login is a PostgreSQL superuser and table owner. The API and worker switch to `vapt360_app` / `vapt360_worker` with `SET LOCAL ROLE` per transaction. | Use a non-superuser login that is only a member of the restricted roles (see H1). | Phase 2 |
+| T2 | Three runtime raw connections bypass the session hook and run as the login: `GET /health/db` (`SELECT 1`), and the ZAP and MobSF advisory-lock connections. They touch no tables. | Resolved by H1; review any new raw connection. | Phase 2 |
+| T3 | `FORCE ROW LEVEL SECURITY` is not set; the owner (superuser) bypasses RLS. | After H1, consider FORCE RLS on tenant tables. | Phase 2 |
+| T4 | The audit triggers allow a superuser session that sets `app.audit_maintenance = 'on'` to update or delete audit rows; a superuser can also disable triggers. | Resolved for the application by H1; restrict superuser access operationally. | Phase 2 |
+| T5 | Rate-limit counters are per process, keyed on the direct peer IP; `X-Forwarded-For` is not trusted. Behind a reverse proxy all clients would share one key. | Shared store and trusted-proxy handling when a proxy is added. | Phase 2 |
+| T6 | Development-only cookie and host setup: the refresh cookie has no `Secure` flag in `development`, and the app must be opened at `127.0.0.1:5173` while the API is at `127.0.0.1:8000` (`localhost` is a different site for `SameSite=Strict`). | Production origin with TLS; set `APP_ENV`, `CORS_ORIGINS`, `PUBLIC_APP_URL`. | Phase 2 |
+| T7 | One-time link pages need the original link again after a reload (the token is removed from the address bar on purpose). | None; documented in the admin guide. | Phase 1 exception |
+| T8 | `docs/multi-tenancy.md` names the RLS setting `app.current_org`; the code and migration use `app.org_id`. | Correct multi-tenancy.md. | Phase 1 exception |
+
+## 4. Production hardening requirements
+
+| # | Requirement | Required action | Class |
+| --- | --- | --- | --- |
+| H1 | Dedicated non-superuser database login for API and worker. | Create the login, grant membership of `vapt360_app` / `vapt360_worker` only, switch `DATABASE_URL`, re-run the live RLS checks. | Phase 2 |
+| H2 | TLS and a reverse proxy. | Deploy and configure; set the `Secure` cookie context (`APP_ENV` not `development`). | Phase 2 |
+| H3 | SMTP for invitations and password resets. Without it, production refuses invitations (409) and sends no reset e-mail. | Choose a provider; set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD_FILE`, `SMTP_FROM`, `SMTP_STARTTLS`. | User-dependent |
+| H4 | Secret storage: secrets are in `backend/.env` and local secret files. | Secret manager or orchestrator secrets; key rotation procedure for `JWT_SECRET_KEY`. | Phase 2 |
+| H5 | Backups are manual `pg_dump` files. | Scheduled, restore-tested backups. | Phase 2 |
+| H6 | Monitoring and alerting: none beyond `/health`, `/health/db` and the worker heartbeat registry. | Add monitoring and alerts. | Phase 2 |
+| H7 | npm moderate advisories (recharts and its transitive dependencies) have not been reviewed. | Run and review `npm audit`; upgrade or accept. | Phase 2 |
+
+## 5. Remaining testing
+
+| # | Gap | Required action | Class |
+| --- | --- | --- | --- |
+| R1 | Flaky test `tests/test_job_outcome_and_cancel.py::test_cancel_while_running_stops_the_process_tree` fails about 1 run in 4 (harness race: main thread and lease-keeper thread share one SQLAlchemy session). Not an application defect; unresolved. | Give the lease keeper its own session in the test. | Phase 1 exception |
+| R2 | Backend coverage was not re-measured after the OpenAPI loader fix (last: 94%, before the fix). | Re-run `pytest --cov=app`. | Phase 1 exception |
+| R3 | No automated accessibility or responsive-layout tests. | Add axe / viewport tests to Playwright; a screen-reader pass. | Phase 2 |
+| R4 | Downgrades not exercised for the five newest migrations (`d4c8e1f6a2b9`, `e7a3b5c9d1f4`, `f9b2d6e4a8c3`, `a3e5c7b9d2f6`, `b8d1f3a5c7e9`). | Run up/down/up on a disposable database. | Phase 1 exception |
+| R5 | **Partly resolved 2026-11-26:** route-level tests now also run under the enforced `vapt360_app` role (Team Members, invitations with project access, platform overview, every tenant dashboard endpoint) and the worker pipeline under `vapt360_worker`. Most suites still run as the owner. | Run more suites under the enforced role. | Phase 1 exception |
+| R6 | Live analyst comment demonstration pending (feature exists and is tested in `tests/test_finding_review.py`). | Owner posts a finding comment through the UI. | User-dependent |
+| R7 | Greenbone import not demonstrated live (covered by `tests/test_report_imports.py`). | Import a Greenbone XML into a test project. | User-dependent |
+| R8 | Live Playwright needs new test accounts; the 2026-11-23 accounts are deactivated. | Create test accounts and a credentials file for `VAPT360_E2E_CREDS`. | User-dependent |
+
+## 6. Deployment prerequisites
+
+| # | Item | Required action | Class |
+| --- | --- | --- | --- |
+| D1 | API and frontend are not containerised; Compose runs Postgres, worker, ZAP, egress proxy, MobSF and the lab only. The API runs as a host `uvicorn` process and the frontend as the Vite dev server. | Container images and Compose/orchestrator services for API and frontend. | Phase 2 |
+| D2 | Production `APP_ENV`, `CORS_ORIGINS`, `PUBLIC_APP_URL`, `DB_SESSION_ROLE` and secret files must be set. (Public registration no longer exists, 2026-11-26.) | Set per deployment. | Deployment |
+| D3 | `SCANNER_EXECUTABLES`, `SCANNER_EGRESS_PROXY_URL` and the private-target switches are operator settings and must be reviewed per deployment. | Review before any non-lab use. | Phase 2 |
+| D4 | **Resolved 2026-11-26:** migrations `c2e4a6b8d0f1`, `d5f7a9c1e3b2`, `e6a8c0b2d4f7` and `f1b3d5e7a9c2` are applied to the development database (verified backups before each deployment). | — | Resolved |
+| D5 | **Resolved 2026-11-26:** the API and the frontend dev server were restarted after the sprint (new PIDs 19364 and 23456); health checks returned 200, the updated code is served and the chart library loads (HTTP 200, no `504 Outdated Optimize Dep`). Manual browser QA recorded in `docs/master-sprint-20261126.md`, section 10. | — | Resolved |
+
+## 7. User-dependent actions and development environment state
+
+| # | Item | Required action | Class |
+| --- | --- | --- | --- |
+| U1 | **Resolved 2026-11-26:** the owner created the Super Admin with the CLI. | — | Resolved |
+| U2 | SMTP not configured. | See H3. | User-dependent |
+| U3 | Test organisation `zz-verify-20261123-org-b` (suspended), seven deactivated `zz-verify` accounts and, since 2026-11-26, the four QA analyst accounts (deactivated, reversible; memberships and history kept) remain in the development database as history. | Owner decision; never delete with audit history. | User-dependent |
+| U4 | Stale `worker_instances` rows from earlier worker containers (environment state). Rows of stopped or stale workers older than `WORKER_REGISTRY_RETENTION_DAYS` (default 7) are pruned when a worker starts. | None, or wait for the next worker start after the retention period. | User-dependent |
+| U5 | Scratch database `vapt360_phase1_rehearsal` (a copy of development data) kept in the VAPT360 Postgres container on owner instruction (environment state). | Owner decides when to drop it. | User-dependent |
+| U6 | Live analyst comment demonstration and Greenbone live import. | See R6, R7. | User-dependent |

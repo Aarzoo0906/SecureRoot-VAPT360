@@ -6,6 +6,7 @@
  */
 import { MAX_BULK_FINDINGS, type ApiFindingStatus, type BulkStatusResult, type BulkStatusUpdate } from "../services/findings.ts";
 import { ALLOWED, REASON_REQUIRED, reasonProblem } from "./findingReview.ts";
+import { riskAcceptanceUntil } from "./riskAcceptance.ts";
 
 export { MAX_BULK_FINDINGS };
 export const MAX_BULK_REASON_LENGTH = 1000;
@@ -60,7 +61,12 @@ export const bulkReasonRequired = (status: ApiFindingStatus | ""): boolean =>
 
 export type BulkRequestCheck = { ok: true; body: BulkStatusUpdate } | { ok: false; message: string };
 
-export function buildBulkRequest(ids: readonly string[], status: ApiFindingStatus | "", reason: string): BulkRequestCheck {
+/**
+ * `until` (accepted_risk only, 2026-11-26): optional expiry date YYYY-MM-DD,
+ * validated like the single-finding form (end of that local day, not past).
+ */
+export function buildBulkRequest(ids: readonly string[], status: ApiFindingStatus | "", reason: string,
+                                 until = "", now: Date = new Date()): BulkRequestCheck {
   const unique = [...new Set(ids)];
   if (unique.length === 0) return { ok: false, message: "Select at least one finding." };
   if (unique.length > MAX_BULK_FINDINGS) return { ok: false, message: SELECTION_CAP_MESSAGE };
@@ -69,7 +75,10 @@ export function buildBulkRequest(ids: readonly string[], status: ApiFindingStatu
   if (problem) return { ok: false, message: problem };
   const text = reason.trim();
   if (text.length > MAX_BULK_REASON_LENGTH) return { ok: false, message: `The reason is limited to ${MAX_BULK_REASON_LENGTH} characters.` };
-  return { ok: true, body: { finding_ids: unique, status, ...(text ? { reason: text } : {}) } };
+  const expiry = status === "accepted_risk" ? riskAcceptanceUntil(until, now) : { kind: "none" as const };
+  if (expiry.kind === "error") return { ok: false, message: expiry.message };
+  return { ok: true, body: { finding_ids: unique, status, ...(text ? { reason: text } : {}),
+                             ...(expiry.kind === "ok" ? { risk_accepted_until: expiry.iso } : {}) } };
 }
 
 /**

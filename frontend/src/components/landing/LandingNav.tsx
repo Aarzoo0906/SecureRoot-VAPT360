@@ -17,7 +17,8 @@ interface LandingNavProps {
  * position. The mobile menu is a disclosure that closes on selection or Escape.
  */
 export function LandingNav({ signedIn, onSignIn, onGetStarted, onEnterApp }: LandingNavProps) {
-  const getStarted = onGetStarted ?? onSignIn;
+  // Sign-up is invitation-only (2026-11-26): "Get Started" leads to sign-in, never to a closed form.
+  const getStarted = onSignIn ?? onGetStarted;
   const [open, setOpen] = useState(false);
   const scrolled = useScrolled();
   const active = useActiveSection(LANDING_SECTIONS.map((s) => s.id));

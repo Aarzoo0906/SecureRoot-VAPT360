@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.api.access import WRITE, ensure_project, ensure_resource
 from app.models.authorization import Authorization
 from app.models.asset import Asset
-from app.api.deps import require_admin, require_analyst_or_admin
+from app.api.deps import require_tenant_member, require_admin
 from app.db.session import get_db
 from app.models.enums import ScanModule
 from app.models.user import User
@@ -57,7 +57,7 @@ def add_scope_entry(
 @router.get("/{authorization_id}/scope", response_model=list[ScopeEntryResponse])
 def list_scope_entries(
     authorization_id: uuid.UUID,
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
 ):
     ensure_resource(db, current_user, Authorization, authorization_id, not_found="Authorization not found")  # Day 28: project membership
@@ -105,7 +105,7 @@ def approve_scope(
 @router.get("/{authorization_id}/approvals", response_model=list[ScopeApprovalResponse])
 def list_approvals(
     authorization_id: uuid.UUID,
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
 ):
     """Full approval history, newest first; invalidated revisions included."""
@@ -122,7 +122,7 @@ def asset_authorization_status(
     module: ScanModule | None = Query(
         default=None, description="Assessment workflow to check asset-type support for"
     ),
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
 ):
     """Explain whether the asset may be assessed right now and why (not).

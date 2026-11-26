@@ -949,3 +949,36 @@ Actor: the test Organisation Admin A, temporarily re-activated with an audit rec
 * After the scan the worker is still healthy, with 0 error lines in its log.
 
 **Result:** all five live scanners (Nmap, ZAP, Nuclei, OpenAPI, MobSF) now pass under the RLS-enforced worker. Greenbone import is covered by the automated tests only.
+
+---
+
+## Corrections (documentation review, 2026-11-25)
+
+Earlier sections are kept unchanged as historical evidence. These statements
+were found inaccurate during the 2026-11-23 acceptance audit:
+
+* **"Scan-queue screens / new scan-queue UI features: NOT IMPLEMENTED"** (§16,
+  §23, E10). Scan management UI already exists from Day 26:
+  `frontend/src/pages/ScanJobs.tsx`, `components/scans/JobDetailDrawer.tsx` and
+  `components/scans/JobComparison.tsx` provide scan history, job detail, status
+  (including queued and running), rerun, cancellation, comparison and scanner
+  version display. No *new* queue screen was added in Phase 1, which is the
+  only accurate reading of the earlier statement.
+* **Role matrix: Viewer read access.** Earlier tables implied that Viewers read
+  projects, assets and scans. In the code they do not: those read routes require
+  `analyst_or_admin`. See the corrected matrix in
+  [multi-tenancy.md](multi-tenancy.md) and the open item in
+  [known-limitations.md](known-limitations.md).
+* **Backend suite after the OpenAPI fix.** R8 recorded only the 229 relevant
+  tests. The full suite was re-run during the 2026-11-23 acceptance audit:
+  **1611 passed, 0 failed, 1 skipped**. Coverage was not re-measured in that run.
+
+## Master completion sprint (2026-11-26)
+
+Account management, Super Admin onboarding, the Team Members page, employee
+invitations with project access, a full role-permission sweep, the dashboard
+chart fix, Task 6 (multi-organisation testing), Task 7 and Task 8 (database
+least privilege) are reported in [master-sprint-20261126.md](master-sprint-20261126.md),
+together with the deployment evidence (development database at
+`f1b3d5e7a9c2`, verified backup, rehearsal) and the deferred
+fresh-organisation browser test plan.

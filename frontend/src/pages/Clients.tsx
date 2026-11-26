@@ -25,7 +25,7 @@ import { useProject } from "../hooks/useProject";
 import { useResource } from "../hooks/useResource";
 import { useToast } from "../hooks/useToast";
 import { ApiError } from "../services/api";
-import { canManageClients } from "../services/auth";
+import { can } from "../utils/permissions";
 import {
   CLIENT_STATUSES, MAX_CLIENT_PAGE, clientStatusLabel, createClient, deleteClient, getClient, listClientProjects, listClients,
   projectStatusLabel, updateClient, type Client, type ClientStatus,
@@ -65,7 +65,7 @@ type Editor = { mode: "create" } | { mode: "edit"; client: Client } | null;
 export function ClientsPage({ selectedId, onSelect, onOpenProject }: ClientsPageProps) {
   const { user } = useAuth();
   const toast = useToast();
-  const canManage = canManageClients(user);
+  const canManage = can(user?.role, "manageClients"); // admin (routes/clients.py)
   const [offset, setOffset] = useState(0);
   const [query, setQuery] = useState("");
   const [editor, setEditor] = useState<Editor>(null);

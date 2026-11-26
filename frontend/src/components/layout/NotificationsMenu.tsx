@@ -11,6 +11,7 @@
  */
 import { Bell, CheckCheck } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useProject } from "../../hooks/useProject";
 import { ApiError } from "../../services/api";
 import { listNotifications, notificationCount, type AppNotification } from "../../services/search";
 import { formatDateTime } from "../../utils/findings";
@@ -23,6 +24,9 @@ const storage = (): Storage | null => {
 };
 
 export function NotificationsMenu() {
+  // A notification opens its own project (2026-11-26): select it before
+  // navigating, so a scan job or finding never opens in the wrong project.
+  const { select } = useProject();
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<AppNotification[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -110,7 +114,7 @@ export function NotificationsMenu() {
                   const unread = !lastRead || new Date(n.occurred_at) > new Date(lastRead);
                   return (
                     <li key={n.id}>
-                      <a href={notificationHash(n)} onClick={() => close(false)}
+                      <a href={notificationHash(n)} onClick={() => { if (n.project_id) select(n.project_id); close(false); }}
                          className="block rounded-md px-2 py-2 hover:bg-surface-raised">
                         <span className={`flex items-center gap-1.5 text-xs font-medium ${notificationTone[n.severity]}`}>
                           {unread && <><span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" /><span className="sr-only">Unread: </span></>}

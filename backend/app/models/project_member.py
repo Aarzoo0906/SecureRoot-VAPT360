@@ -34,7 +34,7 @@ class ProjectMember(UUIDPrimaryKeyMixin, Base):
     __table_args__ = (
         UniqueConstraint("project_id", "user_id", name="uq_project_members_project_id"),
         CheckConstraint("role IN ('analyst', 'viewer')", name="role_values"),
-        CheckConstraint("origin IN ('backfill', 'manual')", name="origin_values"),
+        CheckConstraint("origin IN ('backfill', 'manual', 'invitation')", name="origin_values"),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(

@@ -12,7 +12,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -59,9 +59,72 @@ def _send(to: str, subject: str, body: str, link: str) -> Delivery:
 
 
 # --------------------------------------------------------------------------- invitations
-def invite(db: Session, actor: User, *, organization_id: uuid.UUID, email: str, role: UserRole) -> tuple[Invitation, Delivery]:
-    """Organisation Admin: own organisation, any tenant role. Super admin: any
-    organisation, Organisation Admin role only (to bootstrap a tenant)."""
+def invitation_state(inv: Invitation) -> str:
+    """open | accepted | revoked | expired (2026-11-25). A row closed after its
+    expiry (superseded by a new invitation, or revoked late) reads as expired."""
+    if inv.accepted_at is not None:
+        return "accepted"
+    if inv.revoked_at is not None:
+        return "expired" if inv.revoked_at >= inv.expires_at else "revoked"
+    return "expired" if inv.expires_at <= _now() else "open"
+
+
+def _invite_link(raw: str) -> str:
+    return f"{get_settings().public_app_url.rstrip('/')}/#/accept-invitation?token={raw}"
+
+
+def _invite_message(org_name: str, role: UserRole, link: str) -> tuple[str, str]:
+    return (f"You are invited to {org_name} on SecureRoot VAPT360",
+            f"You have been invited to join {org_name} on SecureRoot VAPT360 as {role.value}.\n\n"
+            f"Accept the invitation and choose a password:\n{link}\n\n"
+            f"The link expires in {get_settings().invitation_ttl_hours} hours and can be used once.\n")
+
+
+ADMIN_CONFIRMATION = "Confirm that this person should become an Organisation Admin"
+SAME_ORG_MEMBER = "This person already has an account in your organisation"
+
+
+def _validated_grants(db: Session, organization_id: uuid.UUID, role: UserRole,
+                      grants: list[tuple[uuid.UUID, str]] | None) -> list[tuple[uuid.UUID, str]]:
+    """Project access chosen at invitation time (2026-11-26). Every project must
+    belong to the inviting organisation; a project outside it is reported as
+    not found (no cross-organisation existence leak). The project role can
+    never exceed the account role."""
+    from app.models.project import Project
+    from app.services.membership_service import ALLOWED_PROJECT_ROLES
+
+    grants = grants or []
+    if not grants:
+        return []
+    if role is UserRole.ADMIN:
+        raise ValidationFailed("Organisation Admins already have access to every project")
+    seen: dict[uuid.UUID, str] = {}
+    for project_id, project_role in grants:
+        if project_id in seen:
+            raise ValidationFailed("Each project can be selected only once")
+        if project_role not in ALLOWED_PROJECT_ROLES[role]:
+            raise ValidationFailed(f"A {role.value} can only be given {' or '.join(sorted(ALLOWED_PROJECT_ROLES[role]))} access")
+        seen[project_id] = project_role
+    found = set(db.scalars(select(Project.id).where(Project.id.in_(list(seen)),
+                                                    Project.organization_id == organization_id)))
+    if found != set(seen):
+        raise NotFoundError("Project not found")
+    return list(seen.items())
+
+
+def invite(db: Session, actor: User, *, organization_id: uuid.UUID, email: str, role: UserRole,
+           full_name: str | None = None, project_grants: list[tuple[uuid.UUID, str]] | None = None,
+           confirm_admin: bool = False) -> tuple[Invitation, Delivery]:
+    """Organisation Admin: own organisation, any tenant role (an Organisation
+    Admin invitation needs `confirm_admin`). Super admin: any organisation,
+    Organisation Admin role only (to bootstrap a tenant).
+
+    Cross-tenant privacy (2026-11-26): an Organisation Admin is never told that
+    an email belongs to ANOTHER organisation. That invitation is created like
+    any other (it cannot be accepted, because the address already has an
+    account); only an account in the admin's own organisation is reported."""
+    from app.models.identity import InvitationProjectGrant
+
     email = auth_service.normalize_email(email)
     if role not in TENANT_ROLES:
         raise ValidationFailed("role must be admin, analyst or viewer")
@@ -71,18 +134,38 @@ def invite(db: Session, actor: User, *, organization_id: uuid.UUID, email: str, 
             raise NotFoundError("Organisation not found")
         if role is not UserRole.ADMIN:
             raise PermissionDenied("A super admin can only invite organisation admins")
+        if project_grants:
+            raise ValidationFailed("Organisation Admins already have access to every project")
     elif actor.role is UserRole.ADMIN:
         if org is None or actor.organization_id != organization_id:
             raise NotFoundError("Organisation not found")
+        if role is UserRole.ADMIN and not confirm_admin:
+            raise ValidationFailed(ADMIN_CONFIRMATION)
     else:
         raise PermissionDenied("Only administrators can invite users")
     if org.status is not OrganizationStatus.ACTIVE:
         raise ConflictError("The organisation is suspended")
-    if auth_service.get_user_by_email(db, email) is not None:
-        raise ConflictError("An account with this email already exists")
+    grants = _validated_grants(db, organization_id, role, project_grants)
+    existing = auth_service.get_user_by_email(db, email)
+    if existing is not None:
+        if actor.role is UserRole.SUPER_ADMIN:
+            raise ConflictError("An account with this email already exists")   # platform operator: may know
+        if existing.organization_id == organization_id:
+            raise ConflictError(SAME_ORG_MEMBER)
+        # Another organisation (or a platform account): answer exactly as for a
+        # new address. Acceptance will refuse, so no access is ever granted.
+    # An EXPIRED open invitation for the same address no longer blocks a new
+    # one (2026-11-25): it is closed (kept as history, reads as "expired").
+    # A still-valid open invitation keeps blocking (409): one valid link only.
+    superseded = list(db.scalars(select(Invitation).where(
+        Invitation.organization_id == organization_id, Invitation.email == email,
+        Invitation.accepted_at.is_(None), Invitation.revoked_at.is_(None),
+        Invitation.expires_at <= _now()).with_for_update()))
+    for old in superseded:
+        old.revoked_at = _now()
     raw, digest = _new_token()
     inv = Invitation(organization_id=organization_id, email=email, role=role, token_hash=digest,
-                     invited_by_id=actor.id,
+                     invited_by_id=actor.id, full_name=(full_name or "").strip() or None,
                      expires_at=_now() + timedelta(hours=get_settings().invitation_ttl_hours))
     db.add(inv)
     try:
@@ -90,20 +173,25 @@ def invite(db: Session, actor: User, *, organization_id: uuid.UUID, email: str, 
     except IntegrityError:
         db.rollback()
         raise ConflictError("An open invitation for this email already exists") from None
-    link = f"{get_settings().public_app_url.rstrip('/')}/#/accept-invitation?token={raw}"
-    org_name = org.name
+    for project_id, project_role in grants:
+        db.add(InvitationProjectGrant(invitation_id=inv.id, organization_id=organization_id,
+                                      project_id=project_id, role=project_role))
+    if grants:
+        db.flush()
+    link = _invite_link(raw)
     try:
-        delivery = _send(email, f"You are invited to {org_name} on SecureRoot VAPT360",
-                         f"You have been invited to join {org_name} on SecureRoot VAPT360 as {role.value}.\n\n"
-                         f"Accept the invitation and choose a password:\n{link}\n\n"
-                         f"The link expires in {get_settings().invitation_ttl_hours} hours and can be used once.\n", link)
+        subject, body = _invite_message(org.name, role, link)
+        delivery = _send(email, subject, body, link)
     except ConflictError:
         db.rollback()   # undelivered: the invitation must not exist
         raise
     audit_service.record(db, "invitation.created", outcome="success", detail=f"invitation created ({role.value})",
                          actor=actor, organization_id=organization_id,
                          metadata={"invitation_id": str(inv.id), "email": email, "role": role.value,
-                                   "emailed": delivery.emailed})
+                                   "emailed": delivery.emailed, "project_count": len(grants),
+                                   "superseded_invitation_ids": ",".join(str(o.id) for o in superseded)})
+    if actor.role is UserRole.SUPER_ADMIN:
+        _platform_event(db, actor, "platform.invitation_created", inv, {"emailed": delivery.emailed})
     db.commit()
     db.refresh(inv)
     return inv, delivery
@@ -114,17 +202,94 @@ def list_invitations(db: Session, organization_id: uuid.UUID) -> list[Invitation
                            .order_by(Invitation.created_at.desc())))
 
 
+def _managed_invitation(db: Session, actor: User, invitation_id: uuid.UUID) -> Invitation:
+    """Lock and authorise. Organisation Admin: own organisation only (404
+    otherwise). Super admin: Organisation Admin invitations of any
+    organisation (the platform-level invitations); others are 404 to it."""
+    inv = db.scalar(select(Invitation).where(Invitation.id == invitation_id).with_for_update())
+    if actor.role is UserRole.SUPER_ADMIN:
+        if inv is None or inv.role is not UserRole.ADMIN:
+            raise NotFoundError("Invitation not found")
+    elif actor.role is UserRole.ADMIN:
+        if inv is None or inv.organization_id != actor.organization_id:
+            raise NotFoundError("Invitation not found")
+    else:
+        raise PermissionDenied("Only administrators can manage invitations")
+    return inv
+
+
+def _platform_event(db: Session, actor: User, event: str, inv: Invitation, extra: dict) -> None:
+    """Organisation-less copy for the platform audit trail (super admin actions)."""
+    audit_service.record(db, event, outcome="success", detail=event.split(".", 1)[1].replace("_", " "), actor=actor,
+                         metadata={"invitation_id": str(inv.id), "target_organization_id": str(inv.organization_id),
+                                   "email": inv.email, "role": inv.role.value, **extra})
+
+
 def revoke_invitation(db: Session, actor: User, invitation_id: uuid.UUID) -> Invitation:
-    inv = db.get(Invitation, invitation_id)
-    if inv is None or (actor.role is not UserRole.SUPER_ADMIN and inv.organization_id != actor.organization_id):
-        raise NotFoundError("Invitation not found")
+    inv = _managed_invitation(db, actor, invitation_id)
+    previous = invitation_state(inv)
     if inv.accepted_at is not None or inv.revoked_at is not None:
         raise ConflictError("The invitation is no longer open")
     inv.revoked_at = _now()
     audit_service.record(db, "invitation.revoked", outcome="success", detail="invitation revoked", actor=actor,
-                         organization_id=inv.organization_id, metadata={"invitation_id": str(inv.id)})
+                         organization_id=inv.organization_id,
+                         metadata={"invitation_id": str(inv.id), "email": inv.email, "previous_state": previous})
+    if actor.role is UserRole.SUPER_ADMIN:
+        _platform_event(db, actor, "platform.invitation_revoked", inv, {"previous_state": previous})
     db.commit()
     return inv
+
+
+def resend_invitation(db: Session, actor: User, invitation_id: uuid.UUID) -> tuple[Invitation, Delivery]:
+    """Re-issue an open or expired invitation (2026-11-25): a NEW token on the
+    SAME row (the old token stops working at commit) and a fresh expiry from
+    INVITATION_TTL_HOURS. The row is locked, so concurrent resends serialise
+    and only the newest token is ever valid. Delivery happens before commit:
+    if it fails, everything is rolled back and the previous link stays as it
+    was. Accepted and revoked invitations cannot be resent."""
+    inv = _managed_invitation(db, actor, invitation_id)
+    previous = invitation_state(inv)
+    if inv.accepted_at is not None:
+        raise ConflictError("The invitation was already accepted")
+    if inv.revoked_at is not None:
+        raise ConflictError("The invitation was revoked or superseded; send a new invitation instead")
+    org = db.get(Organization, inv.organization_id)
+    if org is None or org.status is not OrganizationStatus.ACTIVE:
+        raise ConflictError("The organisation is suspended")
+    if auth_service.get_user_by_email(db, inv.email) is not None:
+        raise ConflictError("An account with this email already exists")
+    raw, digest = _new_token()
+    previous_expiry = inv.expires_at
+    inv.token_hash = digest
+    inv.expires_at = _now() + timedelta(hours=get_settings().invitation_ttl_hours)
+    db.flush()
+    link = _invite_link(raw)
+    try:
+        subject, body = _invite_message(org.name, inv.role, link)
+        delivery = _send(inv.email, subject, body, link)
+    except ConflictError:
+        db.rollback()   # undelivered: the previous token and expiry stay in force
+        raise
+    meta = {"invitation_id": str(inv.id), "email": inv.email, "role": inv.role.value, "previous_state": previous,
+            "previous_expires_at": previous_expiry.isoformat(), "new_expires_at": inv.expires_at.isoformat(),
+            "emailed": delivery.emailed}
+    audit_service.record(db, "invitation.resent", outcome="success", detail=f"invitation resent ({inv.role.value})",
+                         actor=actor, organization_id=inv.organization_id, metadata=meta)
+    if actor.role is UserRole.SUPER_ADMIN:
+        _platform_event(db, actor, "platform.invitation_resent", inv,
+                        {"previous_state": previous, "new_expires_at": meta["new_expires_at"],
+                         "emailed": delivery.emailed})
+    db.commit()
+    db.refresh(inv)
+    return inv, delivery
+
+
+def list_platform_invitations(db: Session, *, organization_id: uuid.UUID | None = None) -> list[Invitation]:
+    """Organisation Admin invitations across organisations (super admin)."""
+    stmt = select(Invitation).where(Invitation.role == UserRole.ADMIN)
+    if organization_id is not None:
+        stmt = stmt.where(Invitation.organization_id == organization_id)
+    return list(db.scalars(stmt.order_by(Invitation.created_at.desc()).limit(500)))
 
 
 def _open_invitation(db: Session, raw_token: str) -> Invitation:
@@ -143,31 +308,81 @@ def preview_invitation(db: Session, raw_token: str) -> tuple[Invitation, Organiz
 
 
 def accept_invitation(db: Session, raw_token: str, *, full_name: str, password: str) -> User:
+    from app.db import rls
+    from app.models.identity import InvitationProjectGrant
+    from app.models.project import Project
+    from app.models.project_member import ProjectMember
+
     inv = _open_invitation(db, raw_token)
     db.execute(select(Invitation.id).where(Invitation.id == inv.id).with_for_update())
     if auth_service.get_user_by_email(db, inv.email) is not None:
         raise ConflictError("An account with this email already exists")
+    # The validated token authorises acting inside ITS organisation for the rest
+    # of this transaction (2026-11-26): the account, its project access and the
+    # audit events are written in that tenant's context, never another.
+    rls.set_context(db, organization_id=inv.organization_id, scope="tenant")
     user = User(email=inv.email, full_name=full_name.strip(), password_hash=hash_password(password),
                 role=inv.role, organization_id=inv.organization_id, is_active=True)
     db.add(user)
     db.flush()
     inv.accepted_at, inv.accepted_user_id = _now(), user.id
+    audit_service.record(db, "user.created", outcome="success", detail=f"account created ({inv.role.value}) via invitation",
+                         actor=user, organization_id=inv.organization_id,
+                         metadata={"user_id": str(user.id), "role": inv.role.value, "created_via": "invitation",
+                                   "invitation_id": str(inv.id),
+                                   "invited_by_id": str(inv.invited_by_id) if inv.invited_by_id else None})
     audit_service.record(db, "invitation.accepted", outcome="success", detail=f"invitation accepted ({inv.role.value})",
                          actor=user, organization_id=inv.organization_id,
                          metadata={"invitation_id": str(inv.id), "role": inv.role.value})
+    # Project access chosen at invitation time takes effect only now. A project
+    # that was deleted or moved meanwhile is skipped (never another tenant's).
+    granted = 0
+    if inv.role is not UserRole.ADMIN:
+        rows = db.execute(select(InvitationProjectGrant, Project).join(Project, Project.id == InvitationProjectGrant.project_id)
+                          .where(InvitationProjectGrant.invitation_id == inv.id,
+                                 Project.organization_id == inv.organization_id)).all()
+        for grant, project in rows:
+            db.add(ProjectMember(project_id=project.id, user_id=user.id, role=grant.role, origin="invitation",
+                                 created_by_id=inv.invited_by_id))
+            audit_service.record(db, "project.member_added", outcome="success",
+                                 detail=f"project member added as {grant.role} (accepted invitation)",
+                                 actor=user, project_id=project.id, organization_id=inv.organization_id,
+                                 metadata={"user_id": str(user.id), "role": grant.role, "invitation_id": str(inv.id)})
+            granted += 1
     db.commit()
     db.refresh(user)
     return user
 
 
 # --------------------------------------------------------------------------- user administration (org admin)
+LAST_ADMIN = "An organisation needs at least one active Organisation Admin"
+
+
+def _other_active_admins(db: Session, user: User) -> int:
+    return db.scalar(select(func.count()).select_from(User).where(
+        User.organization_id == user.organization_id, User.role == UserRole.ADMIN,
+        User.is_active.is_(True), User.id != user.id)) or 0
+
+
 def update_user(db: Session, actor: User, user_id: uuid.UUID, *, role: UserRole | None = None,
-                is_active: bool | None = None) -> User:
+                is_active: bool | None = None, confirm_admin: bool = False) -> User:
+    """Organisation Admin changes a role or the account status in their OWN
+    organisation (others: 404). Rules (2026-11-26): promotion to Organisation
+    Admin needs `confirm_admin`; the last active Organisation Admin can never
+    be demoted or deactivated; nobody can demote or deactivate themselves."""
+    if actor.role is not UserRole.ADMIN:
+        raise PermissionDenied("Only Organisation Admins can change roles or account status")
     user = db.get(User, user_id)
     if user is None or user.organization_id is None or user.organization_id != actor.organization_id:
         raise NotFoundError("User not found")
     if user.id == actor.id and (is_active is False or (role is not None and role is not UserRole.ADMIN)):
         raise ConflictError("You cannot deactivate or demote your own account")
+    removes_admin = user.role is UserRole.ADMIN and user.is_active and (
+        is_active is False or (role is not None and role is not UserRole.ADMIN))
+    if removes_admin and _other_active_admins(db, user) == 0:
+        raise ConflictError(LAST_ADMIN)
+    if role is UserRole.ADMIN and user.role is not UserRole.ADMIN and not confirm_admin:
+        raise ValidationFailed(ADMIN_CONFIRMATION)
     before = {"role": user.role.value, "is_active": user.is_active}
     if role is not None:
         if role not in TENANT_ROLES:
@@ -190,6 +405,58 @@ def update_user(db: Session, actor: User, user_id: uuid.UUID, *, role: UserRole 
     db.refresh(user)
     return user
 
+
+# --------------------------------------------------------------------------- platform user status
+def platform_set_user_status(db: Session, actor: User, user_id: uuid.UUID, *, is_active: bool,
+                             client_ip: str | None = None) -> User:
+    """Super admin activates or deactivates an ORGANISATION ADMIN account
+    (2026-11-25). Analysts and viewers stay with their Organisation Admin;
+    super admin accounts are managed with the operator CLI. The last active
+    Organisation Admin of an active organisation cannot be deactivated
+    (suspend the organisation instead). Deactivation ends every session of
+    the user. Two audit events: one platform-level (visible in the platform
+    audit trail) and one in the target organisation (visible to its admins)."""
+    if actor.role is not UserRole.SUPER_ADMIN:
+        raise PermissionDenied("Only a platform super admin can do this")
+    user = db.get(User, user_id)
+    if user is None:
+        raise NotFoundError("User not found")
+    if user.id == actor.id:
+        raise ConflictError("You cannot change the status of your own account")
+    if user.role is UserRole.SUPER_ADMIN or user.organization_id is None:
+        raise PermissionDenied("Super Admin accounts are managed with the operator CLI")
+    if user.role is not UserRole.ADMIN:
+        raise PermissionDenied("Only Organisation Admin accounts can be managed here; "
+                               "analysts and viewers are managed by their Organisation Admin")
+    if user.is_active == is_active:
+        return user                                          # no change, nothing to audit
+    org = db.get(Organization, user.organization_id)
+    if not is_active and org is not None and org.status is OrganizationStatus.ACTIVE:
+        others = db.scalar(select(func.count()).select_from(User).where(
+            User.organization_id == user.organization_id, User.role == UserRole.ADMIN,
+            User.is_active.is_(True), User.id != user.id))
+        if not others:
+            raise ConflictError("This is the organisation's only active Organisation Admin; invite or reactivate "
+                                "another admin first, or suspend the organisation instead")
+    before = user.is_active
+    user.is_active = is_active
+    if not is_active:
+        revoke_all_sessions(db, user)
+    meta = {"target_user_id": str(user.id), "target_organization_id": str(user.organization_id),
+            "target_role": user.role.value, "active_before": before, "active_after": is_active,
+            "client_ip": client_ip or "unknown"}
+    verb = "activated" if is_active else "deactivated"
+    audit_service.record(db, "platform.user_status_changed", outcome="success",
+                         detail=f"Organisation Admin account {verb} by a platform super admin",
+                         actor=actor, metadata=meta)                     # organisation-less: platform trail
+    audit_service.record(db, "user.updated", outcome="success",
+                         detail=f"Organisation Admin account {verb} by a platform super admin",
+                         actor=actor, organization_id=user.organization_id,
+                         metadata={"user_id": str(user.id), "role_before": user.role.value, "role_after": user.role.value,
+                                   "active_before": before, "active_after": is_active, "changed_by": "platform"})
+    db.commit()
+    db.refresh(user)
+    return user
 
 # --------------------------------------------------------------------------- password reset
 def request_password_reset(db: Session, email: str) -> Delivery | None:

@@ -138,9 +138,12 @@ than stepping through selections.
 `useProject()` gives `{ projectId, project, state, select, refresh, canBrowse }`.
 The chosen id is kept in `localStorage` (`vapt360.project_id`) and verified
 with `GET /projects/{id}` after sign-in; a 403/404 clears it. The Topbar's
-`ProjectSwitcher` lists clients → projects (analyst/admin only — viewers
-get the chip without a picker because the backend returns 403 for the
-lists).
+`ProjectSwitcher` lists clients → projects for every organisation role.
+Since Task 4 (2026-11-25) viewers get the picker too: the backend lists only
+the clients and projects they are members of. Write actions are gated by
+`can(role, capability)` in `src/utils/permissions.ts`, which mirrors the
+backend guards. Viewers get none, and a "Read-only access" badge
+(`components/ui/ReadOnlyBadge.tsx`) is shown in the top bar.
 
 Project-scoped pages (assets, authorizations, scan jobs) should render an
 `EmptyState` asking the user to pick a project when `projectId` is null;

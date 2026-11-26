@@ -1,5 +1,6 @@
 import { refreshAccessToken, request, tokenStore, type TokenResponse } from "./api.ts";
 import type { AccountRole } from "../utils/roles.ts";
+import { can } from "../utils/permissions.ts";
 
 /** Roles inside an organisation (assignable by an Organisation Admin). */
 export type UserRole = "admin" | "analyst" | "viewer";
@@ -56,13 +57,16 @@ export async function logout(): Promise<void> {
   }
 }
 
-export const canChangeFindings = (user: CurrentUser | null): boolean =>
-  user?.role === "admin" || user?.role === "analyst";
+/** Finding status changes and bulk triage: analysts and admins (utils/permissions.ts). */
+export const canChangeFindings = (user: CurrentUser | null): boolean => can(user?.role, "triageFindings");
 
-/** Clients: analysts and admins may read; only admins may create, edit or delete (routes/clients.py). */
+/**
+ * Clients: every tenant role may read (viewers only the clients of their
+ * projects); only admins may create, edit or delete (routes/clients.py).
+ */
 export const canViewClients = (user: CurrentUser | null): boolean =>
-  user?.role === "admin" || user?.role === "analyst";
-export const canManageClients = (user: CurrentUser | null): boolean => user?.role === "admin";
+  user?.role === "admin" || user?.role === "analyst" || user?.role === "viewer";
+export const canManageClients = (user: CurrentUser | null): boolean => can(user?.role, "manageClients");
 
 /** GET /auth/registration: whether self-registration is open (public). */
 export const getRegistrationStatus = (signal?: AbortSignal) =>

@@ -25,7 +25,7 @@ import { useProject } from "../hooks/useProject";
 import { useResource } from "../hooks/useResource";
 import { useToast } from "../hooks/useToast";
 import { ApiError } from "../services/api";
-import { canManageClients } from "../services/auth";
+import { can } from "../utils/permissions";
 import {
   ASSET_TYPES, MAX_ASSET_PAGE, deleteAsset, getAsset, getAssetAuthorizationStatus, listProjectAssets, type Asset, type AssetType,
 } from "../services/assets";
@@ -43,7 +43,7 @@ interface AssetsPageProps {
 export function AssetsPage({ selectedId, onSelect, onOpenProjects, onOpenAuthorization }: AssetsPageProps) {
   const { user } = useAuth();
   const toast = useToast();
-  const canManage = canManageClients(user); // admin, same rule as routes/assets.py
+  const canManage = can(user?.role, "manageAssets"); // admin, same rule as routes/assets.py
   const { projectId, project, state: projectState } = useProject();
   const [filters, setFilters] = useState<AssetFilters>({ query: "", type: "", scope: "" });
   const [editor, setEditor] = useState<AssetEditor | null>(null);

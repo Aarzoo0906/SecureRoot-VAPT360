@@ -57,6 +57,8 @@ REPORT_IMPORT = Limit("report-import", 10, 10 * 60)       # per user; Greenbone 
 PASSWORD_RESET = Limit("password-reset", 5, 15 * 60)      # per IP; requests and confirmations
 INVITE_ACCEPT = Limit("invite-accept", 10, 15 * 60)       # per IP; previews and acceptances
 INVITE_CREATE = Limit("invite-create", 30, 60 * 60)       # per administrator
+INVITE_RESEND = Limit("invite-resend", 20, 60 * 60)       # per administrator (2026-11-25)
+INVITE_RESEND_ONE = Limit("invite-resend-one", 5, 60 * 60)  # per invitation (2026-11-25)
 TOKEN_REFRESH = Limit("token-refresh", 60, 5 * 60)        # per IP
 
 

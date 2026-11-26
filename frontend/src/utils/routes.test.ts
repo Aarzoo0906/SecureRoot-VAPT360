@@ -99,3 +99,17 @@ describe("filter queries (QUERY_PAGES)", () => {
     assert.ok(sameRoute({ page: "vulnerabilities", query: "a=1" }, { page: "vulnerabilities", query: "a=1" }));
   });
 });
+
+describe("platform console routes (2026-11-26)", () => {
+  const platform = new Set(["home", "platform-overview", "platform-organizations", "platform-audit"]);
+  const isPlatformPage = (v: string) => platform.has(v);
+  it("routes the platform audit page and an organisation's detail", () => {
+    assert.deepEqual(parseHash("#/platform-audit", isPlatformPage), { page: "platform-audit" });
+    assert.deepEqual(parseHash(`#/platform-organizations/${ID}`, isPlatformPage), { page: "platform-organizations", id: ID });
+    assert.equal(buildHash({ page: "platform-organizations", id: ID }), `#/platform-organizations/${ID}`);
+    assert.equal(buildHash({ page: "platform-audit" }), "#/platform-audit");
+  });
+  it("drops an unsafe organisation id but keeps the page", () => {
+    assert.deepEqual(parseHash("#/platform-organizations/<x>", isPlatformPage), { page: "platform-organizations" });
+  });
+});

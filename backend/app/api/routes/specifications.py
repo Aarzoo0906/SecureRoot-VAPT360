@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.api.access import WRITE, ensure_project, ensure_resource
 from app.models.asset import Asset
 from app.models.api_specification import ApiSpecification
-from app.api.deps import require_admin, require_analyst_or_admin
+from app.api.deps import require_tenant_member, require_admin, require_analyst_or_admin
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.api_specification import (
@@ -90,7 +90,7 @@ def import_specification(
 def list_specifications(
     asset_id: uuid.UUID,
     include_archived: bool = Query(default=False),
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
 ):
     ensure_resource(db, current_user, Asset, asset_id, not_found="Asset not found")  # Day 28: project membership
@@ -103,7 +103,7 @@ def list_specifications(
 @router.get("/{specification_id}", response_model=SpecificationResponse)
 def get_specification(
     specification_id: uuid.UUID,
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
 ):
     ensure_resource(db, current_user, ApiSpecification, specification_id, not_found="Specification not found")  # Day 28: project membership
@@ -116,7 +116,7 @@ def get_specification(
 @router.get("/{specification_id}/document", response_model=SpecificationDocumentResponse)
 def get_document(
     specification_id: uuid.UUID,
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
 ):
     ensure_resource(db, current_user, ApiSpecification, specification_id, not_found="Specification not found")  # Day 28: project membership
@@ -134,7 +134,7 @@ def get_inventory(
     specification_id: uuid.UUID,
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
 ):
     ensure_resource(db, current_user, ApiSpecification, specification_id, not_found="Specification not found")  # Day 28: project membership

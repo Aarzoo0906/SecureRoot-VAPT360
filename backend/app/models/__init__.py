@@ -21,7 +21,7 @@ from app.models.finding import Finding
 from app.models.finding_comment import FindingComment
 from app.models.finding_occurrence import FindingOccurrence
 from app.models.finding_status_change import FindingStatusChange
-from app.models.identity import Invitation, PasswordResetToken, RefreshToken, RevokedAccessToken
+from app.models.identity import Invitation, InvitationProjectGrant, PasswordResetToken, RefreshToken, RevokedAccessToken
 from app.models.mobile_artifact import MobileArtifact
 from app.models.organization import Organization, OrganizationStatus
 from app.models.project import Project

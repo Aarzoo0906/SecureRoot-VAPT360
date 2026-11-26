@@ -24,8 +24,7 @@ export function PlaceholderPage({ page }: { page: PageKey }) {
       </div>
       <h2 className="mt-4 text-lg font-semibold text-text-main">{item?.label ?? "Page"}</h2>
       <p className="mt-2 text-sm text-text-muted">
-        This screen is not implemented yet. It is scheduled for{" "}
-        <span className="text-text-main">{plannedDay[page] ?? "a later phase"}</span> of the 30-day roadmap.
+        This screen is not available in this release{plannedDay[page] ? <> (planned: <span className="text-text-main">{plannedDay[page]}</span>)</> : null}.
       </p>
     </Card>
   );

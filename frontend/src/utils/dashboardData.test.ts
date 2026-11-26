@@ -215,7 +215,10 @@ describe("dashboard wiring (no fake data)", () => {
   });
   it("Recharts is only imported by the lazily loaded chart module", () => {
     const lazy = read("../components/dashboard/LazyCharts.tsx");
-    assert.match(lazy, /lazy\(\(\) => loadCharts\(\)/);
+    // Loaded per attempt by a hook (2026-11-26): Retry downloads again. A
+    // module-level React.lazy() would replay a rejected import forever.
+    assert.match(lazy, /loadCharts\(\)\.then\(/);
+    assert.doesNotMatch(lazy, /^const \w+ = lazy\(/m);
     assert.match(lazy, /import\("\.\/charts\/DashboardCharts"\)/);
     assert.doesNotMatch(lazy, /from "recharts"/);
     assert.match(read("../components/dashboard/charts/DashboardCharts.tsx"), /from "recharts"/);

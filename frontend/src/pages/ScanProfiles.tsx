@@ -17,7 +17,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useProject } from "../hooks/useProject";
 import { useResource } from "../hooks/useResource";
 import { ACTIVE_SCAN_MODULES, type ScanModule } from "../services/assets";
-import { canChangeFindings } from "../services/auth";
+import { can } from "../utils/permissions";
 import { listScanProfiles, type ScanProfile } from "../services/scanProfiles";
 import { assetTypeLabel } from "../utils/assets";
 import { formatDateTime } from "../utils/findings";
@@ -35,7 +35,7 @@ interface Props {
 export function ScanProfilesPage({ selectedId, onSelect, onOpenProjects, onJobQueued }: Props) {
   const { user } = useAuth();
   const { projectId } = useProject();
-  const canQueue = canChangeFindings(user); // analyst or admin — same guard as POST /projects/{id}/scan-jobs
+  const canQueue = can(user?.role, "runScans"); // analyst or admin — same guard as POST /projects/{id}/scan-jobs
   const [module, setModule] = useState<ScanModule | "">("");
   const [includeDisabled, setIncludeDisabled] = useState(false);
   const [queueing, setQueueing] = useState(false);

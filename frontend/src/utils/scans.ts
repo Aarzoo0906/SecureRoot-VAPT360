@@ -9,6 +9,7 @@ import type { Asset, AssetType, ScanModule } from "../services/assets";
 import type { JobOutcome, ScanJob, ScanJobStatus } from "../services/scanJobs";
 import type { ScanProfile } from "../services/scanProfiles";
 import type { ScanStatus } from "../types";
+import { can } from "./permissions.ts";
 
 export const moduleLabel: Record<ScanModule, string> = {
   web: "Web Security", api: "API Security", mobile: "Mobile Security", network: "Network Security",
@@ -36,7 +37,7 @@ export const isTerminal = (status: ScanJobStatus): boolean => TERMINAL_STATUSES.
  * the worker honours (final sprint Day 1). Not twice, never when finished. */
 export const canCancel = (job: ScanJob, user: { id: string; role: string } | null): boolean =>
   (job.status === "queued" || (job.status === "running" && !job.cancel_requested_at)) &&
-  user !== null && (user.role === "admin" || job.requested_by_id === user.id);
+  user !== null && can(user.role, "runScans") && (user.role === "admin" || job.requested_by_id === user.id);
 
 /** Plain-language outcome. A zero-finding success and a failure never read alike. */
 export const outcomeLabel: Record<JobOutcome, string> = {

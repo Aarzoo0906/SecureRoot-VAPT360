@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_admin, require_analyst_or_admin
+from app.api.deps import require_tenant_member, require_admin
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.client import ClientCreate, ClientResponse, ClientUpdate
@@ -33,7 +33,7 @@ def create_client(
 
 @router.get("", response_model=list[ClientResponse])
 def list_clients(
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -46,7 +46,7 @@ def list_clients(
 @router.get("/{client_id}", response_model=ClientResponse)
 def get_client(
     client_id: uuid.UUID,
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
 ):
     visible = access_service.visible_client_ids(db, current_user)
@@ -111,7 +111,7 @@ def create_project(
 @router.get("/{client_id}/projects", response_model=list[ProjectResponse], tags=["projects"])
 def list_client_projects(
     client_id: uuid.UUID,
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),

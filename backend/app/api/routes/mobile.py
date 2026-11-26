@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.api.access import WRITE, ensure_resource
 from app.core import rate_limit
-from app.api.deps import require_admin, require_analyst_or_admin
+from app.api.deps import require_tenant_member, require_admin, require_analyst_or_admin
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.asset import Asset
@@ -85,7 +85,7 @@ async def upload_artifact(
 
 
 @asset_router.get("/{asset_id}/mobile-artifacts", response_model=list[MobileArtifactResponse])
-def list_artifacts(asset_id: uuid.UUID, current_user: User = Depends(require_analyst_or_admin), db: Session = Depends(get_db)):
+def list_artifacts(asset_id: uuid.UUID, current_user: User = Depends(require_tenant_member), db: Session = Depends(get_db)):
     ensure_resource(db, current_user, Asset, asset_id, not_found="Asset not found")
     try:
         return mobile_artifact_service.list_artifacts(db, asset_id)
@@ -94,7 +94,7 @@ def list_artifacts(asset_id: uuid.UUID, current_user: User = Depends(require_ana
 
 
 @router.get("/{artifact_id}", response_model=MobileArtifactResponse)
-def get_artifact(artifact_id: uuid.UUID, current_user: User = Depends(require_analyst_or_admin), db: Session = Depends(get_db)):
+def get_artifact(artifact_id: uuid.UUID, current_user: User = Depends(require_tenant_member), db: Session = Depends(get_db)):
     return ensure_resource(db, current_user, MobileArtifact, artifact_id, not_found="Artifact not found")
 
 

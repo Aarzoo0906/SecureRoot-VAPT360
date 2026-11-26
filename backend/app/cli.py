@@ -1,11 +1,14 @@
 """Operational commands. Run from backend/ with the venv active:
 
-    python -m app.cli create-admin --email admin@example.com --full-name "Site Admin" [--organization slug]
+    python -m app.cli create-admin --email admin@example.com --full-name "Site Admin" --organization <slug>
     python -m app.cli create-super-admin --email ops@example.com --full-name "Platform Operator"
 
-create-admin provisions an ORGANISATION admin (default organisation unless
---organization is given). create-super-admin provisions a platform operator,
-who belongs to no organisation and cannot see tenant assessment data.
+create-admin provisions an ORGANISATION admin in the organisation named by
+--organization (required; there is no default organisation since 2026-11-26).
+The normal way to onboard a client is the Super Admin console: create the
+organisation, then invite its first Organisation Admin. create-super-admin
+provisions a platform operator, who belongs to no organisation and cannot see
+tenant assessment data. Both are audited as `user.created` (created_via=cli).
 
 The password is prompted (never taken from argv, so it does not land in shell
 history), or read from stdin with --password-stdin for automation.
@@ -33,8 +36,10 @@ def _read_password(from_stdin: bool) -> str:
 
 
 def _organization_id(db, slug: str | None):
+    """The organisation for an organisation account. Required: there is no
+    fallback to the internal SecureRoot organisation (2026-11-26)."""
     if slug is None:
-        return None   # register_user falls back to the default organisation
+        return None   # only valid for a super admin (no organisation)
     from sqlalchemy import select
     from app.models.organization import Organization
     org_id = db.scalar(select(Organization.id).where(Organization.slug == slug))
@@ -62,6 +67,7 @@ def create_admin(args: argparse.Namespace) -> int:
                 password=data.password,
                 role=args.role,
                 organization_id=_organization_id(db, getattr(args, "organization", None)),
+                created_via="cli",
             )
         except auth_service.EmailAlreadyRegistered:
             print("An account with this email already exists.", file=sys.stderr)
@@ -133,7 +139,8 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Read the password from the first line of stdin instead of prompting",
     )
-    p.add_argument("--organization", help="Organisation slug (default: the seeded default organisation)")
+    p.add_argument("--organization", required=True,
+                   help="Slug of the organisation the administrator belongs to (required; no default)")
     p.set_defaults(func=create_admin, role=UserRole.ADMIN)
 
     s = sub.add_parser("create-super-admin", help="Provision a platform super admin (no organisation)")

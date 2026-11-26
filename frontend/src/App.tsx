@@ -40,6 +40,7 @@ const OrganizationUsersPage = lazy(() => import("./pages/OrganizationUsers").the
 const AuditActivityPage = lazy(() => import("./pages/AuditActivity").then((m) => ({ default: m.AuditActivityPage })));
 const PlatformOverviewPage = lazy(() => import("./pages/PlatformOverview").then((m) => ({ default: m.PlatformOverviewPage })));
 const PlatformOrganizationsPage = lazy(() => import("./pages/PlatformOrganizations").then((m) => ({ default: m.PlatformOrganizationsPage })));
+const PlatformAuditPage = lazy(() => import("./pages/PlatformAudit").then((m) => ({ default: m.PlatformAuditPage })));
 const SystemHealthPage = lazy(() => import("./pages/SystemHealth").then((m) => ({ default: m.SystemHealthPage })));
 
 /** Full-screen fallback for lazily loaded public pages. */
@@ -221,9 +222,13 @@ function Shell() {
         ) : currentPage === "audit-activity" ? (
           <AuditActivityPage />
         ) : currentPage === "platform-overview" ? (
-          <PlatformOverviewPage onNavigate={navigate} />
+          <PlatformOverviewPage onNavigate={navigate} onOpenOrganization={(id) => navigateTo({ page: "platform-organizations", id })} />
         ) : currentPage === "platform-organizations" ? (
-          <PlatformOrganizationsPage />
+          // `#/platform-organizations/<orgId>` opens that organisation's detail drawer.
+          <PlatformOrganizationsPage selectedId={route.id ?? null}
+                                     onSelect={(id) => navigateTo({ page: "platform-organizations", id: id ?? undefined }, { replace: true })} />
+        ) : currentPage === "platform-audit" ? (
+          <PlatformAuditPage />
         ) : currentPage === "system-health" ? (
           <SystemHealthPage />
         ) : (

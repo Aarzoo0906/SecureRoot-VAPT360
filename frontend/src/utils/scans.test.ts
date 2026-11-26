@@ -22,6 +22,9 @@ describe("status helpers", () => {
     assert.ok(!canCancel(job({ status: "running", cancel_requested_at: "2026-11-17T09:00:00Z" }), { id: "u1", role: "admin" }));
     assert.ok(!canCancel(job({ status: "completed" }), { id: "u1", role: "admin" }));
     assert.ok(!canCancel(job(), null));
+    // Viewers never cancel, even a job recorded under their id (they cannot queue one; the server refuses).
+    assert.ok(!canCancel(job(), { id: "u1", role: "viewer" }));
+    assert.ok(!canCancel(job(), { id: "u1", role: "super_admin" }));
   });
 });
 

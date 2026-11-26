@@ -28,7 +28,7 @@ import { errorMessage, useResource } from "../hooks/useResource";
 import { useToast } from "../hooks/useToast";
 import { ApiError } from "../services/api";
 import { MAX_ASSET_PAGE, getAssetAuthorizationStatus, listProjectAssets, type Asset } from "../services/assets";
-import { canChangeFindings } from "../services/auth";
+import { can } from "../utils/permissions";
 import { listAuditEvents } from "../services/auditEvents";
 import { listFindings } from "../services/findings";
 import { deleteMobileArtifact, listMobileArtifacts, uploadMobileArtifact, type MobileArtifact } from "../services/mobile";
@@ -51,8 +51,9 @@ interface Props {
 export function MobileAssessmentPage({ selectedJobId, onSelectJob, onOpenProjects, onOpenAsset, onOpenAuthorization, onOpenFinding }: Props) {
   const { user } = useAuth();
   const toast = useToast();
-  const canSubmit = canChangeFindings(user);   // analyst or admin, as the backend
+  const canSubmit = can(user?.role, "uploadArtifacts") && can(user?.role, "runScans");   // analyst or admin, as the backend
   const isAdmin = user?.role === "admin";
+  const canDeleteArtifact = can(user?.role, "manageAssets");   // admin: DELETE /mobile-artifacts/{id}
   const { projectId, project } = useProject();
   const [assetId, setAssetId] = useState<string | null>(null);
   const [artifactId, setArtifactId] = useState<string | null>(null);
@@ -220,7 +221,7 @@ export function MobileAssessmentPage({ selectedJobId, onSelectJob, onOpenProject
                           <span className="block truncate font-mono text-[11px] text-text-dim">{formatBytes(a.size_bytes)} · {a.entry_count} entries · SHA-256 {a.sha256.slice(0, 16)}… · {formatDateTime(a.created_at)}</span>
                         </span>
                       </label>
-                      {isAdmin && <Button size="sm" variant="ghost" aria-label={`Delete ${a.file_name}`} onClick={() => setDeleting(a)} icon={<Trash2 className="h-3.5 w-3.5 text-red-300" aria-hidden="true" />} />}
+                      {canDeleteArtifact && <Button size="sm" variant="ghost" aria-label={`Delete ${a.file_name}`} onClick={() => setDeleting(a)} icon={<Trash2 className="h-3.5 w-3.5 text-red-300" aria-hidden="true" />} />}
                     </li>
                   ))}
                 </ul>

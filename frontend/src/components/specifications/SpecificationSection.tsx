@@ -11,7 +11,7 @@ import { useResource } from "../../hooks/useResource";
 import { useToast } from "../../hooks/useToast";
 import { ApiError } from "../../services/api";
 import type { Asset } from "../../services/assets";
-import { canChangeFindings, canManageClients } from "../../services/auth";
+import { can } from "../../utils/permissions";
 import { archiveSpecification, getSpecificationInventory, listSpecifications, type Specification } from "../../services/specifications";
 import { formatDateTime } from "../../utils/findings";
 import { comparisonLabel, specErrorMessage } from "../../utils/specifications";
@@ -29,8 +29,8 @@ const PAGE = 25;
 export function SpecificationSection({ asset }: { asset: Asset }) {
   const { user } = useAuth();
   const toast = useToast();
-  const canImport = canChangeFindings(user);     // analyst or admin — the guard of POST /assets/{id}/specifications
-  const canArchive = canManageClients(user);     // admin — the guard of POST /specifications/{id}/archive
+  const canImport = can(user?.role, "uploadArtifacts");     // analyst or admin — the guard of POST /assets/{id}/specifications
+  const canArchive = can(user?.role, "manageAssets");     // admin — the guard of POST /specifications/{id}/archive
   const [version, setVersion] = useState(0);
   const [showArchived, setShowArchived] = useState(false);
   const [importing, setImporting] = useState(false);

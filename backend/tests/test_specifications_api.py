@@ -133,14 +133,16 @@ def test_document_is_stored_redacted_and_inventory_is_paginated(client, db, proj
 
 
 # ------------------------------------------------------------------ roles and isolation
-def test_viewer_is_denied_everywhere(client, db, project_a, viewer_headers, analyst_headers):
+def test_viewer_reads_specifications_but_cannot_write(client, db, project_a, viewer_headers, analyst_headers):
+    """Task 4 (2026-11-25): a viewer member reads; every write is refused."""
     asset = api_asset(db, project_a)
     sid = client.post(f"/api/v1/assets/{asset.id}/specifications", json=body(acknowledged=True), headers=analyst_headers).json()["id"]
-    for method, path in (("post", f"/api/v1/assets/{asset.id}/specifications/validate"), ("post", f"/api/v1/assets/{asset.id}/specifications"),
-                         ("get", f"/api/v1/assets/{asset.id}/specifications"), ("get", f"/api/v1/specifications/{sid}"),
-                         ("get", f"/api/v1/specifications/{sid}/document"), ("get", f"/api/v1/specifications/{sid}/inventory")):
-        r = client.post(path, json=body(acknowledged=True), headers=viewer_headers) if method == "post" else client.get(path, headers=viewer_headers)
-        assert r.status_code == 403, (method, path, r.status_code)
+    for path in (f"/api/v1/assets/{asset.id}/specifications", f"/api/v1/specifications/{sid}",
+                 f"/api/v1/specifications/{sid}/document", f"/api/v1/specifications/{sid}/inventory"):
+        assert client.get(path, headers=viewer_headers).status_code == 200, path
+    for path in (f"/api/v1/assets/{asset.id}/specifications/validate", f"/api/v1/assets/{asset.id}/specifications"):
+        r = client.post(path, json=body(acknowledged=True), headers=viewer_headers)
+        assert r.status_code == 403, (path, r.status_code)
     assert client.post(f"/api/v1/specifications/{sid}/archive", json={"reason": "cleanup"}, headers=viewer_headers).status_code == 403
     assert client.post(f"/api/v1/assets/{asset.id}/specifications/validate", json=body()).status_code == 401
 

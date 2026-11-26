@@ -49,9 +49,9 @@ class Settings(BaseSettings):
     jwt_secret_key: str | None = Field(default=None, repr=False, exclude=True)
     jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
     access_token_expire_minutes: int = Field(default=15, ge=1, le=24 * 60)
-    # Secure default: self-registration is off. Set ALLOW_PUBLIC_REGISTRATION=true
-    # explicitly to let people create analyst accounts; admins come from the CLI.
-    allow_public_registration: bool = False
+    # Public self-registration was removed on 2026-11-26 (invitation-only
+    # onboarding). A leftover ALLOW_PUBLIC_REGISTRATION entry in an .env file
+    # is ignored (extra="ignore") and can never re-open registration.
 
     # --- Scan queue -------------------------------------------------------
     # "database": scan_jobs table + FOR UPDATE SKIP LOCKED claims (no broker).

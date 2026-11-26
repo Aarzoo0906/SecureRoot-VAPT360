@@ -19,39 +19,37 @@ USERS = "/api/v1/users"
 NEW_USER = {"email": "New.Person@Example.com", "full_name": "New Person", "password": STRONG_PASSWORD}
 
 
-# 1. Successful registration -------------------------------------------------
-def test_register_creates_analyst_with_normalised_email(client, db, registration_enabled):
+# 1-2. Self-registration is closed (invitation-only, 2026-11-26) --------------
+def test_register_never_creates_an_account(client, db):
     response = client.post(REGISTER, json=NEW_USER)
-    assert response.status_code == 201, response.text
-    body = response.json()
-    assert body["email"] == "new.person@example.com"
-    assert body["role"] == "analyst"
-    assert body["is_active"] is True
-    assert "password_hash" not in body and "password" not in body
-
-    stored = db.scalar(select(User).where(User.email == "new.person@example.com"))
-    assert stored is not None
-    assert stored.password_hash != STRONG_PASSWORD
-    assert stored.password_hash.startswith("$argon2id$")
+    assert response.status_code == 403
+    assert "invitation" in response.json()["detail"].lower()
+    assert db.scalar(select(User).where(User.email == "new.person@example.com")) is None
 
 
-def test_register_rejects_role_field(client, registration_enabled):
+def test_register_rejects_role_field(client):
     response = client.post(REGISTER, json={**NEW_USER, "role": "admin"})
     assert response.status_code == 422
 
 
-def test_register_rejects_weak_password(client, registration_enabled):
+def test_register_rejects_weak_password(client):
     response = client.post(REGISTER, json={**NEW_USER, "password": "short"})
     assert response.status_code == 422
 
 
-# 2. Duplicate e-mail --------------------------------------------------------
-def test_register_duplicate_email_conflict(client, analyst, registration_enabled):
-    response = client.post(
-        REGISTER, json={**NEW_USER, "email": analyst.email.upper()}
-    )
-    assert response.status_code == 409
-    assert "already exists" in response.json()["detail"]
+def test_register_does_not_reveal_existing_accounts(client, analyst):
+    known = client.post(REGISTER, json={**NEW_USER, "email": analyst.email.upper()})
+    unknown = client.post(REGISTER, json=NEW_USER)
+    assert known.status_code == unknown.status_code == 403
+    assert known.json() == unknown.json()
+
+
+def test_old_registration_setting_cannot_reopen_registration(client, db, monkeypatch):
+    from app.core.config import Settings
+    monkeypatch.setenv("ALLOW_PUBLIC_REGISTRATION", "true")
+    assert "allow_public_registration" not in Settings.model_fields
+    assert client.get("/api/v1/auth/registration").json() == {"enabled": False}
+    assert client.post(REGISTER, json=NEW_USER).status_code == 403
 
 
 # 3. Successful login --------------------------------------------------------
@@ -165,9 +163,8 @@ def test_analyst_forbidden_from_admin_endpoint(client, analyst_headers):
 
 
 # 14. Hash never leaks -------------------------------------------------------
-def test_password_hash_never_in_responses(client, admin, analyst, admin_headers, analyst_headers, registration_enabled):
+def test_password_hash_never_in_responses(client, admin, analyst, admin_headers, analyst_headers):
     responses = [
-        client.post(REGISTER, json=NEW_USER),
         client.get(ME, headers=analyst_headers),
         client.get(USERS_ME, headers=admin_headers),
         client.get(USERS, headers=admin_headers),
@@ -188,25 +185,41 @@ def test_hashing_roundtrip_and_salting():
 
 
 # Secure defaults (pre-commit hardening) -------------------------------------
-def test_registration_is_disabled_by_default():
-    from app.core.config import Settings
-    assert Settings.model_fields["allow_public_registration"].default is False
-
-
-def test_registration_rejected_when_disabled(client, db, registration_disabled):
-    response = client.post(REGISTER, json=NEW_USER)
-    assert response.status_code == 403
-    assert response.json()["detail"] == "Public registration is disabled"
-    assert db.scalar(select(User).where(User.email == "new.person@example.com")) is None
-
-
-def test_admin_bootstrap_works_with_registration_disabled(db, registration_disabled):
+def test_admin_bootstrap_needs_an_explicit_organisation_and_is_audited(db):
+    from app.models.audit_event import AuditEvent
     from app.models.enums import UserRole
     from app.services import auth_service
-    admin = auth_service.register_user(
-        db, email="bootstrap@example.com", full_name="Boot Strap", password=STRONG_PASSWORD, role=UserRole.ADMIN
-    )
-    assert admin.role is UserRole.ADMIN and admin.is_active
+    with pytest.raises(auth_service.OrganizationRequired):
+        auth_service.register_user(db, email="nofallback@example.com", full_name="No Fallback",
+                                   password=STRONG_PASSWORD, role=UserRole.ADMIN)
+    assert db.scalar(select(User).where(User.email == "nofallback@example.com")) is None
+    org = auth_service.default_organization_id(db)
+    admin = auth_service.register_user(db, organization_id=org, email="bootstrap@example.com", full_name="Boot Strap",
+                                       password=STRONG_PASSWORD, role=UserRole.ADMIN, created_via="cli")
+    assert admin.role is UserRole.ADMIN and admin.is_active and admin.organization_id == org
+    event = db.scalar(select(AuditEvent).where(AuditEvent.event_type == "user.created",
+                                               AuditEvent.metadata_["user_id"].astext == str(admin.id)))
+    assert event is not None and event.organization_id == org
+    assert event.metadata_["created_via"] == "cli" and event.metadata_["role"] == "admin"
+    assert STRONG_PASSWORD not in str(event.metadata_) and "argon2" not in str(event.metadata_)
+
+
+def test_super_admin_creation_is_a_platform_audit_event(db):
+    from app.models.audit_event import AuditEvent
+    from app.models.enums import UserRole
+    from app.services import auth_service
+    sa = auth_service.register_user(db, email="ops2@example.com", full_name="Ops", password=STRONG_PASSWORD,
+                                    role=UserRole.SUPER_ADMIN, created_via="cli")
+    assert sa.organization_id is None
+    event = db.scalar(select(AuditEvent).where(AuditEvent.event_type == "user.created",
+                                               AuditEvent.metadata_["user_id"].astext == str(sa.id)))
+    assert event is not None and event.organization_id is None and event.metadata_["role"] == "super_admin"
+
+
+def test_cli_create_admin_requires_an_organisation(monkeypatch):
+    from app import cli
+    with pytest.raises(SystemExit):
+        cli.main(["create-admin", "--email", "x@example.com", "--full-name", "X"])
 
 
 def test_cors_preflight_allows_patch(client):
@@ -244,4 +257,4 @@ def test_settings_load_without_jwt_secret_for_worker(monkeypatch):
     from app.core.config import Settings
     monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
     s = Settings(_env_file=None, database_url="postgresql://u:p@h/db")
-    assert s.jwt_secret_key is None and s.allow_public_registration is False
+    assert s.jwt_secret_key is None and not hasattr(s, "allow_public_registration")

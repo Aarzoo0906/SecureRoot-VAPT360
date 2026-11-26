@@ -237,14 +237,34 @@ def test_audit_metadata_and_detail_are_redacted(db, project_a):
 # Permission boundaries (viewer / analyst)
 # ==========================================================================
 @pytest.mark.parametrize("method,path", [
-    ("GET", "/projects/{project}/scan-jobs"), ("POST", "/projects/{project}/reports/preview"),
-    ("POST", "/projects/{project}/reports/pdf"), ("GET", "/projects/{project}"), ("GET", "/projects/{project}/assets"),
-    ("GET", "/projects/{project}/authorizations"), ("GET", "/audit-events"), ("GET", "/users"),
-    ("POST", "/clients"), ("GET", "/scan-profiles"),
+    ("POST", "/projects/{project}/reports/preview"), ("POST", "/projects/{project}/reports/pdf"),
+    ("GET", "/audit-events"), ("GET", "/users"), ("POST", "/clients"),
+    # Task 4 (2026-11-25): write routes stay refused for viewers
+    ("PATCH", "/projects/{project}"), ("DELETE", "/projects/{project}"), ("POST", "/projects/{project}/assets"),
+    ("POST", "/projects/{project}/authorizations"), ("POST", "/projects/{project}/scan-jobs"),
+    ("POST", "/projects/{project}/members"), ("POST", "/findings/bulk-status"),
+    ("GET", "/organization/users"), ("GET", "/organization/invitations"), ("GET", "/platform/users"),
 ])
 def test_viewer_boundaries(client, project_a, viewer_headers, method, path):
     r = client.request(method, API + path.format(project=project_a.id), json={}, headers=viewer_headers)
     assert r.status_code == 403, (method, path, r.status_code)
+
+
+@pytest.mark.parametrize("path", [
+    "/projects/{project}/scan-jobs", "/projects/{project}", "/projects/{project}/assets",
+    "/projects/{project}/authorizations", "/scan-profiles",
+])
+def test_viewer_member_reads_project_data(client, project_a, viewer_headers, admin_headers, path):
+    """Task 4 (2026-11-25): read access for a viewer MEMBER of the project; a
+    project of the same organisation the viewer is NOT assigned to stays
+    invisible (404). (The shared fixture viewer is a member of both fixture
+    projects, so the unassigned project is created here through the API.)"""
+    assert client.get(API + path.format(project=project_a.id), headers=viewer_headers).status_code == 200, path
+    if "{project}" in path:
+        other = client.post(f"{API}/clients/{project_a.client_id}/projects", json={"name": "Unassigned project"},
+                            headers=admin_headers)
+        assert other.status_code == 201, other.text
+        assert client.get(API + path.format(project=other.json()["id"]), headers=viewer_headers).status_code == 404, path
 
 
 @pytest.mark.parametrize("method,path,body", [

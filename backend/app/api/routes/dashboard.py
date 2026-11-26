@@ -3,8 +3,8 @@
 Every endpoint is limited to the projects the caller may see INSIDE their own
 organisation (access_service), and optionally to ONE project (`project_id`,
 404 if not visible). Filters where meaningful: `date_from` / `date_to`,
-`module` (assessment category), `severity`. Viewers keep the Day 28 gate on
-operational figures (assets, scans): those fields are null for them.
+`module` (assessment category), `severity`. Since Task 4 (2026-11-25)
+viewers also see the operational figures (assets, scans) of their projects.
 
 No finding text beyond titles/CWE of grouped vulnerabilities, no evidence.
 
@@ -56,7 +56,8 @@ class Filters:
         self.start = datetime.combine(date_from, time.min, tzinfo=UTC) if date_from else None
         self.end = datetime.combine(date_to, time.max, tzinfo=UTC) if date_to else None
         self.module, self.severity = module, severity
-        self.operational = user.role in (UserRole.ADMIN, UserRole.ANALYST)
+        # Task 4 (2026-11-25): viewers read assets and scans of their assigned projects too.
+        self.operational = user.role in (UserRole.ADMIN, UserRole.ANALYST, UserRole.VIEWER)
 
     def scanners(self) -> list[str] | None:
         if self.module is None:

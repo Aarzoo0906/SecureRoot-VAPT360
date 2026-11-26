@@ -218,8 +218,9 @@ def test_unauthenticated_and_viewer(client, project_a, approved_asset, network_p
     assert client.post(project_jobs(project_a.id), json=body(approved_asset, network_profile)).status_code == 401
     assert client.get(project_jobs(project_a.id)).status_code == 401
     assert client.post(project_jobs(project_a.id), json=body(approved_asset, network_profile), headers=viewer_headers).status_code == 403
-    assert client.get(project_jobs(project_a.id), headers=viewer_headers).status_code == 403
-    assert client.get(PROFILES, headers=viewer_headers).status_code == 403
+    # Task 4 (2026-11-25): a viewer member reads jobs and the profile catalogue
+    assert client.get(project_jobs(project_a.id), headers=viewer_headers).status_code == 200
+    assert client.get(PROFILES, headers=viewer_headers).status_code == 200
 
 
 def test_analyst_project_access_rules(client, db, project_a, project_b, approved_asset, network_profile, analyst, analyst_headers, admin_headers):

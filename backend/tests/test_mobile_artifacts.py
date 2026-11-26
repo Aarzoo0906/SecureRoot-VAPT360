@@ -160,7 +160,7 @@ def test_non_member_gets_404(client, db, mobile_asset):
     from app.services import auth_service
     from tests.conftest import STRONG_PASSWORD
     # Created after the project, so (as in production) not a member of it.
-    outsider = auth_service.register_user(db, email="outsider@mobile.example", full_name="Outsider", password=STRONG_PASSWORD)
+    outsider = auth_service.register_user(db, organization_id=auth_service.default_organization_id(db), email="outsider@mobile.example", full_name="Outsider", password=STRONG_PASSWORD)
     token = client.post(f"{API}/auth/login", json={"email": outsider.email, "password": STRONG_PASSWORD}).json()["access_token"]
     h = {"Authorization": f"Bearer {token}"}
     assert upload(client, mobile_asset, build_apk(), h).status_code == 404

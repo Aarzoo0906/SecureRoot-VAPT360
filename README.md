@@ -1,222 +1,135 @@
 # SecureRoot VAPT360
 
-### Integrated Vulnerability Assessment and Penetration Testing Management Platform
+### Multi-tenant vulnerability assessment and penetration testing management platform
 
-SecureRoot VAPT360 is a centralized security assessment platform designed to integrate multiple open-source security scanning tools into a unified environment.
+SecureRoot VAPT360 manages authorised security assessments for several
+customer organisations from one platform. It covers:
 
-The platform enables security analysts to manage clients, projects, assets, scan activities, vulnerability findings, evidence and security assessment reports from a single dashboard.
+* clients, projects and assets;
+* written authorisations and approved scopes;
+* scan jobs run by an isolated background worker;
+* de-duplicated findings with an analyst workflow;
+* PDF reports;
+* an append-only audit log.
 
-## Project Objectives
+Every record belongs to one organisation, and PostgreSQL row-level security
+enforces that boundary underneath the API.
 
-* Centralize multiple security assessment tools.
-* Automate authorized security scanning workflows.
-* Maintain unified vulnerability findings.
-* Provide centralized evidence and scan history.
-* Generate structured security assessment reports.
-* Improve visibility into organizational security posture.
+**Status:** Phase 1 (build and acceptance). Repository Alembic head `f1b3d5e7a9c2`; the development
+database is at the same revision (applied 2026-11-26 after a verified backup; see
+[docs/known-limitations.md](docs/known-limitations.md), D4).
+Phase 2, production deployment and release, has not started. Open items are in
+[docs/known-limitations.md](docs/known-limitations.md).
 
-## Technology Stack
+## Assessment categories
 
-| Component                 | Technology              |
-| ------------------------- | ----------------------- |
-| Frontend                  | React, Vite, TypeScript |
-| Styling                   | Tailwind CSS            |
-| Backend                   | Python, FastAPI         |
-| Validation                | Pydantic                |
-| ORM                       | SQLAlchemy              |
-| Database                  | PostgreSQL              |
-| Migrations                | Alembic                 |
-| Background Jobs           | PostgreSQL-backed queue (`scan_jobs` table, `FOR UPDATE SKIP LOCKED`); Redis/RQ reserved for later |
-| Containerization          | Docker Compose          |
-| Reporting                 | Jinja2, WeasyPrint      |
-| AI Integration (Optional) | Anthropic Claude API    |
+| Category | Scanners | Notes |
+| --- | --- | --- |
+| Web | OWASP ZAP passive baseline | Passive only |
+| API | Nuclei (vetted templates), OpenAPI static checks | The OpenAPI checks are static analysis of an imported specification, not live API penetration testing |
+| Mobile | MobSF static analysis | Android APKs |
+| Network | Nmap TCP inventory; Greenbone results **import only** | VAPT360 never runs Greenbone scans |
 
-## Quick Start (Local Development)
+Public and private cloud assessment were removed in Phase 1. Historical rows
+that use the retired values still load.
 
-> **Current state (Phase 1, 2026-11-23).** See
-> [docs/phase1-completion-report.md](docs/phase1-completion-report.md) for the
-> evidence behind every item and its status label.
->
-> * **Four assessment categories only:** Web, API, Mobile and Network
->   (Greenbone results import is part of Network). Public and private cloud
->   modules were removed; historical cloud rows still load read-only.
-> * **Multi-tenant organisations** with four roles: Super Admin (platform
->   operator, no tenant data access), Organisation Admin, Security Analyst and
->   Viewer. Every route is organisation-scoped (out-of-organisation resources
->   return 404) and PostgreSQL row-level security policies back this up once
->   `DB_SESSION_ROLE` is configured. See [docs/multi-tenancy.md](docs/multi-tenancy.md).
-> * **Identity lifecycle:** invitations (SMTP or a development link), password
->   reset, refresh tokens in an httpOnly cookie with rotation and reuse
->   detection, logout with access-token revocation, user activation and
->   deactivation.
-> * **Persisted reports** with history, download by id, retention and
->   organisation branding; organisation-aware dashboard APIs; bulk finding
->   triage; an append-only audit log enforced by database triggers.
-> * Self-registration is off by default; create the first accounts with the
->   CLI (see [backend/README.md](backend/README.md)).
+Scans only run against assets inside an active, approved authorisation scope.
+The worker reaches targets only through an egress proxy. Details are in
+[docs/scanners-and-worker.md](docs/scanners-and-worker.md).
 
-All commands below are for **Windows PowerShell**.
+## Accounts and roles
 
-### 1. Prerequisites
+| Account role | Scope |
+| --- | --- |
+| Super Admin | The platform operator. Manages organisations. Has **no** access to tenant data. |
+| Organisation Admin | Everything inside one organisation |
+| Security Analyst | Assessment and finding work in the projects they are a member of |
+| Viewer | Read-only access to everything in the projects they are a member of; no write actions |
 
-* Git
-* Python 3.12+
-* Node.js 22+ (with npm)
-* Docker Desktop (Docker Engine + Docker Compose v2)
+Administrators invite users from the website. The only command-line step is
+creating the first Super Admin. See
+[docs/user-administration.md](docs/user-administration.md) and
+[docs/multi-tenancy.md](docs/multi-tenancy.md).
 
-### 2. Repository setup
+## Technology stack
+
+| Layer | Technology (versions in [docs/architecture.md](docs/architecture.md)) |
+| --- | --- |
+| Frontend | React 19, Vite 8, TypeScript, Tailwind CSS v4, lucide-react, Recharts (charts loaded only when the dashboard opens), custom hash routing |
+| Backend | Python 3.12, FastAPI, Pydantic, SQLAlchemy 2, Alembic |
+| Database | PostgreSQL 16 with row-level security and restricted database roles |
+| Auth | Argon2id password hashing; HS256 JWT access tokens; httpOnly refresh-cookie sessions |
+| Jobs | PostgreSQL-backed queue (`scan_jobs`, `FOR UPDATE SKIP LOCKED`) with leases and heartbeats |
+| Reports | Jinja2 + WeasyPrint PDFs, stored with history and retention |
+| Infrastructure | Docker Compose: PostgreSQL, worker, ZAP, MobSF, egress proxy, isolated lab |
+
+## Quick start (local development, Windows PowerShell)
+
+Full instructions and troubleshooting are in
+[docs/development-setup.md](docs/development-setup.md).
 
 ```powershell
 git clone https://github.com/Aarzoo0906/SecureRoot-VAPT360.git
 cd SecureRoot-VAPT360
-```
-
-### 3. Create the local environment files
-
-```powershell
 Copy-Item .env.example .env
 Copy-Item backend\.env.example backend\.env
 Copy-Item frontend\.env.example frontend\.env
-```
+# Edit .env and backend\.env: set your own database password and JWT secret.
+# All .env files are git-ignored; never commit real values.
 
-Edit `.env` and set a password of your own for `POSTGRES_PASSWORD`, then put the
-same user, password and port into `DATABASE_URL` in `backend\.env`. All `.env`
-files are git-ignored; never commit real credentials.
+docker compose up -d postgres          # PostgreSQL only, bound to 127.0.0.1
 
-### 4. Start PostgreSQL
-
-```powershell
-docker compose up -d
-docker compose ps          # wait until postgres shows "healthy"
-```
-
-Data persists in the named volume `vapt360_postgres_data`. The host port is
-`POSTGRES_PORT` from `.env` (default 5432). If startup fails with
-"port is already allocated", another service owns 5432 on your machine: set
-`POSTGRES_PORT=5433` (or any free port) in `.env` and run `docker compose up -d`
-again. Use the same port in `backend\.env` `DATABASE_URL`.
-
-### 5. Install the backend and run database migrations
-
-```powershell
 cd backend
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-alembic upgrade head       # create / update the schema in PostgreSQL
-alembic current            # should print the latest revision with "(head)"
-```
+alembic upgrade head
+python -m app.cli create-super-admin --email <you@example.com> --full-name "<Your Name>"
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 
-Then start the API:
-
-```powershell
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
-
-`GET /health/db` confirms the API can reach PostgreSQL. Schema changes are
-applied only through Alembic; see [backend/README.md](backend/README.md) for
-the database architecture, model reference and migration workflow.
-
-### 6. Start the React frontend
-
-Open a second terminal:
-
-```powershell
+# second terminal
 cd frontend
 npm install
-npm run dev
+npm run dev -- --host 127.0.0.1
 ```
 
-### 7. Access the dashboard
+* Open the app at <http://127.0.0.1:5173>. Use `127.0.0.1`, not `localhost`: the
+  refresh cookie is `SameSite=Strict`, so with `localhost` a page reload signs you out.
+* API reference: <http://127.0.0.1:8000/docs> (Swagger) and `/redoc`.
+* Health checks: `/health` and `/health/db`.
+* Stop the dev servers with Ctrl+C. Stop PostgreSQL with
+  `docker compose stop postgres`, which keeps the data.
+* Do **not** run `docker compose down -v`: it deletes the database volume.
+* The scanner stack (worker, ZAP, MobSF, egress proxy, lab) uses Compose profiles.
+  Start it only as described in [docs/scanners-and-worker.md](docs/scanners-and-worker.md).
 
-Open <http://localhost:5173>. The topbar indicator shows the live result of
-`GET /health`; it reads "API unreachable" if the backend is not running.
+## Documentation
 
-### 8. API documentation
+The full index is [docs/README.md](docs/README.md).
 
-* Swagger UI: <http://127.0.0.1:8000/docs>
-* ReDoc: <http://127.0.0.1:8000/redoc>
-* Health check: <http://127.0.0.1:8000/health>
+| Topic | Document |
+| --- | --- |
+| Architecture and stack | [docs/architecture.md](docs/architecture.md) |
+| Development setup | [docs/development-setup.md](docs/development-setup.md) |
+| Multi-tenancy and RLS | [docs/multi-tenancy.md](docs/multi-tenancy.md) |
+| Administrator guide | [docs/user-administration.md](docs/user-administration.md) |
+| Security | [docs/security.md](docs/security.md) |
+| Vulnerability management | [docs/vulnerability-management.md](docs/vulnerability-management.md) |
+| Scanners and worker | [docs/scanners-and-worker.md](docs/scanners-and-worker.md) |
+| API overview | [docs/api-overview.md](docs/api-overview.md) |
+| Testing | [docs/testing.md](docs/testing.md) |
+| Known limitations | [docs/known-limitations.md](docs/known-limitations.md) |
+| Phase 1 report | [docs/phase1-completion-report.md](docs/phase1-completion-report.md) |
+| Backend reference | [backend/README.md](backend/README.md) |
 
-### 9. Stop services
+## Project phases
 
-```powershell
-# stop the dev servers with Ctrl+C in their terminals, then:
-docker compose down          # stop PostgreSQL, keep data
-docker compose down -v       # stop PostgreSQL and delete the data volume
-```
+| Phase | Scope | State |
+| --- | --- | --- |
+| Phase 1 | Build and acceptance: four categories, multi-tenancy, RLS, identity lifecycle, reports, dashboard, scanner integration, tests, documentation | Implemented and accepted with documented exceptions ([known-limitations.md](docs/known-limitations.md)) |
+| Phase 2 | Production deployment and release: VPS, TLS, reverse proxy, containerised API and frontend, SMTP, backups, monitoring, release | Not started |
 
-## Security Assessment Modules
+All active scanning must target explicitly authorised assets inside approved
+scopes.
 
-### 1. Web Application Security
-
-* OWASP ZAP baseline scanning.
-* Restricted Nuclei template scanning.
-
-### 2. API Security
-
-* OpenAPI specification import.
-* API endpoint inventory.
-* Approved endpoint baseline checks (Nuclei, allowlisted templates only).
-
-### 3. Mobile Application Security
-
-* MobSF integration.
-* Static APK security analysis.
-
-### 4. Network Security
-
-* Nmap network inventory.
-* Greenbone results integration (report import).
-
-> Public and private cloud assessment were removed from scope in Phase 1.
-
-## Core Platform Features
-
-* Authentication and authorization (organisations, four roles, invitations, password reset, refresh tokens).
-* Client and project management.
-* Asset inventory.
-* Scan authorization and scope management.
-* Background scan execution.
-* Unified vulnerability management.
-* Evidence management.
-* Analyst review and comments.
-* Scan history.
-* PDF security reports.
-
-## Project Architecture
-
-The initial release follows a modular monolithic architecture.
-
-The frontend communicates with the FastAPI backend. Background workers execute scanner integrations independently. Scanner outputs are normalized into a common vulnerability data structure and stored in PostgreSQL.
-
-## Development Roadmap
-
-| Phase    | Focus                                        |
-| -------- | -------------------------------------------- |
-| Phase 1  | Foundation and architecture                  |
-| Phase 2  | Authentication, clients, projects and assets |
-| Phase 3  | Scan orchestration and worker architecture   |
-| Phase 4  | Web and network scanner integrations         |
-| Phase 5  | API security integration                     |
-| Phase 6  | Mobile security integration                  |
-| Phase 7  | Multi-tenancy and identity lifecycle         |
-| Phase 8  | Dashboard, reporting history, audit integrity|
-| Phase 9  | Findings, evidence and reporting             |
-| Phase 10 | Testing, deployment and handover             |
-
-## MVP Scope
-
-Version 0.1.0 focuses on integrating existing open-source tools rather than developing new scanning engines.
-
-Advanced authenticated scanning, complex business-logic testing, dynamic mobile testing, cloud security assessment and high-availability deployment are outside the initial MVP scope.
-
-All active scanning must be performed against explicitly authorized targets and within approved assessment scopes.
-
-## Version
-
-**Current Release:** 0.1.0 (Development)
-
-**Project:** SecureRoot VAPT360
-
-**Organization:** SecureRoot Risk Advisory LLP
+**Version:** 0.1.0 (development) · **Organisation:** SecureRoot Risk Advisory LLP

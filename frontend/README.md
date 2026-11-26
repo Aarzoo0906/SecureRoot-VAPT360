@@ -1,60 +1,66 @@
-# SecureRoot VAPT360 — Frontend
+# SecureRoot VAPT360: frontend
 
-React 19 + Vite + TypeScript + Tailwind CSS v4 frontend for the VAPT360 platform.
+React 19, Vite 8, TypeScript and Tailwind CSS v4 single-page app for the
+VAPT360 API. Code conventions, including the service layer, auth and
+pagination, are in [../docs/frontend-conventions.md](../docs/frontend-conventions.md).
+The system context is in [../docs/architecture.md](../docs/architecture.md).
 
 ## Run locally
 
 ```powershell
-# Backend (from backend/, with the venv activated)
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+# Backend first (from backend/, venv activated): see ../docs/development-setup.md
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 # Frontend (from frontend/)
 npm install
-npm run dev        # http://localhost:5173
+npm run dev -- --host 127.0.0.1    # open http://127.0.0.1:5173
 ```
 
-Optional configuration: copy `.env.example` to `.env` and set `VITE_API_BASE_URL`
-(defaults to `http://127.0.0.1:8000`). Never put secrets in frontend env files;
-anything prefixed `VITE_` is shipped to the browser.
+Open the app at `127.0.0.1`, not `localhost`. The API sets the refresh cookie
+with `SameSite=Strict`, and `localhost:5173` calling `127.0.0.1:8000` counts as
+cross-site. The cookie is then not sent and a page reload signs you out.
+
+Optional configuration: copy `.env.example` to `.env` and set
+`VITE_API_BASE_URL` (default `http://127.0.0.1:8000`). Never put secrets in
+frontend env files: anything prefixed `VITE_` is shipped to the browser.
 
 ## Checks
 
 ```powershell
-npm run build      # tsc -b && vite build
-npm run lint       # eslint .
+npm test                    # node --test "src/**/*.test.ts" (pure-logic unit tests)
+npm run lint                # eslint .
+npx tsc -b --noEmit         # type check
+npm run build               # tsc -b && vite build
+npm run e2e                 # Playwright smoke tests against a MOCKED API (Microsoft Edge)
+npx playwright test -c playwright.live.config.ts   # LIVE tests; needs VAPT360_E2E_CREDS
 ```
+
+Results and the meaning of each suite are in [../docs/testing.md](../docs/testing.md).
 
 ## Structure
 
 ```
 src/
-├── components/
-│   ├── dashboard/   StatCard, SecurityModuleCard, RecentScansTable,
-│   │                SeverityOverview, RecentFindings
-│   ├── layout/      DashboardLayout (shell), Sidebar, Topbar, BackendStatus
-│   ├── navigation/  navigation.ts — single source of truth for sidebar items
-│   └── ui/          Card, Button, StatusBadge, SeverityBadge, DemoNotice
-├── pages/           Dashboard, PlaceholderPage (stub for unimplemented modules)
-├── hooks/           useBackendHealth (polls /health), useNavigation (hash pages)
-├── services/api.ts  Central fetch wrapper; add auth headers here on Day 4
-├── data/demoData.ts SYNTHETIC demo content only — not scanner output
-├── types/           Shared domain types (ScanStatus, Severity, PageKey, ...)
-├── utils/           severity.ts colour map
-└── index.css        Tailwind import + design tokens (@theme)
+├── App.tsx            routing by role; every page except Landing and Login is lazy-loaded
+├── pages/             one file per page: Dashboard, Findings, Projects, Assets,
+│                      ScanJobs, Reports, Organization*, Platform*, auth pages, ...
+├── components/        UI grouped by feature: dashboard (charts load on demand),
+│                      findings, scans, projects, admin, auth, layout, navigation, ui, ...
+├── services/          api.ts (the only fetch layer: in-memory access token,
+│                      single-flight refresh, one 401 retry) plus one module per API area
+├── hooks/             useAuth, useResource, useProject, useNavigation, ...
+├── utils/             pure logic (roles, routes, filters, bulk triage, ...) with *.test.ts beside it
+├── types/             shared domain types
+├── data/demoData.ts   synthetic content for the public landing page and DemoNotice (not scanner output)
+└── index.css          Tailwind import and design tokens (@theme)
+e2e/                   Playwright smoke tests with a mocked API (playwright.config.ts)
+e2e-live/              Playwright tests against the running API (playwright.live.config.ts)
 ```
 
-## Design tokens
+## Notes
 
-Defined in `src/index.css` under `@theme` and used as Tailwind utilities
-(`bg-surface-card`, `text-text-muted`, `border-border`, `bg-critical`, ...).
-
-## Status of Day 2 (30 Oct 2026)
-
-- Application shell, sidebar (collapsible, mobile drawer), topbar.
-- Dashboard with stats, six module cards, scan activity, severity overview, findings.
-- Live backend health indicator in the topbar (loading / connected / error).
-- All dashboard figures are demo data and are labelled as such in the UI.
-- Search, notifications and user menu are disabled placeholders until auth exists.
-- Page switching uses a tiny hash-based hook; React Router replaces it when the
-  project screens arrive (Day 5). Only `useNavigation.ts` and `Sidebar.tsx` change.
-- No scanner integrations, models or auth are implemented (Days 3+).
+* Navigation and page access depend on the account role
+  (`src/utils/roles.ts`, `src/components/navigation/navigation.ts`). Hiding a
+  page is a convenience only; the API enforces every permission.
+* The dashboard shows live data from `/api/v1/dashboard/*`. Charts use Recharts
+  in a separate, lazily loaded chunk.

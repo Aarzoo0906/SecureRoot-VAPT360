@@ -77,9 +77,10 @@ def history(db, project_a, project_b, asset_a, asset_a2, asset_b, network_profil
     return jobs
 
 
-def test_history_requires_analyst_or_admin(client, history, project_a, viewer_headers):
+def test_history_requires_sign_in_and_viewer_members_read_it(client, history, project_a, viewer_headers):
     assert client.get(jobs_url(project_a)).status_code == 401
-    assert client.get(jobs_url(project_a), headers=viewer_headers).status_code == 403
+    # Task 4 (2026-11-25): a viewer MEMBER reads the project's scan history
+    assert client.get(jobs_url(project_a), headers=viewer_headers).status_code == 200
 
 
 def test_history_is_project_scoped_ordered_and_counted(client, history, project_a, project_b, analyst_headers):
@@ -376,7 +377,8 @@ def test_comparison_hides_other_projects_jobs(client, db, pair, project_a, proje
                 compare_url(project_a, target, type("J", (), {"id": uuid.uuid4()}))):
         r = client.get(url, headers=analyst_headers)
         assert r.status_code == 404 and r.json()["detail"] == "Scan job not found"
-    assert client.get(compare_url(project_a, target, base), headers=viewer_headers).status_code == 403
+    # Task 4 (2026-11-25): a viewer MEMBER reads the comparison of their project
+    assert client.get(compare_url(project_a, target, base), headers=viewer_headers).status_code == 200
     assert client.get(compare_url(project_a, target, base)).status_code == 401
 
 

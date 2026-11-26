@@ -25,7 +25,7 @@ import { errorMessage, useResource } from "../hooks/useResource";
 import { useToast } from "../hooks/useToast";
 import { ApiError } from "../services/api";
 import { MAX_ASSET_PAGE, listProjectAssets, type Asset } from "../services/assets";
-import { canChangeFindings } from "../services/auth";
+import { can } from "../utils/permissions";
 import {
   CLASSIFICATIONS, downloadStoredReport, generateReportPdf, listOrganizationReports, listProjectReports, previewReport,
   type Classification, type ReportRecord, type ReportScopePreview,
@@ -58,7 +58,7 @@ const friendly = (error: unknown): string => {
 export function ReportsPage({ onOpenProjects }: Props) {
   const { user } = useAuth();
   const { projectId, project } = useProject();
-  const canGenerate = canChangeFindings(user);
+  const canGenerate = can(user?.role, "generateReports");
   const admin = isOrgAdmin(user?.role);
   // Bumped after a successful generation so the history shows the new report.
   const [historyVersion, setHistoryVersion] = useState(0);

@@ -164,7 +164,7 @@ def test_case_12_existing_checks_still_enforced(client, db, project_a, authoriza
     approve(db, authorization, admin)
     assert decide(db, asset).approved
     assert decide(db, asset, ScanModule.WEB).reason == "asset_type_unsupported"
-    outsider = auth_service.register_user(db, email="outsider@matrix.example", full_name="Outsider", password=STRONG_PASSWORD)
+    outsider = auth_service.register_user(db, organization_id=auth_service.default_organization_id(db), email="outsider@matrix.example", full_name="Outsider", password=STRONG_PASSWORD)
     token = client.post(f"{API}/auth/login", json={"email": outsider.email, "password": STRONG_PASSWORD}).json()["access_token"]
     r = api_refuses(client, project_a, asset, {"Authorization": f"Bearer {token}"})
     assert r.status_code == 404                                              # non-member: invisible project

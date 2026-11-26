@@ -36,7 +36,7 @@ import { useProject } from "../hooks/useProject";
 import { useResource, type LoadState } from "../hooks/useResource";
 import { useToast } from "../hooks/useToast";
 import { ApiError } from "../services/api";
-import { canManageClients } from "../services/auth";
+import { can, isReadOnlyRole } from "../utils/permissions";
 import { MAX_CLIENT_PAGE, listClients } from "../services/clients";
 import {
   PROJECT_STATUSES, deleteProject, getProject, listClientProjects, projectPriorityLabel, projectStatusLabel, projectTypeLabel,
@@ -75,7 +75,7 @@ interface ProjectsPageProps {
 export function ProjectsPage({ selectedId, onSelect, onOpenClient, onOpenAsset, onOpenAuthorizations, onOpenWorkspace }: ProjectsPageProps) {
   const { user } = useAuth();
   const toast = useToast();
-  const canManage = canManageClients(user); // same admin rule as clients (routes/projects.py)
+  const canManage = can(user?.role, "manageProjects"); // admin (routes/projects.py)
   const [clientId, setClientId] = useState("");
   const [status, setStatus] = useState<ProjectStatus | "">("");
   const [query, setQuery] = useState("");
@@ -250,6 +250,10 @@ function ProjectDetailDrawer({ id, version, clientNames, canManage, onClose, onO
   const authorizations = useResource(`project-authorizations:${id}`, (signal) => listProjectAuthorizations(id, { limit: MAX_AUTHORIZATION_PAGE }, signal), { keepPreviousOnReload: true });
   const [recordingAuthorization, setRecordingAuthorization] = useState(false);
   const { projectId, project: current, select } = useProject();
+  const { user } = useAuth();
+  const canManageMembers = can(user?.role, "manageMembers");
+  const canRecordAuthorization = can(user?.role, "manageAuthorizations");
+  const canRegisterAsset = can(user?.role, "manageAssets");
   const toast = useToast();
   const [registering, setRegistering] = useState(false);
   const p = detail.data;
@@ -306,13 +310,13 @@ function ProjectDetailDrawer({ id, version, clientNames, canManage, onClose, onO
               </div>
             ))}
           </dl>
-          {canManage && <ProjectMembersPanel projectId={project.id} projectName={project.name} />}
+          {canManageMembers && <ProjectMembersPanel projectId={project.id} projectName={project.name} />}
           <section aria-labelledby="project-authorizations-title">
             <div className="flex items-center justify-between gap-3">
               <h3 id="project-authorizations-title" className="text-xs font-semibold text-text-main">Authorizations{authorizations.data ? ` (${authorizations.data.length})` : ""}</h3>
               <span className="flex gap-1">
-                <Button size="sm" variant="ghost" onClick={() => onOpenAuthorizations(project.id)} icon={<ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />}>Manage</Button>
-                {canManage && <Button size="sm" variant="secondary" onClick={() => setRecordingAuthorization(true)} icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}>Record authorization</Button>}
+                <Button size="sm" variant="ghost" onClick={() => onOpenAuthorizations(project.id)} icon={<ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />}>{isReadOnlyRole(user?.role) ? "View" : "Manage"}</Button>
+                {canRecordAuthorization && <Button size="sm" variant="secondary" onClick={() => setRecordingAuthorization(true)} icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}>Record authorization</Button>}
               </span>
             </div>
             <p className="mt-1 text-[11px] text-text-dim">
@@ -342,13 +346,13 @@ function ProjectDetailDrawer({ id, version, clientNames, canManage, onClose, onO
           <section aria-labelledby="project-assets-title">
             <div className="flex items-center justify-between gap-3">
               <h3 id="project-assets-title" className="text-xs font-semibold text-text-main">Assets{assets.data ? ` (${assets.data.length})` : ""}</h3>
-              {canManage && <Button size="sm" variant="secondary" onClick={() => setRegistering(true)} icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}>Register asset</Button>}
+              {canRegisterAsset && <Button size="sm" variant="secondary" onClick={() => setRegistering(true)} icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}>Register asset</Button>}
             </div>
             <p className="mt-1 text-[11px] text-text-dim">
               Targets to assess in this project: a domain, IP address, network range, web application, API or mobile app. Each target can be registered once per project; add it to an authorization's scope before scanning.
             </p>
             <ResourceState state={assets.state} onRetry={assets.reload} compact isEmpty={(rows) => rows.length === 0}
-                           empty={<p className="mt-2 text-xs text-text-dim">No assets registered yet.{canManage ? " Use “Register asset” to add the first target." : ""}</p>}>
+                           empty={<p className="mt-2 text-xs text-text-dim">No assets registered yet.{canRegisterAsset ? " Use “Register asset” to add the first target." : ""}</p>}>
               {(rows) => (
                 <ul className="mt-2 divide-y divide-border rounded-lg border border-border" aria-label="Project assets">
                   {rows.map((a) => (

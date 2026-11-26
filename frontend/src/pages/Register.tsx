@@ -101,7 +101,7 @@ export function RegisterPage({ onBack, onSignIn, onRegistered }: RegisterPagePro
         {status.state.kind === "ready" && !status.state.data.enabled && (
           <div role="status" className="space-y-3 text-xs text-text-muted">
             <p className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-amber-200">
-              Self-registration is disabled on this platform. Ask an administrator to create your account.
+              Accounts are created by invitation. Ask your organisation's administrator to invite you, then use the link in the invitation.
             </p>
             <Button variant="secondary" className="w-full justify-center" onClick={onSignIn}>Go to sign in</Button>
           </div>

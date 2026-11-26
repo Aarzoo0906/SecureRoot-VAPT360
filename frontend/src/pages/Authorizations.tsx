@@ -29,7 +29,7 @@ import { useProject } from "../hooks/useProject";
 import { useResource } from "../hooks/useResource";
 import { useToast } from "../hooks/useToast";
 import { MAX_ASSET_PAGE, listProjectAssets } from "../services/assets";
-import { canManageClients } from "../services/auth";
+import { can } from "../utils/permissions";
 import {
   EFFECTIVE_STATUSES, MAX_AUTHORIZATION_PAGE, getAuthorization, listApprovals, listProjectAuthorizations, listScopeEntries,
   type Authorization, type EffectiveStatus, type ScopeApproval,
@@ -47,7 +47,7 @@ interface AuthorizationsPageProps {
 export function AuthorizationsPage({ selectedId, onSelect, onOpenProjects, onOpenAsset }: AuthorizationsPageProps) {
   const { user } = useAuth();
   const toast = useToast();
-  const canManage = canManageClients(user); // admin — same guard as routes/authorizations.py and routes/scope.py
+  const canManage = can(user?.role, "manageAuthorizations"); // admin — same guard as routes/authorizations.py and routes/scope.py
   const { projectId, project } = useProject();
   const [status, setStatus] = useState<EffectiveStatus | "">("");
   const [query, setQuery] = useState("");

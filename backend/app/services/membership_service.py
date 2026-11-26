@@ -28,6 +28,8 @@ from app.services import audit_service
 from app.services.exceptions import ConflictError, NotFoundError, ValidationFailed
 
 _ALLOWED_FOR_GLOBAL = {UserRole.ANALYST: {"analyst", "viewer"}, UserRole.VIEWER: {"viewer"}}
+# Public name (2026-11-26): also used to validate project access chosen at invitation time.
+ALLOWED_PROJECT_ROLES = _ALLOWED_FOR_GLOBAL
 
 
 def _project(db: Session, project_id: uuid.UUID) -> Project:
@@ -43,6 +45,26 @@ def _check_role(user: User, role: str) -> None:
     if role not in _ALLOWED_FOR_GLOBAL.get(user.role, set()):
         raise ValidationFailed(f"A user with the global role '{user.role.value}' can only be a "
                                f"{' or '.join(sorted(_ALLOWED_FOR_GLOBAL[user.role]))} member")
+
+
+_RANK = {"viewer": 1, "analyst": 2}
+
+
+def effective_role(account_role, project_role: str) -> str:
+    """What a membership really allows: never more than the account role."""
+    account = getattr(account_role, "value", account_role)
+    if account == "admin":
+        return "admin"
+    return project_role if _RANK.get(project_role, 0) <= _RANK.get(account, 0) else account
+
+
+def user_project_assignments(db: Session, user: User) -> list[tuple[ProjectMember, Project]]:
+    """A user's explicit memberships inside their own organisation, in one
+    query (Task 5). Runs in the caller's tenant context, so RLS applies."""
+    return list(db.execute(
+        select(ProjectMember, Project).join(Project, Project.id == ProjectMember.project_id)
+        .where(ProjectMember.user_id == user.id, Project.organization_id == user.organization_id)
+        .order_by(Project.name, Project.id)).all())
 
 
 def list_members(db: Session, project_id: uuid.UUID) -> list[tuple[ProjectMember, User]]:

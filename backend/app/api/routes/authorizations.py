@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.api.access import WRITE, ensure_project, ensure_resource
 from app.models.authorization import Authorization
-from app.api.deps import require_admin, require_analyst_or_admin
+from app.api.deps import require_tenant_member, require_admin
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.authorization import (
@@ -57,7 +57,7 @@ def create_authorization(
 )
 def list_project_authorizations(
     project_id: uuid.UUID,
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -78,7 +78,7 @@ def list_project_authorizations(
 @router.get("/{authorization_id}", response_model=AuthorizationResponse)
 def get_authorization(
     authorization_id: uuid.UUID,
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
 ):
     ensure_resource(db, current_user, Authorization, authorization_id, not_found="Authorization not found")  # Day 28: project membership

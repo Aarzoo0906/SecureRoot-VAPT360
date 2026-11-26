@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api.access import WRITE, ensure_project, ensure_resource
 from app.models.scan_job import ScanJob
-from app.api.deps import require_analyst_or_admin
+from app.api.deps import require_tenant_member, require_analyst_or_admin
 from app.core import rate_limit
 from app.db.session import get_db
 from app.models.enums import ScanModule, ScanStatus
@@ -76,7 +76,7 @@ def _responses(db: Session, jobs: list) -> list[ScanJobResponse]:
 def list_project_scan_jobs(
     project_id: uuid.UUID,
     response: Response,
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
     status_filter: list[ScanStatus] | None = Query(default=None, alias="status"),
     asset_id: uuid.UUID | None = Query(default=None),
@@ -112,7 +112,7 @@ def compare_scan_jobs(
     category: ComparisonCategory | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0, le=100_000),
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
 ):
     """Compare a completed job with an earlier completed baseline of the same
@@ -129,7 +129,7 @@ def compare_scan_jobs(
 @router.get("/{job_id}", response_model=ScanJobResponse)
 def get_scan_job(
     job_id: uuid.UUID,
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
 ):
     ensure_resource(db, current_user, ScanJob, job_id, not_found="Scan job not found")  # Day 28: project membership

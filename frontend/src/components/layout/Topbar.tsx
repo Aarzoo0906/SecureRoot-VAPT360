@@ -1,8 +1,10 @@
 import { LogOut, Menu, UserCircle2 } from "lucide-react";
 import { useAuth } from "../../hooks/useAuth";
+import { isReadOnlyRole } from "../../utils/permissions";
 import { roleLabel } from "../../utils/roles";
 import type { HealthState } from "../../hooks/useBackendHealth";
 import { ProjectSwitcher } from "../project/ProjectSwitcher";
+import { ReadOnlyBadge } from "../ui/ReadOnlyBadge";
 import { BackendStatus } from "./BackendStatus";
 import { GlobalSearch } from "./GlobalSearch";
 import { NotificationsMenu } from "./NotificationsMenu";
@@ -52,6 +54,9 @@ export function Topbar({ title, breadcrumbs, onOpenMobileNav, health }: TopbarPr
 
       {/* Global search: scoped and role-gated by the server */}
       {tenantUser && <GlobalSearch />}
+
+      {/* Viewers: every tenant page is read-only for them (utils/permissions.ts) */}
+      {isReadOnlyRole(user?.role) && <ReadOnlyBadge />}
 
       {/* Current project (Day 15 foundation; project-scoped pages read it) */}
       {tenantUser && <ProjectSwitcher />}

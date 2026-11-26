@@ -15,6 +15,7 @@ import { Drawer } from "../components/ui/Drawer";
 import { FormField, Input } from "../components/ui/FormField";
 import { EmptyState, ResourceState } from "../components/ui/States";
 import { Table } from "../components/ui/Table";
+import { useProject } from "../hooks/useProject";
 import { useResource } from "../hooks/useResource";
 import { listAuditEvents, type AuditEvent } from "../services/auditEvents";
 import { formatDateTime } from "../utils/findings";
@@ -27,8 +28,13 @@ export function AuditActivityPage() {
   const [eventType, setEventType] = useState("");
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<AuditEvent | null>(null);
-  const events = useResource(`audit:${eventType}:${offset}`,
-    (signal) => listAuditEvents({ event_type: eventType || undefined, limit: PAGE + 1, offset }, signal));
+  // Optional project filter (2026-11-26): off by default, because many events
+  // (sign-ins, invitations, role changes) belong to the organisation, not a project.
+  const { projectId, project } = useProject();
+  const [onlyProject, setOnlyProject] = useState(false);
+  const scopedProject = onlyProject && projectId ? projectId : undefined;
+  const events = useResource(`audit:${eventType}:${scopedProject ?? ""}:${offset}`,
+    (signal) => listAuditEvents({ event_type: eventType || undefined, project_id: scopedProject, limit: PAGE + 1, offset }, signal));
 
   const apply = (event: FormEvent) => {
     event.preventDefault();
@@ -46,6 +52,12 @@ export function AuditActivityPage() {
           </FormField>
           <Button type="submit" size="sm" icon={<Search className="h-3.5 w-3.5" aria-hidden="true" />}>Apply</Button>
           {eventType && <Button size="sm" variant="ghost" onClick={() => { setDraft(""); setEventType(""); setOffset(0); }}>Clear</Button>}
+          {projectId && (
+            <label className="ml-auto flex items-center gap-2 pb-1 text-xs text-text-muted">
+              <input type="checkbox" checked={onlyProject} onChange={(e) => { setOnlyProject(e.target.checked); setOffset(0); }} />
+              Only events for {project?.name ?? "the selected project"}
+            </label>
+          )}
         </form>
         <ResourceState state={events.state} onRetry={events.reload} isEmpty={(rows) => rows.length === 0}
                        empty={<EmptyState>{eventType ? `No "${eventType}" events${offset ? " on this page" : ""}.` : "No audit events recorded yet."}</EmptyState>}>

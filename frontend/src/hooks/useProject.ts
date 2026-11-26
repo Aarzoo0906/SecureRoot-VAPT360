@@ -23,7 +23,7 @@ export interface ProjectContextValue {
   select: (projectId: string | null) => void;
   /** Re-read the current project (after an edit elsewhere). */
   refresh: () => void;
-  /** Whether this user's role may list clients/projects (analyst, admin). */
+  /** Whether this user's role may list clients/projects (admin, analyst, viewer: membership-scoped). */
   canBrowse: boolean;
 }
 

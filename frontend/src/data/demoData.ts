@@ -12,8 +12,9 @@ export const DEMO_DATA_NOTICE =
 /**
  * Integration statuses are NOT demo data: they describe the backend as it is
  * (backend/app/scanners/registry.py). Integrated = adapter implemented and
- * tested (OpenAPI checks also end to end through the worker); Nmap, ZAP and
- * Nuclei have not yet been run against a lab target. Planned = registered, refuses to run.
+ * tested; all five scanners (Nmap, ZAP, Nuclei, OpenAPI checks, MobSF) pass end
+ * to end through the worker against the authorised lab (Phase 1, 2026-11-23).
+ * Planned = registered, refuses to run.
  *
  * VAPT360 covers exactly four assessment categories: web application, API,
  * mobile application and network security. Cloud modules were retired.
@@ -36,7 +37,7 @@ export const securityModules: SecurityModule[] = [
   {
     key: "mobile",
     name: "Mobile Security",
-    description: "Static analysis of authorized APK uploads. IPA where supported.",
+    description: "Static analysis of authorized Android APK uploads (iOS IPA is not supported in this release).",
     tools: "MobSF",
     status: "Integrated",
   },

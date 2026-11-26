@@ -43,7 +43,13 @@ def get_user_by_email(db: Session, email: str) -> User | None:
     return db.scalar(select(User).where(User.email == normalize_email(email)))
 
 
+class OrganizationRequired(AuthError, ValueError):
+    """An organisation account was requested without an explicit organisation."""
+
+
 def default_organization_id(db: Session) -> uuid.UUID:
+    """The seeded internal organisation (slug `secureroot`). An explicit lookup
+    only: since 2026-11-26 no account-creation path falls back to it."""
     from app.models.organization import DEFAULT_ORGANIZATION_SLUG, Organization
     org_id = db.scalar(select(Organization.id).where(Organization.slug == DEFAULT_ORGANIZATION_SLUG))
     if org_id is None:
@@ -63,23 +69,30 @@ def register_user(
     password: str,
     role: UserRole = UserRole.ANALYST,
     organization_id: uuid.UUID | None = None,
+    created_via: str = "direct",
+    actor: User | None = None,
 ) -> User:
-    """Create a user. Public registration always passes the default role;
-    only the admin bootstrap command passes `UserRole.ADMIN`.
+    """Create a user directly (operator CLI, tests). Accounts for people are
+    otherwise created only by accepting an invitation (identity_service).
+
+    Tenancy: a super admin belongs to no organisation; every other account
+    needs an EXPLICIT organisation. There is no fallback to the internal
+    SecureRoot organisation (2026-11-26); a missing organisation raises
+    OrganizationRequired. Every creation is audited as `user.created`
+    (no password or hash in the event).
 
     The pre-check gives a friendly error in the common case; the unique
     constraint on users.email is the real guard against two concurrent
     registrations, hence the IntegrityError handling."""
+    from app.services import audit_service
+
     email = normalize_email(email)
-    if get_user_by_email(db, email) is not None:
-        raise EmailAlreadyRegistered(email)
-    # Tenancy (2026-11-23): a super admin belongs to no organisation; every
-    # other account belongs to exactly one (default: the seeded organisation,
-    # used by public registration and the bootstrap command).
     if role is UserRole.SUPER_ADMIN:
         organization_id = None
     elif organization_id is None:
-        organization_id = default_organization_id(db)
+        raise OrganizationRequired("An organisation is required for this account")
+    if get_user_by_email(db, email) is not None:
+        raise EmailAlreadyRegistered(email)
 
     user = User(
         email=email,
@@ -90,6 +103,15 @@ def register_user(
         is_active=True,
     )
     db.add(user)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise EmailAlreadyRegistered(email) from exc
+    audit_service.record(db, "user.created", outcome="success",
+                         detail=f"account created ({role.value}) via {created_via}", actor=actor,
+                         organization_id=organization_id,
+                         metadata={"user_id": str(user.id), "role": role.value, "created_via": created_via})
     try:
         db.commit()
     except IntegrityError as exc:

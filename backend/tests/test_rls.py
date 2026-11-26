@@ -131,9 +131,15 @@ def test_worker_queue_scope_sees_jobs_of_every_organisation_and_nothing_else(db,
     with AsRole(db, role="vapt360_worker", scope="worker") as r:
         assert r.scalar("SELECT count(*) FROM scan_jobs WHERE id = :j", j=job_b.id) == 1
         assert r.scalar("SELECT count(*) FROM scan_jobs") == _count(db, "scan_jobs")
-        for table in ("projects", "clients", "assets", "authorizations", "findings", "finding_comments",
-                      "users", "organizations", "mobile_artifacts", "reports", "audit_events"):
+        # Tables the worker may read: tenant rows stay invisible in the queue scope (RLS).
+        for table in ("projects", "assets", "authorizations", "findings", "mobile_artifacts", "audit_events"):
             assert r.scalar(f"SELECT count(*) FROM {table}") == 0, table
+        # Tables the worker never needs: no privilege at all (Task 8, migration f1b3d5e7a9c2).
+        for table in ("clients", "finding_comments", "users", "organizations", "reports"):
+            sp = db.begin_nested()
+            with pytest.raises(DBAPIError, match="permission denied"):
+                db.execute(text(f"SELECT count(*) FROM {table}"))
+            sp.rollback()
         # claim/renew: UPDATE scan_jobs is allowed in the queue scope
         assert db.execute(text("UPDATE scan_jobs SET heartbeat_at = now() WHERE id = :j"), {"j": job_b.id}).rowcount == 1
         # the organisation of a job is available as one UUID, not as rows
@@ -155,7 +161,10 @@ def test_worker_job_scope_is_limited_to_the_job_organisation(db, tenant_b, proje
     with AsRole(db, role="vapt360_worker", org=org_b, scope="tenant") as r:
         assert r.scalar("SELECT count(*) FROM findings WHERE id = :f", f=tenant_b["finding"].id) == 1
         assert r.scalar("SELECT count(*) FROM projects WHERE id = :p", p=project_a.id) == 0
-        assert r.scalar("SELECT count(*) FROM users WHERE organization_id = :a", a=org_a) == 0
+        sp = db.begin_nested()                                          # users: no privilege at all (Task 8)
+        with pytest.raises(DBAPIError, match="permission denied"):
+            db.execute(text("SELECT count(*) FROM users WHERE organization_id = :a"), {"a": org_a})
+        sp.rollback()
         db.execute(text(AUDIT_INSERT), {"org": org_b})                 # its own organisation: allowed
     with AsRole(db, role="vapt360_worker", org=org_b, scope="tenant"):
         with pytest.raises(DBAPIError):

@@ -183,7 +183,7 @@ def test_import_size_cap(client, project_a, approved_ip, admin_headers, monkeypa
 def test_non_member_cannot_import(client, db, project_a, approved_ip):
     from app.services import auth_service
     from tests.conftest import STRONG_PASSWORD
-    auth_service.register_user(db, email="outsider@imports.example", full_name="Outsider", password=STRONG_PASSWORD)
+    auth_service.register_user(db, organization_id=auth_service.default_organization_id(db), email="outsider@imports.example", full_name="Outsider", password=STRONG_PASSWORD)
     token = client.post(f"{API}/auth/login", json={"email": "outsider@imports.example", "password": STRONG_PASSWORD}).json()["access_token"]
     r = _post(client, project_a, approved_ip, "greenbone", report(result_xml()), {"Authorization": f"Bearer {token}"}, "application/xml")
     assert r.status_code in (403, 404)

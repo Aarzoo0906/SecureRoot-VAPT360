@@ -4,6 +4,12 @@
 import { expect, test } from "@playwright/test";
 import { API, SUPER_ADMIN, fakeAccessToken, health, mockApi } from "./fixtures";
 
+/** The 14 UTC days GET /platform/overview reports, oldest first (2026-11-26 fields). */
+const last14Days = (events: number[] = []) => Array.from({ length: 14 }, (_, i) => ({
+  day: new Date(Date.now() - (13 - i) * 86_400_000).toISOString().slice(0, 10),
+  events: events[i] ?? 0, organizations_created: 0,
+}));
+
 const signedOut = {
   ...health,
   "POST /api/v1/auth/refresh": () => ({ status: 401, json: { detail: "No session" } }),
@@ -59,7 +65,14 @@ test("super admin signs in, lands on the platform overview and sees no tenant wi
     "GET /api/v1/auth/me": () => ({ json: SUPER_ADMIN }),
     "GET /api/v1/platform/overview": () => ({
       json: { organizations: 3, active_organizations: 2, suspended_organizations: 1, users: 11, projects: 7,
-              scan_jobs: 42, open_findings: 19, worker_status: "healthy", healthy_workers: 1 },
+              scan_jobs: 42, open_findings: 19, worker_status: "healthy", healthy_workers: 1,
+              active_users: 9, pending_invitations: 1,
+              recent_organizations: [{ id: "aaaaaaaa-0000-4000-8000-000000000001", name: "Acme Security", slug: "acme", status: "active",
+                                       created_at: "2026-11-20T10:00:00Z", users: 5 }],
+              recent_activity: [{ occurred_at: new Date(Date.now() - 3 * 86_400_000).toISOString(), event_type: "organization.created",
+                                  detail: "organisation acme created", actor_name: "Platform Operator" }],
+              daily_activity: last14Days([0, 1, 0, 2]),
+              users_by_organization: [{ name: "Acme Security", users: 5, active_users: 4 }] },
     }),
     "GET /api/v1/platform/organizations": () => ({ json: [] }),
     "GET /api/v1/workers/status": () => ({ json: { status: "healthy", workers: [] } }),

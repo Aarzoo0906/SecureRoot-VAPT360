@@ -62,10 +62,17 @@ def test_search_is_scoped_to_visible_projects(client, world, admin_headers):
     assert any(h["kind"] == "asset" for h in admin_hits)
 
 
-def test_search_respects_viewer_role_gates(client, world):
-    victor = _headers(client, world["victor"])                             # global viewer, member of B
+def test_search_for_viewers_is_limited_to_assigned_projects(client, world):
+    """Task 4 (2026-11-25): a viewer member finds the assets of their assigned
+    project (B) and never anything of a project they are not assigned to (A)."""
+    victor = _headers(client, world["victor"])                             # global viewer, member of B only
     hits = client.get(f"{API}/search", params={"q": "web.b.example"}, headers=victor).json()["results"]
-    assert all(h["kind"] == "finding" for h in hits)                       # no assets for viewers
+    assert any(h["kind"] == "asset" and h["id"] == str(world["b_asset"].id) for h in hits)
+    assert all(h["project_id"] in (None, str(world["pb"].id)) for h in hits)
+    for q in ("web.a.example", "Project A only", "A-world"):
+        a_hits = client.get(f"{API}/search", params={"q": q}, headers=victor).json()["results"]
+        assert all(h.get("project_id") != str(world["pa"].id) for h in a_hits), q
+        assert not any(h["kind"] in ("asset", "finding") for h in a_hits), q
 
 
 def test_search_input_is_bounded_and_wildcards_are_literal(client, world, admin_headers):
@@ -102,11 +109,17 @@ def test_failed_and_partial_jobs_are_flagged(db, client, world):
     assert item["title"] == "Scan completed (partial)" and item["severity"] == "warning"
 
 
-def test_viewers_only_get_finding_notifications(db, client, world):
+def test_viewer_notifications_cover_only_assigned_projects(db, client, world):
+    """Task 4 (2026-11-25): viewers get the same kinds of events as analysts,
+    but only for projects they are members of. The finished job is in A;
+    victor is a viewer of B only, carol a viewer of A."""
     import datetime as dt
     world["job"].finished_at = dt.datetime.now(dt.UTC); db.commit()
     victor = client.get(f"{API}/notifications", headers=_headers(client, world["victor"])).json()
-    assert all(n["kind"] == "finding_new" for n in victor["items"])
+    assert all(n["project_id"] == str(world["pb"].id) for n in victor["items"])
+    carol = client.get(f"{API}/notifications", headers=_headers(client, world["carol"])).json()
+    assert any(n["kind"] == "job_completed" for n in carol["items"])
+    assert all(n["project_id"] == str(world["pa"].id) for n in carol["items"])
 
 
 def test_unread_count_uses_the_clients_last_read_time(db, client, world):

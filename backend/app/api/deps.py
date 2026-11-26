@@ -88,3 +88,10 @@ def require_roles(*roles: UserRole) -> Callable[..., User]:
 require_admin = require_roles(UserRole.ADMIN)
 require_super_admin = require_roles(UserRole.SUPER_ADMIN)
 require_analyst_or_admin = require_roles(UserRole.ADMIN, UserRole.ANALYST)
+# Task 4 (2026-11-25): READ routes of project data. Any organisation role may
+# call them; WHAT they may read is then decided by access_service
+# (organisation first, then project membership: Viewers and Analysts see only
+# projects they are members of, Organisation Admins their whole organisation).
+# Write routes keep require_analyst_or_admin / require_admin. Super admins have
+# no tenant data access and stay excluded (403), as before.
+require_tenant_member = require_roles(UserRole.ADMIN, UserRole.ANALYST, UserRole.VIEWER)

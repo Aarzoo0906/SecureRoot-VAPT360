@@ -58,7 +58,7 @@ export function passwordStrength(pw: string): "weak" | "fair" | "strong" {
 /** Map a server refusal to a message for the form. */
 export function registrationErrorMessage(status: number, detail: string | undefined): string {
   if (status === 409) return "An account with this e-mail address already exists. Sign in instead.";
-  if (status === 403) return "Self-registration is disabled. Ask an administrator to create your account.";
+  if (status === 403) return "Accounts are created by invitation. Ask your organisation's administrator to invite you.";
   if (status === 429) return "Too many sign-up attempts from this address. Wait a little and try again.";
   if (status === 422) return detail ? `The server rejected the details: ${detail}` : "The server rejected the details.";
   return detail || "Registration failed. Try again.";

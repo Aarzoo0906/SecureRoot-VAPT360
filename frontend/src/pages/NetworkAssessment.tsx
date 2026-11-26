@@ -13,6 +13,7 @@
  */
 import { AlertTriangle, Network, Play, RefreshCw, ShieldCheck } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
+import { GreenboneImportCard } from "../components/network/GreenboneImportCard";
 import { NetworkAssessmentConfirmation } from "../components/network/NetworkAssessmentConfirmation";
 import { NetworkAssetSelector, type DecisionMap } from "../components/network/NetworkAssetSelector";
 import { NetworkAuthorizationReview } from "../components/network/NetworkAuthorizationReview";
@@ -30,7 +31,7 @@ import { useResource } from "../hooks/useResource";
 import { useToast } from "../hooks/useToast";
 import { ApiError } from "../services/api";
 import { MAX_ASSET_PAGE, getAssetAuthorizationStatus, listProjectAssets, type Asset } from "../services/assets";
-import { canChangeFindings } from "../services/auth";
+import { can } from "../utils/permissions";
 import { MAX_JOB_PAGE, createScanJob, listProjectScanJobs, type ScanJob } from "../services/scanJobs";
 import { listScanProfiles, type ScanProfile } from "../services/scanProfiles";
 import { runExclusive } from "../utils/exclusive";
@@ -54,7 +55,7 @@ interface Props {
 export function NetworkAssessmentPage({ selectedJobId, onSelectJob, onOpenProjects, onOpenAsset, onOpenAuthorization, onOpenFinding, onOpenFindings }: Props) {
   const { user } = useAuth();
   const toast = useToast();
-  const canSubmit = canChangeFindings(user);   // analyst or admin — the guard POST /projects/{id}/scan-jobs uses
+  const canSubmit = can(user?.role, "runScans");   // analyst or admin — the guard POST /projects/{id}/scan-jobs uses
   const { projectId, project } = useProject();
   const [assetId, setAssetId] = useState<string | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
@@ -185,6 +186,13 @@ export function NetworkAssessmentPage({ selectedJobId, onSelectJob, onOpenProjec
             </ResourceState>
           </div>
         </Card>
+      )}
+
+      {/* Optional: import a Greenbone report for the selected, approved asset (2026-11-26). */}
+      {asset && projectId && can(user?.role, "importResults") && decision && (
+        <GreenboneImportCard projectId={projectId} asset={asset} approved={decision.approved}
+                             onImported={() => { toast.success("Greenbone report imported", asset.name); refresh(); }}
+                             onOpenJob={onSelectJob} />
       )}
 
       {/* 3. Authorization */}

@@ -6,6 +6,7 @@ import { ApiError } from "../services/api.ts";
 import type { ApiSeverity } from "../services/findings.ts";
 import type { ComparisonCategory, ComparisonItem, HistoryParams, ScanJob, ScanJobStatus } from "../services/scanJobs.ts";
 import type { ScanModule } from "../services/assets.ts";
+import { can } from "./permissions.ts";
 
 export const HISTORY_PAGE = 25;
 
@@ -60,7 +61,7 @@ export const findingCountText = (job: ScanJob): string =>
 export const RERUNNABLE: readonly ScanJobStatus[] = ["completed", "failed", "cancelled"];
 
 export const canRerun = (job: ScanJob, user: { role: string } | null): boolean =>
-  RERUNNABLE.includes(job.status) && (user?.role === "admin" || user?.role === "analyst");
+  RERUNNABLE.includes(job.status) && can(user?.role, "runScans");
 
 export function rerunErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {

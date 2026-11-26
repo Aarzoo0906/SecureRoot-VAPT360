@@ -30,7 +30,7 @@ import { useResource } from "../hooks/useResource";
 import { useToast } from "../hooks/useToast";
 import { ApiError } from "../services/api";
 import { MAX_ASSET_PAGE, getAssetAuthorizationStatus, listProjectAssets, type Asset, type AssetAuthorizationStatus } from "../services/assets";
-import { canChangeFindings } from "../services/auth";
+import { can } from "../utils/permissions";
 import { MAX_JOB_PAGE, createScanJob, listProjectScanJobs, type ScanJob } from "../services/scanJobs";
 import { listScanProfiles, type ScanProfile } from "../services/scanProfiles";
 import { SCANNERS, compatibleAssets, compatibleProfiles, descriptorForJob, descriptorForPage, isDescriptorJob, privateTargetWarning, submissionBlockers, submissionBody, type ScannerDescriptor } from "../utils/assessment";
@@ -61,7 +61,7 @@ export function ScannerAssessmentPage(props: Props) {
 function AssessmentBody({ page, selectedJobId, onSelectJob, onOpenProjects, onOpenAssets, onOpenAsset, onOpenAuthorization, onOpenFindings }: Props) {
   const { user } = useAuth();
   const toast = useToast();
-  const canSubmit = canChangeFindings(user);   // analyst or admin — the guard of POST /projects/{id}/scan-jobs
+  const canSubmit = can(user?.role, "runScans");   // analyst or admin — the guard of POST /projects/{id}/scan-jobs
   const { projectId, project } = useProject();
   const [scanner, setScanner] = useState<ScannerDescriptor>(() => descriptorForPage(page));
   const [assetId, setAssetId] = useState<string | null>(null);

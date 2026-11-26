@@ -73,7 +73,7 @@ export const navigationGroups: NavGroup[] = [
     title: "Organisation",
     items: [
       { key: "organization-profile", label: "Organisation Profile", icon: Building2 },
-      { key: "organization-users", label: "Users & Invitations", icon: UserCog },
+      { key: "organization-users", label: "Team Members", icon: UserCog },
       { key: "audit-activity", label: "Audit Activity", icon: ClipboardList },
     ],
   },
@@ -86,6 +86,7 @@ export const navigationGroups: NavGroup[] = [
     items: [
       { key: "platform-overview", label: "Platform Overview", icon: Gauge },
       { key: "platform-organizations", label: "Organisations", icon: Building2 },
+      { key: "platform-audit", label: "Platform Audit", icon: ClipboardList },
       { key: "system-health", label: "System Health", icon: Activity },
     ],
   },

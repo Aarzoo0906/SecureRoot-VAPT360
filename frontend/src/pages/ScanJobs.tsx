@@ -22,7 +22,7 @@ import { useProject } from "../hooks/useProject";
 import { useResource } from "../hooks/useResource";
 import { useToast } from "../hooks/useToast";
 import { ACTIVE_SCAN_MODULES, MAX_ASSET_PAGE, listProjectAssets, type ScanModule } from "../services/assets";
-import { canChangeFindings } from "../services/auth";
+import { can } from "../utils/permissions";
 import { SCAN_JOB_STATUSES, searchProjectScanJobs, type ScanJob, type ScanJobStatus } from "../services/scanJobs";
 import { listScanProfiles } from "../services/scanProfiles";
 import { formatDateTime, shortId } from "../utils/findings";
@@ -46,7 +46,7 @@ const MODULES: readonly ScanModule[] = ACTIVE_SCAN_MODULES;
 export function ScanJobsPage({ selectedId, onSelect, onOpenProjects, onOpenAsset, onOpenAuthorization, onOpenFinding }: Props) {
   const { user } = useAuth();
   const toast = useToast();
-  const canQueue = canChangeFindings(user);
+  const canQueue = can(user?.role, "runScans");
   const { projectId, project } = useProject();
   const [filters, setFilters] = useState<HistoryFilters>(DEFAULT_HISTORY_FILTERS);
   const [offset, setOffset] = useState(0);

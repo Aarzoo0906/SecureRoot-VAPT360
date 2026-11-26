@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_analyst_or_admin
+from app.api.deps import require_tenant_member
 from app.db.session import get_db
 from app.models.enums import ScanModule
 from app.models.scan_profile import ScanProfile
@@ -37,7 +37,7 @@ def _to_response(profile: ScanProfile) -> ScanProfileResponse:
 def list_scan_profiles(
     module: ScanModule | None = Query(default=None),
     include_disabled: bool = Query(default=False),
-    _: User = Depends(require_analyst_or_admin),
+    _: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
 ):
     """Profiles are read-only over HTTP; they are seeded by migration."""
@@ -55,7 +55,7 @@ def list_scan_profiles(
 @router.get("/{profile_id}", response_model=ScanProfileResponse)
 def get_scan_profile(
     profile_id: uuid.UUID,
-    _: User = Depends(require_analyst_or_admin),
+    _: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
 ):
     try:

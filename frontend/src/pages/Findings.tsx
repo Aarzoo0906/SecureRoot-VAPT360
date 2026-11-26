@@ -12,9 +12,10 @@ import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { EvidencePanel } from "../components/findings/EvidencePanel";
 import { FindingComments } from "../components/findings/FindingComments";
 import { useAuth } from "../hooks/useAuth";
+import { useProject } from "../hooks/useProject";
 import { errorMessage, useResource } from "../hooks/useResource";
 import { useToast } from "../hooks/useToast";
-import { canChangeFindings } from "../services/auth";
+import { can } from "../utils/permissions";
 import {
   FINDING_MODULES,
   SEVERITIES,
@@ -115,13 +116,16 @@ function TriStateCheckbox({ state, label, onChange, disabled = false }: {
 export function FindingsPage({ initialFindingId = null, onSelect, query, onQueryChange }: FindingsPageProps) {
   const { user } = useAuth();
   const toast = useToast();
-  const canBulk = canChangeFindings(user);
+  const canBulk = can(user?.role, "triageFindings");
 
   // Filters live in the hash query when the shell passes `onQueryChange` (deep links); local otherwise.
   const [ownQuery, setOwnQuery] = useState(query ?? "");
   const currentQuery = onQueryChange ? (query ?? "") : ownQuery;
   const filters = useMemo(() => parseFindingFilters(currentQuery), [currentQuery]);
-  const filterKey = serialiseFindingFilters(filters);
+  // The list follows the shared project selection like every other screen
+  // (2026-11-26); no selection means every project the user can access.
+  const { projectId, project, select: selectProject, canBrowse } = useProject();
+  const filterKey = `${serialiseFindingFilters(filters)}|${projectId ?? ""}`;
   const setFilters = (next: FindingFilters) => {
     const q = serialiseFindingFilters(next);
     if (onQueryChange) onQueryChange(q);
@@ -164,7 +168,7 @@ export function FindingsPage({ initialFindingId = null, onSelect, query, onQuery
   const selectedId = onSelect ? initialFindingId : ownSelection;
   const select = (id: string | null) => (onSelect ? onSelect(id) : setOwnSelection(id));
 
-  const params = findingListParams(filters, PAGE_SIZE, offset);
+  const params = { ...findingListParams(filters, PAGE_SIZE, offset), project_id: projectId ?? undefined };
   const findings = useResource<Page<FindingSummaryItem>>(JSON.stringify(params), (signal) => listFindings(params, signal));
   const page = findings.state;
   const rows = page.kind === "ready" ? page.data.items : [];
@@ -238,6 +242,12 @@ export function FindingsPage({ initialFindingId = null, onSelect, query, onQuery
           <p className="mt-1 text-sm text-text-muted">
             Findings ingested from completed scans. One row per unique issue on an asset; repeat
             detections update the same row.
+          </p>
+          <p className="mt-1 text-xs text-text-dim" aria-live="polite">
+            {projectId
+              ? <>Showing findings for <span className="text-text-main">{project?.name ?? "the selected project"}</span>.{" "}
+                  {canBrowse && <button type="button" className="text-primary hover:underline" onClick={() => selectProject(null)}>Show all projects</button>}</>
+              : "Showing findings for every project you can access."}
           </p>
         </div>
         <Button size="sm" variant="ghost" onClick={findings.reload}
@@ -425,13 +435,15 @@ function BulkActionBar({ selectedIds, visibleRows, capNotice, onClear, onDone }:
   const toast = useToast();
   const [status, setStatus] = useState<ApiFindingStatus | "">("");
   const [reason, setReason] = useState("");
+  const [until, setUntil] = useState("");
   const [touched, setTouched] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   const reasonRequired = bulkReasonRequired(status);
-  const check = buildBulkRequest(selectedIds, status, reason);
+  const check = buildBulkRequest(selectedIds, status, reason, until);
+  const untilCheck = status === "accepted_risk" ? riskAcceptanceUntil(until) : null;
   const reasonError = touched && status ? reasonProblem(status, reason) : null;
   const chosen = new Set(selectedIds);
   const visibleSelected = visibleRows.filter((r) => chosen.has(r.id));
@@ -490,6 +502,15 @@ function BulkActionBar({ selectedIds, visibleRows, capNotice, onClear, onDone }:
                       onChange={(e) => { setReason(e.target.value); setMessage(null); }} onBlur={() => setTouched(true)} />
           )}
         </FormField>
+        {status === "accepted_risk" && (
+          <FormField label="Accept until" error={untilCheck?.kind === "error" ? untilCheck.message : null}
+                     hint="Optional. After this date the findings return to the active queue." className="w-44">
+            {(field) => (
+              <Input {...field} type="date" value={until} min={localDateString(new Date())}
+                     onChange={(e) => { setUntil(e.target.value); setMessage(null); }} />
+            )}
+          </FormField>
+        )}
         <div className="flex items-center gap-2 pb-0.5">
           <Button type="submit" size="sm" variant="primary" disabled={busy || !status}>
             {busy ? "Applying…" : "Apply"}
@@ -560,7 +581,7 @@ function FindingDetailPanel({ id, onClose, onChanged }: { id: string; onClose: (
       {detail.kind === "loading" && <LoadingState compact>Loading…</LoadingState>}
       {detail.kind === "error" && <ErrorState inline message={detail.message} onRetry={bundle.reload} />}
       {detail.kind === "ready" && (
-        <DetailBody data={detail.data} canChange={canChangeFindings(user)} onUpdated={onUpdated} onStale={bundle.reload} />
+        <DetailBody data={detail.data} canChange={can(user?.role, "triageFindings")} canComment={can(user?.role, "comment")} onUpdated={onUpdated} onStale={bundle.reload} />
       )}
     </Card>
   );
@@ -569,12 +590,14 @@ function FindingDetailPanel({ id, onClose, onChanged }: { id: string; onClose: (
 interface DetailBodyProps {
   data: DetailBundle;
   canChange: boolean;
+  /** POST /findings/{id}/comments: analysts and admins (utils/permissions.ts). */
+  canComment: boolean;
   onUpdated: (f: FindingDetail) => void;
   /** The server reported a newer status than the one shown: reload everything. */
   onStale: () => void;
 }
 
-function DetailBody({ data, canChange, onUpdated, onStale }: DetailBodyProps) {
+function DetailBody({ data, canChange, canComment, onUpdated, onStale }: DetailBodyProps) {
   const f = data.finding;
   return (
     <div className="grid grid-cols-1 gap-6 px-5 py-4 lg:grid-cols-3">
@@ -635,7 +658,7 @@ function DetailBody({ data, canChange, onUpdated, onStale }: DetailBodyProps) {
             </ol>
           )}
         </div>
-        <FindingComments findingId={f.id} canComment={canChange} />
+        <FindingComments findingId={f.id} canComment={canComment} />
       </div>
     </div>
   );

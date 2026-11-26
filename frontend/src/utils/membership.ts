@@ -52,7 +52,7 @@ export function addMemberBlockedReason(opts: {
   if (opts.busy) return "Saving…";
   if (!opts.directoryReady) return "Loading the user directory…";
   if (opts.candidates === 0)
-    return "Everyone eligible is already a member. New people first create an account on the Register page; administrators never need membership.";
+    return "Everyone eligible is already a member. To add someone new, invite them from Team Members first; Organisation Admins already reach every project.";
   if (!opts.selected) return "Choose the person to add.";
   if (!opts.role || !allowedMemberRoles(opts.selected.role).includes(opts.role)) return "Choose a project role.";
   return null;

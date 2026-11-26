@@ -46,7 +46,8 @@ def test_activity_trends_and_scanner_health(client, seeded, analyst_headers, vie
     act = client.get(f"{D}/scan-activity", params={"days": 7}, headers=analyst_headers).json()
     assert len(act["days"]) == 7 and sum(d["completed"] + d["failed"] + d["other"] for d in act["days"]) >= 4
     assert {s["scanner"] for s in act["by_scanner"]} >= {"zap-baseline", "nuclei-api"}
-    assert client.get(f"{D}/scan-activity", headers=viewer_headers).status_code == 403
+    # Task 4 (2026-11-25): viewer members read scan activity of their projects
+    assert client.get(f"{D}/scan-activity", headers=viewer_headers).status_code == 200
     trend = client.get(f"{D}/finding-trends", params={"days": 7}, headers=analyst_headers).json()
     assert len(trend) == 7 and sum(t["new"] for t in trend) == 5 and trend[-1]["open"] == 5
     health = {h["scanner"]: h for h in client.get(f"{D}/scanner-health", headers=analyst_headers).json()}

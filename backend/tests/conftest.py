@@ -116,14 +116,14 @@ def _join_existing_projects(db: Session, user):
 @pytest.fixture
 def analyst(db: Session):
     return _join_existing_projects(db, auth_service.register_user(
-        db, email="analyst@example.com", full_name="Ana Lyst", password=STRONG_PASSWORD
+        db, organization_id=auth_service.default_organization_id(db), email="analyst@example.com", full_name="Ana Lyst", password=STRONG_PASSWORD
     ))
 
 
 @pytest.fixture
 def admin(db: Session):
     return auth_service.register_user(
-        db,
+        db, organization_id=auth_service.default_organization_id(db),
         email="admin@example.com",
         full_name="Ad Min",
         password=STRONG_PASSWORD,
@@ -143,23 +143,12 @@ def super_admin(db: Session):
 @pytest.fixture
 def viewer(db: Session):
     return _join_existing_projects(db, auth_service.register_user(
-        db,
+        db, organization_id=auth_service.default_organization_id(db),
         email="viewer@example.com",
         full_name="Vee Wer",
         password=STRONG_PASSWORD,
         role=UserRole.VIEWER,
     ))
-
-
-@pytest.fixture
-def registration_enabled(monkeypatch):
-    """Opt in explicitly; the shipped default is off."""
-    monkeypatch.setattr(get_settings(), "allow_public_registration", True)
-
-
-@pytest.fixture
-def registration_disabled(monkeypatch):
-    monkeypatch.setattr(get_settings(), "allow_public_registration", False)
 
 
 def bearer(token: str) -> dict[str, str]:

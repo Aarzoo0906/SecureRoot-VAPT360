@@ -3,9 +3,9 @@
 Both only ever return what the caller could already open elsewhere:
 * results and events are limited to visible projects (Day 28 membership;
   administrators see all);
-* the existing global role gates are kept: viewers cannot read clients,
-  projects, assets or scan jobs anywhere else, so they get finding results
-  and finding events only;
+* Task 4 (2026-11-25): viewers read the clients, projects, assets and scan
+  jobs of their assigned projects elsewhere, so they get the same kinds of
+  results and events, still limited to their visible projects;
 * the clients list follows the same rule as GET /clients (only clients with a
   visible project for non-admins).
 
@@ -60,7 +60,8 @@ def _pattern(q: str) -> str:
 
 
 def _operational(user: User) -> bool:
-    return user.role in (UserRole.ADMIN, UserRole.ANALYST)
+    # Task 4 (2026-11-25): viewers included; every query stays limited to visible projects.
+    return user.role in (UserRole.ADMIN, UserRole.ANALYST, UserRole.VIEWER)
 
 
 @router.get("/search", response_model=SearchResponse)

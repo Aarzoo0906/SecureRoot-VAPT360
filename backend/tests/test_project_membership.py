@@ -32,7 +32,7 @@ SPEC = json.dumps({"openapi": "3.0.3", "info": {"title": "T", "version": "1"}, "
 
 
 def _user(db, email, role=UserRole.ANALYST):
-    return auth_service.register_user(db, email=email, full_name=email.split("@")[0].title(), password=STRONG_PASSWORD, role=role)
+    return auth_service.register_user(db, organization_id=auth_service.default_organization_id(db), email=email, full_name=email.split("@")[0].title(), password=STRONG_PASSWORD, role=role)
 
 
 def _headers(client, user):
@@ -186,7 +186,9 @@ def test_viewer_member_reads_findings_only(client, db, world):
         assert client.get(API + path, headers=v).status_code == 200, path
     assert client.post(f"{API}/findings/{f}/comments", json={"body": "v"}, headers=v).status_code == 403
     assert client.patch(f"{API}/findings/{f}/status", json={"status": "confirmed"}, headers=v).status_code == 403
-    assert client.get(f"{API}/projects/{world['pa'].id}/scan-jobs", headers=v).status_code == 403  # global viewer limits kept
+    # Task 4 (2026-11-25): a viewer MEMBER reads the project's scan jobs; writes stay refused.
+    assert client.get(f"{API}/projects/{world['pa'].id}/scan-jobs", headers=v).status_code == 200
+    assert client.post(f"{API}/projects/{world['pa'].id}/scan-jobs", json={}, headers=v).status_code == 403
 
 
 def test_analyst_with_viewer_membership_is_read_only(client, world):

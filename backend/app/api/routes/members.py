@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_admin, require_analyst_or_admin
+from app.api.deps import require_tenant_member, require_admin
 from app.db.session import get_db
 from app.models.enums import UserRole
 from app.models.project import Project
@@ -44,7 +44,7 @@ def _response(member: ProjectMember, user: User) -> ProjectMemberResponse:
 
 @router.get("", response_model=list[ProjectResponse])
 def list_accessible_projects(
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
     client_id: uuid.UUID | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),

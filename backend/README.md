@@ -3,6 +3,16 @@
 FastAPI + SQLAlchemy 2 + Alembic on PostgreSQL 16. All commands are for
 Windows PowerShell, run from the `backend/` directory with the venv active.
 
+> **Read this first (2026-11-25).** This is a detailed reference that grew day
+> by day. Sections titled "(Day N)" describe a feature as it was added, and
+> "planned" or "not implemented" statements in them can be out of date. All
+> five scanner adapters and Greenbone import are now implemented; cloud
+> adapters were removed. Current state:
+> [../docs/scanners-and-worker.md](../docs/scanners-and-worker.md),
+> [../docs/multi-tenancy.md](../docs/multi-tenancy.md),
+> [../docs/testing.md](../docs/testing.md) and
+> [../docs/known-limitations.md](../docs/known-limitations.md).
+
 ## Layout
 
 ```
@@ -113,7 +123,7 @@ Public registration can only create analysts and rejects a `role` field. The
 only way to create an admin is the CLI, run on the server by an operator:
 
 ```powershell
-python -m app.cli create-admin --email admin@yourdomain.com --full-name "Site Admin"
+python -m app.cli create-admin --email admin@yourdomain.com --full-name "Site Admin" --organization <slug>
 ```
 
 The password is prompted twice and never passed on the command line. For
@@ -1518,7 +1528,7 @@ authorization, current scope approval, profile enabled state and asset/profile
 compatibility are evaluated now; the original job's authorization is never
 reused and the original row and audit trail are not touched. Refused (409)
 if: the asset or profile is gone; the profile now uses another adapter or
-module; the adapter is not implemented (e.g. `mobsf-static`); the original
+module; the adapter is not implemented (a planned adapter); the original
 effective configuration no longer re-validates identically; the asset target
 differs from the original job's or the current approval's snapshot; for
 `openapi-checks`, the current specification's SHA-256 differs from the one the
@@ -1646,8 +1656,10 @@ docker logs vapt360-egress-proxy
 python -m pytest
 ```
 
-If `TEST_DATABASE_URL` is set, pytest migrates that database to head once and
-uses it; otherwise it uses `DATABASE_URL`. In both cases every test runs in a
+pytest needs `TEST_DATABASE_URL` pointing at a **separate** database whose
+name contains a test marker (for example `vapt360_test`). Without one it refuses
+to start, and it never falls back to `DATABASE_URL` (`tests/db_guard.py`). It
+migrates that database to head once per session, and every test runs in a
 transaction that is rolled back, so nothing is left behind. To create the test
 database once:
 

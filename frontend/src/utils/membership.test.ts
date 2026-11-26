@@ -34,7 +34,8 @@ describe("membership UI guards", () => {
   const panel = strip(readFileSync(new URL("../components/projects/ProjectMembersPanel.tsx", import.meta.url), "utf8"));
   const page = strip(readFileSync(new URL("../pages/Projects.tsx", import.meta.url), "utf8"));
   it("renders the panel only for administrators", () => {
-    assert.match(page, /\{canManage && <ProjectMembersPanel /);
+    assert.match(page, /\{canManageMembers && <ProjectMembersPanel /);
+    assert.match(page, /const canManageMembers = can\(user\?\.role, "manageMembers"\)/);
   });
   it("confirms removal and offers only allowed roles", () => {
     assert.match(panel, /<ConfirmDialog open=\{removing !== null\}/);
@@ -101,7 +102,7 @@ describe("membership form helpers", () => {
   it("explains why Add member is unavailable, step by step", () => {
     const ready = { directoryReady: true, candidates: 2, selected: null, role: null, busy: false };
     assert.match(addMemberBlockedReason({ ...ready, directoryReady: false }) ?? "", /Loading/);
-    assert.match(addMemberBlockedReason({ ...ready, candidates: 0 }) ?? "", /Register page/);
+    assert.match(addMemberBlockedReason({ ...ready, candidates: 0 }) ?? "", /invite them from Team Members/);
     assert.match(addMemberBlockedReason(ready) ?? "", /Choose the person/);
     const viewer = user({ role: "viewer" });
     assert.match(addMemberBlockedReason({ ...ready, selected: viewer, role: "analyst" }) ?? "", /project role/);   // never elevate

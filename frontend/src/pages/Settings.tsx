@@ -116,7 +116,7 @@ export function SettingsPage() {
             <Row label="Role" value={roleLabel(user?.role)} />
             <Row label="Status" value={user?.is_active ? "Active" : "Inactive"} />
           </dl>
-          {user && <p className="mt-3 text-[11px] text-text-dim">{roleText[user.role] ?? ""} Roles and project memberships are changed by your Organisation Admin.</p>}
+          {user && <p className="mt-3 text-[11px] text-text-dim">{roleText[user.role] ?? ""}{user.role === "super_admin" ? "" : " Roles and project access are changed by your Organisation Admin."}</p>}
         </Section>
 
         <Section icon={KeyRound} title="Change password">

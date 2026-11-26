@@ -30,6 +30,7 @@ export default defineConfig({
     url: `http://127.0.0.1:${PORT}`,
     reuseExistingServer: false,
     timeout: 60_000,
-    env: { VITE_API_BASE_URL: "http://127.0.0.1:8000" },
+    // Own pre-bundle cache: never disturb a running dev server on 5173 (2026-11-26).
+    env: { VITE_API_BASE_URL: "http://127.0.0.1:8000", VITE_CACHE_DIR: "node_modules/.vite-e2e" },
   },
 });

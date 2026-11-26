@@ -38,7 +38,8 @@ describe("finding review rendering safety", () => {
     }
   });
   it("hides comment and status controls behind role checks", () => {
-    assert.match(FILES.page, /<FindingComments findingId=\{f\.id\} canComment=\{canChange\}/);
+    assert.match(FILES.page, /<FindingComments findingId=\{f\.id\} canComment=\{canComment\}/);
+    assert.match(FILES.page, /canComment=\{can\(user\?\.role, "comment"\)\}/);
     assert.match(FILES.page, /canChange \? \(\s*<StatusForm/);
     assert.match(FILES.comments, /canComment \? \(/);
   });

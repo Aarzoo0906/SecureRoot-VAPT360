@@ -1,8 +1,8 @@
 /**
- * Topbar control showing the current project and letting analysts/admins
+ * Topbar control showing the current project and letting every tenant role
  * pick another one from the clients they can see. Reads only:
- * GET /clients → GET /clients/{id}/projects. Viewers see the chip without a
- * picker because the backend refuses them the client list (403).
+ * GET /clients → GET /clients/{id}/projects (viewers: only the clients and
+ * projects they are members of, as the backend scopes it).
  *
  * This is the project-selection foundation; the Clients and Projects pages
  * (Days 16–17) will also offer "Open in context" actions that call
@@ -32,7 +32,7 @@ export function ProjectSwitcher() {
         type="button"
         onClick={() => canBrowse && setOpen(true)}
         disabled={!canBrowse}
-        title={canBrowse ? "Choose the project to work in" : errorMessage ?? "Project selection needs the analyst or admin role"}
+        title={canBrowse ? "Choose the project to work in" : errorMessage ?? "Project selection is not available for your role"}
         aria-haspopup="dialog"
         aria-expanded={open}
         className="flex max-w-[14rem] items-center gap-2 rounded-lg border border-border bg-surface-card px-2.5 py-1.5 text-xs text-text-main hover:border-primary/60 disabled:cursor-default disabled:hover:border-border"

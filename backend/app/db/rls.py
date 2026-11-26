@@ -83,6 +83,19 @@ def set_context(db: Session, *, organization_id: uuid.UUID | None, scope: str) -
         _apply_settings(db.connection(), ctx)
 
 
+def apply_platform_scope(db: Session) -> None:
+    """Send the session's recorded 'platform' context to the CURRENT transaction,
+    in owner mode too (where _after_begin sends nothing), for scope-gated
+    SECURITY DEFINER functions such as platform_user_projects() (migration
+    d5f7a9c1e3b2). It never establishes platform scope: only authentication of
+    a super admin records it (app/api/deps.py); any other session is refused.
+    The settings are transaction-local, so they end with this transaction."""
+    ctx = db.info.get("rls") or {}
+    if ctx.get("scope") != "platform" or ctx.get("org"):
+        raise RuntimeError("platform scope is not established for this session")
+    _apply_settings(db.connection(), ctx)
+
+
 def _apply_settings(connection, ctx: dict) -> None:
     connection.execute(text("SELECT set_config('app.org_id', :org, true), set_config('app.scope', :scope, true)"),
                        {"org": ctx.get("org", ""), "scope": ctx.get("scope", "none")})

@@ -43,35 +43,23 @@ def _require_csrf_header(request: Request) -> None:
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+INVITATION_ONLY = "Accounts are created by invitation. Ask your organisation's administrator to invite you."
+
+
 @router.get("/registration")
 def registration_status() -> dict[str, bool]:
-    """Public: whether self-registration is open, so the sign-up page can say
-    so up front instead of failing on submit. Reveals one boolean only."""
-    return {"enabled": get_settings().allow_public_registration}
+    """Public: self-registration is closed. Since 2026-11-26 accounts are
+    created only by invitation (or by the operator CLI), so a new account
+    always has an explicit organisation. Kept so the sign-up page can say so."""
+    return {"enabled": False}
 
 
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-def register(payload: RegisterRequest, request: Request, db: Session = Depends(get_db)) -> User:
-    """Create an analyst account. Admin accounts cannot be created here; see
-    the `create-admin` CLI command."""
-    if not get_settings().allow_public_registration:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Public registration is disabled",
-        )
+@router.post("/register", status_code=status.HTTP_403_FORBIDDEN)
+def register(payload: RegisterRequest, request: Request) -> None:  # noqa: ARG001
+    """Closed (invitation-only onboarding). Never creates an account, and
+    never places anyone in the internal SecureRoot organisation."""
     rate_limit.enforce(rate_limit.REGISTER_PER_IP, rate_limit.client_ip(request))
-    try:
-        return auth_service.register_user(
-            db,
-            email=payload.email,
-            full_name=payload.full_name,
-            password=payload.password,
-        )
-    except auth_service.EmailAlreadyRegistered:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this email already exists",
-        ) from None
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=INVITATION_ONLY)
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -111,6 +99,9 @@ def login(payload: LoginRequest, request: Request, response: Response, db: Sessi
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Organisation is suspended")
     # Session handle for silent renewal (httpOnly cookie; 2026-11-23).
     raw, expires = identity_service.issue_refresh_token(db, user)
+    # 2026-11-26: "Last sign-in" on the Team Members page (password sign-ins only).
+    from datetime import UTC, datetime
+    user.last_login_at = datetime.now(UTC)
     db.commit()
     _set_refresh_cookie(response, raw, expires)
     return auth_service.issue_token(user)

@@ -68,6 +68,18 @@ describe("bulkReasonRequired", () => {
 });
 
 describe("buildBulkRequest", () => {
+  it("adds an accepted-risk expiry at the end of that local day and refuses past dates (2026-11-26)", () => {
+    const now = new Date(2026, 10, 26, 12, 0, 0);
+    const ok = buildBulkRequest(["a"], "accepted_risk", "Compensating control in place", "2026-12-31", now);
+    assert.equal(ok.ok, true);
+    if (ok.ok) assert.equal(ok.body.risk_accepted_until, new Date(2026, 11, 31, 23, 59, 59, 999).toISOString());
+    const past = buildBulkRequest(["a"], "accepted_risk", "Compensating control in place", "2026-11-01", now);
+    assert.equal(past.ok, false);
+    const none = buildBulkRequest(["a"], "accepted_risk", "Compensating control in place", "", now);
+    assert.equal(none.ok && "risk_accepted_until" in none.body, false);
+    const other = buildBulkRequest(["a"], "confirmed", "", "2026-12-31", now);
+    assert.equal(other.ok && "risk_accepted_until" in other.body, false);   // only for accepted_risk
+  });
   it("builds the body, de-duplicates ids and drops an empty reason", () => {
     assert.deepEqual(buildBulkRequest(["a", "b", "a"], "confirmed", "  "), { ok: true, body: { finding_ids: ["a", "b"], status: "confirmed" } });
     assert.deepEqual(buildBulkRequest(["a"], "false_positive", "  scanner noise  "),

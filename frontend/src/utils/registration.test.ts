@@ -28,7 +28,7 @@ describe("registration rules (mirror of RegisterRequest)", () => {
   });
   it("explains server refusals", () => {
     assert.match(registrationErrorMessage(409, undefined), /already exists/);
-    assert.match(registrationErrorMessage(403, "Public registration is disabled"), /disabled/);
+    assert.match(registrationErrorMessage(403, "Accounts are created by invitation."), /invitation/);
     assert.match(registrationErrorMessage(429, undefined), /Too many/);
     assert.match(registrationErrorMessage(422, "password: too short"), /too short/);
   });

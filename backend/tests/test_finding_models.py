@@ -42,7 +42,7 @@ ROUNDTRIP_ENV = "VAPT360_RUN_MIGRATION_ROUNDTRIP"
 
 NOW = datetime.now(UTC)
 PREVIOUS_REVISION = "a3c368f65aad"
-THIS_REVISION = "b8d1f3a5c7e9"   # head after multi-tenancy, identity lifecycle and persisted reports
+THIS_REVISION = "f1b3d5e7a9c2"   # head after multi-tenancy, identity lifecycle and persisted reports
 
 
 def make_job(db, asset: Asset, scanner="zap-baseline") -> ScanJob:

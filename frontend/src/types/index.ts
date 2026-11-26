@@ -78,7 +78,7 @@ export type PublicPageKey = "home" | "login" | "register" | "forgot-password" | 
 export type OrganisationPageKey = "organization-profile" | "organization-users" | "audit-activity";
 
 /** Platform operation (Super Admin only; no tenant data). */
-export type PlatformPageKey = "platform-overview" | "platform-organizations" | "system-health";
+export type PlatformPageKey = "platform-overview" | "platform-organizations" | "platform-audit" | "system-health";
 
 /** Identifiers for every routable page (sidebar pages plus the public ones). */
 export type PageKey =

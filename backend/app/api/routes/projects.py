@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_admin, require_analyst_or_admin
+from app.api.deps import require_tenant_member, require_admin
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.project import ProjectResponse, ProjectUpdate
@@ -21,7 +21,7 @@ def _http(exc: NotFoundError | ConflictError) -> HTTPException:
 @router.get("/{project_id}", response_model=ProjectResponse)
 def get_project(
     project_id: uuid.UUID,
-    current_user: User = Depends(require_analyst_or_admin),
+    current_user: User = Depends(require_tenant_member),
     db: Session = Depends(get_db),
 ):
     try:

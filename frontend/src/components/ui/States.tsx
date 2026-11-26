@@ -3,9 +3,12 @@
  * helper that picks one from a `LoadState`. Extracted from the Findings
  * page's StateRow / ErrorRow so all screens look and behave the same.
  */
-import { AlertTriangle, Inbox, Loader2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { AlertTriangle, Inbox, Loader2, Lock, SearchX } from "lucide-react";
+import { useContext, type ReactNode } from "react";
+import { AuthContext } from "../../hooks/useAuth";
 import type { LoadState } from "../../hooks/useResource";
+import { ApiError } from "../../services/api";
+import { accessErrorView } from "../../utils/permissions";
 import { Button } from "./Button";
 
 interface StateProps {
@@ -85,10 +88,36 @@ interface ResourceStateProps<T> {
   compact?: boolean;
 }
 
+/**
+ * Honest state for a refused (403) or missing (404) read when the signed-in
+ * role is read-only (utils/permissions.ts accessErrorView); null otherwise,
+ * so writers keep the generic error state.
+ */
+export function AccessErrorState({ error, compact = false }: { error: unknown; compact?: boolean }) {
+  const role = useContext(AuthContext)?.user?.role ?? null;
+  const view = accessErrorView(error instanceof ApiError ? error.status : null, role);
+  if (!view) return null;
+  const Icon = view.kind === "read-only" ? Lock : SearchX;
+  return (
+    <div role="status" data-access-state={view.kind}>
+      <EmptyState compact={compact} title={view.title} icon={<Icon className={compact ? "h-5 w-5" : "h-6 w-6"} aria-hidden="true" />}>
+        {view.message}
+      </EmptyState>
+    </div>
+  );
+}
+
 /** Renders loading / error / empty / ready for a `useResource` state. */
 export function ResourceState<T>({ state, onRetry, children, isEmpty, empty, loading, compact }: ResourceStateProps<T>) {
+  const role = useContext(AuthContext)?.user?.role ?? null;
   if (state.kind === "loading") return <>{loading ?? <LoadingState compact={compact} />}</>;
-  if (state.kind === "error") return <ErrorState message={state.message} onRetry={onRetry} inline={compact} />;
+  if (state.kind === "error") {
+    // Read-only users: a 403/404 is "read-only access" / "not found", never a generic failure.
+    if (accessErrorView(state.error instanceof ApiError ? state.error.status : null, role)) {
+      return <AccessErrorState error={state.error} compact={compact} />;
+    }
+    return <ErrorState message={state.message} onRetry={onRetry} inline={compact} />;
+  }
   if (isEmpty?.(state.data)) return <>{empty ?? <EmptyState compact={compact}>Nothing to show.</EmptyState>}</>;
   return <>{children(state.data)}</>;
 }

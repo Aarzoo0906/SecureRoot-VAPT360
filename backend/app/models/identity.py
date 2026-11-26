@@ -12,11 +12,14 @@ email (or the development response) and is never logged.
                       on every use; re-use of a rotated token revokes the family.
 * RevokedAccessToken - access-token `jti` deny-list for logout (rows can be
                       purged after `expires_at`).
+* InvitationProjectGrant - project access chosen when an employee is invited
+                      (2026-11-26). Applied as project memberships ONLY when the
+                      invitation is accepted; never grants access before that.
 """
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, func, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -35,6 +38,9 @@ class Invitation(UUIDPrimaryKeyMixin, Base):
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    # Optional employee name entered by the inviter (2026-11-26); the invitee
+    # may change it when accepting.
+    full_name: Mapped[str | None] = mapped_column(String(150))
     role: Mapped[UserRole] = mapped_column(db_enum(UserRole, "invitation_role"), nullable=False)
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     invited_by_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -45,6 +51,26 @@ class Invitation(UUIDPrimaryKeyMixin, Base):
     accepted_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class InvitationProjectGrant(UUIDPrimaryKeyMixin, Base):
+    """A project the invitee will be able to access once the invitation is
+    accepted. Same organisation as the invitation (checked by the service and
+    by RLS on organization_id)."""
+    __tablename__ = "invitation_project_grants"
+    __table_args__ = (
+        UniqueConstraint("invitation_id", "project_id", name="uq_invitation_project_grants_invitation_project"),
+        CheckConstraint("role IN ('analyst', 'viewer')", name="role_values"),
+    )
+
+    invitation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("invitations.id", ondelete="CASCADE"), nullable=False, index=True)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
 class PasswordResetToken(UUIDPrimaryKeyMixin, Base):

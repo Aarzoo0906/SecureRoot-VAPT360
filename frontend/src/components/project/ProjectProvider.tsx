@@ -12,6 +12,7 @@ import { useAuth } from "../../hooks/useAuth";
 import { ProjectContext, type ProjectContextValue, type ProjectState } from "../../hooks/useProject";
 import { errorMessage } from "../../hooks/useResource";
 import { ApiError } from "../../services/api";
+import { canViewClients } from "../../services/auth";
 import { getProject, type Project } from "../../services/clients";
 
 const STORAGE_KEY = "vapt360.project_id";
@@ -41,7 +42,8 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState<{ id: string; project: Project | null; error: string | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const signedIn = status === "signed-in";
-  const canBrowse = user?.role === "admin" || user?.role === "analyst";
+  // Every tenant role may list clients/projects; viewers get only the projects they are members of.
+  const canBrowse = canViewClients(user);
 
   useEffect(() => {
     if (!signedIn || !projectId) return;

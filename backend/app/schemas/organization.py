@@ -76,6 +76,34 @@ class PlatformOrganization(OrganizationResponse):
     stats: OrganizationStats
 
 
+class PlatformRecentOrganization(BaseModel):
+    id: uuid.UUID
+    name: str
+    slug: str
+    status: OrganizationStatus
+    created_at: datetime
+    users: int = 0
+
+
+class PlatformActivityItem(BaseModel):
+    occurred_at: datetime
+    event_type: str
+    detail: str
+    actor_name: str | None = None
+
+
+class PlatformActivityDay(BaseModel):
+    day: str            # YYYY-MM-DD (UTC)
+    events: int
+    organizations_created: int
+
+
+class PlatformOrganizationUsers(BaseModel):
+    name: str
+    users: int
+    active_users: int
+
+
 class PlatformOverview(BaseModel):
     organizations: int
     active_organizations: int
@@ -86,6 +114,14 @@ class PlatformOverview(BaseModel):
     open_findings: int
     worker_status: str
     healthy_workers: int
+    # Platform administration metrics (2026-11-26). Real data only: counts,
+    # organisation names and platform audit events; never tenant findings.
+    active_users: int = 0
+    pending_invitations: int = 0
+    recent_organizations: list[PlatformRecentOrganization] = Field(default_factory=list)
+    recent_activity: list[PlatformActivityItem] = Field(default_factory=list)
+    daily_activity: list[PlatformActivityDay] = Field(default_factory=list)
+    users_by_organization: list[PlatformOrganizationUsers] = Field(default_factory=list)
 
 
 class OrgUser(BaseModel):
@@ -98,18 +134,117 @@ class OrgUser(BaseModel):
     is_active: bool
     organization_id: uuid.UUID | None
     created_at: datetime
+    # Team Members page (2026-11-26). Filled by GET /organization/users.
+    last_login_at: datetime | None = None
+    invited_by_name: str | None = None
+    invited_by_email: str | None = None
+    invited_at: datetime | None = None
+    # Projects reachable through memberships; null for Organisation Admins (all projects).
+    project_count: int | None = None
+
+
+
+class PlatformUser(OrgUser):
+    """A tenant user as the platform super admin sees it (2026-11-25)."""
+    organization_name: str
+    organization_slug: str
+    organization_status: str
+    updated_at: datetime
+    # Only Organisation Admin accounts are managed at platform level.
+    manageable: bool
+    # True when deactivating would leave an active organisation without an
+    # active Organisation Admin (the API refuses that with 409).
+    last_active_admin: bool
+
+
+class PlatformUserDetail(PlatformUser):
+    password_changed_at: datetime | None
+    invited_by_email: str | None
+    invitation_accepted_at: datetime | None
+
+
+class PlatformUserStatusUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    is_active: bool
+
+
+class UserProjectAssignment(BaseModel):
+    """One EXPLICIT project membership of a user (Task 5, 2026-11-25)."""
+    project_id: uuid.UUID
+    # Organisation route: the project's name and code. Platform (Super Admin)
+    # route: always null; names and codes are tenant data (migration d5f7a9c1e3b2).
+    project_name: str | None
+    project_code: str | None
+    project_status: str
+    organization_id: uuid.UUID
+    organization_name: str
+    project_role: str            # the membership role: analyst | viewer
+    effective_role: str          # min(account role, membership role): what the user can actually do
+    origin: str                  # manual | backfill
+    assigned_at: datetime
+
+
+class UserActivityEvent(BaseModel):
+    """One audit event about a user, for the user details drawer (2026-11-26)."""
+    occurred_at: datetime
+    event_type: str
+    detail: str
+    actor_name: str | None = None
+
+
+class UserProjectAccess(BaseModel):
+    """Which projects a user reaches, and how (Task 5, 2026-11-25).
+
+    Organisation Admins reach every project of their organisation through
+    their ACCOUNT role (`organization_wide_access`), never through membership
+    rows; analysts and viewers only through the explicit `assignments`."""
+    user_id: uuid.UUID
+    email: str
+    full_name: str
+    account_role: UserRole
+    is_active: bool
+    organization_id: uuid.UUID
+    organization_name: str
+    organization_wide_access: bool
+    organization_project_count: int
+    assignments: list[UserProjectAssignment]
 
 
 class UserAdminUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: UserRole | None = None
     is_active: bool | None = None
+    # Required (true) to promote someone to Organisation Admin (2026-11-26).
+    confirm_admin: bool = False
+
+
+class ProjectAccessGrant(BaseModel):
+    """One project chosen when inviting an employee."""
+    model_config = ConfigDict(extra="forbid")
+    project_id: uuid.UUID
+    role: str = Field(default="analyst", pattern="^(analyst|viewer)$")
 
 
 class InvitationCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: EmailStr = Field(max_length=255)
     role: UserRole = UserRole.ANALYST
+    full_name: str | None = Field(default=None, max_length=150)
+    # Applied as project memberships only when the invitation is accepted.
+    project_access: list[ProjectAccessGrant] = Field(default_factory=list, max_length=100)
+    # Required (true) for an Organisation Admin invitation sent by an Organisation Admin.
+    confirm_admin: bool = False
+
+    @field_validator("full_name")
+    @classmethod
+    def _strip_name(cls, v: str | None) -> str | None:
+        return (v or "").strip() or None
+
+
+class InvitationProjectAccess(BaseModel):
+    project_id: uuid.UUID
+    project_name: str
+    role: str
 
 
 class InvitationResponse(BaseModel):
@@ -123,6 +258,20 @@ class InvitationResponse(BaseModel):
     accepted_at: datetime | None
     revoked_at: datetime | None
     status: str = "open"
+    full_name: str | None = None
+    # Organisation route only (2026-11-26); empty at platform level.
+    invited_by_name: str | None = None
+    invited_by_email: str | None = None
+    project_access: list[InvitationProjectAccess] = Field(default_factory=list)
+
+
+
+class PlatformInvitation(InvitationResponse):
+    """An Organisation Admin invitation as the platform super admin sees it
+    (2026-11-25). Never carries the token or its hash."""
+    organization_name: str
+    organization_slug: str
+    invited_by_email: str | None
 
 
 class InvitationCreated(BaseModel):

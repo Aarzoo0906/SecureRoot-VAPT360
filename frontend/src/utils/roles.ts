@@ -27,10 +27,23 @@ export function roleLabel(role: string | null | undefined): string {
   return (ROLE_LABELS as Record<string, string>)[role] ?? role;
 }
 
+/** One-line descriptions of the tenant roles (Team Members page). */
+export const ROLE_DESCRIPTIONS: Readonly<Record<"admin" | "analyst" | "viewer", string>> = {
+  admin: "Manages organisation, employees and settings.",
+  analyst: "Can work on assigned security projects.",
+  viewer: "Can view assigned projects and reports.",
+};
+
+/** Description for a tenant role; empty for anything else (never guessed). */
+export function roleDescription(role: string | null | undefined): string {
+  if (!role) return "";
+  return (ROLE_DESCRIPTIONS as Record<string, string>)[role] ?? "";
+}
+
 /** Roles an Organisation Admin may assign or invite (never super_admin). */
 export const TENANT_ROLES: readonly AccountRole[] = ["admin", "analyst", "viewer"];
 
-export const PLATFORM_PAGES: readonly PlatformPageKey[] = ["platform-overview", "platform-organizations", "system-health"];
+export const PLATFORM_PAGES: readonly PlatformPageKey[] = ["platform-overview", "platform-organizations", "platform-audit", "system-health"];
 export const ORGANISATION_PAGES: readonly OrganisationPageKey[] = ["organization-profile", "organization-users", "audit-activity"];
 const PUBLIC: ReadonlySet<string> = new Set(["home", "login", "register", "forgot-password", "reset-password", "accept-invitation"]);
 

@@ -39,6 +39,8 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Final sprint Day 1: set on every password change. Tokens carry the value
     # they were issued under (claim "pwd"); a mismatch ends the session.
     password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # 2026-11-26: set on every successful sign-in (password login only).
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     created_clients: Mapped[list["Client"]] = relationship(back_populates="created_by")
     created_projects: Mapped[list["Project"]] = relationship(back_populates="created_by")

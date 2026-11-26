@@ -123,7 +123,7 @@ const OVERVIEW: { Icon: LucideIcon; title: string; text: string; tone: string }[
   { Icon: ShieldAlert, title: "Vulnerability Management", text: "One finding per unique issue per asset, with occurrence history and an analyst-controlled lifecycle.", tone: "text-red-300" },
   { Icon: Target, title: "Risk Prioritization", text: "Normalized severity with scanner provenance, CVSS where available, and correlation across tools.", tone: "text-amber-300" },
   { Icon: Eye, title: "Evidence Management", text: "Redacted, bounded excerpts hashed as stored. Raw requests, responses and secrets never persist.", tone: "text-violet-300" },
-  { Icon: FileText, title: "Security Reporting", text: "Dashboards and summaries today; client-ready report generation is a later roadmap phase.", tone: "text-emerald-300" },
+  { Icon: FileText, title: "Security Reporting", text: "Dashboards, PDF assessment reports and report history, scoped to each client project.", tone: "text-emerald-300" },
 ];
 
 export function PlatformOverview() {

@@ -175,6 +175,8 @@ export interface BulkStatusUpdate {
   finding_ids: string[];
   status: ApiFindingStatus;
   reason?: string;
+  /** accepted_risk only: ISO end of the acceptance (2026-11-26). */
+  risk_accepted_until?: string;
 }
 
 export interface BulkStatusItem {

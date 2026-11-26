@@ -481,7 +481,7 @@ def committed_jobs(test_engine):
         # ids are recorded as soon as each row exists, so a failure part-way
         # through setup is still cleaned up (2026-11-19: a setup error left
         # committed rows behind in the test database).
-        admin = auth_service.register_user(s, email=f"conc-{tag}@example.com", full_name="Conc Admin",
+        admin = auth_service.register_user(s, organization_id=auth_service.default_organization_id(s), email=f"conc-{tag}@example.com", full_name="Conc Admin",
                                            password=STRONG_PASSWORD, role=UserRole.ADMIN)
         ids = {"user": admin.id, "client": None, "project": None, "profile": None, "jobs": []}
         c = Client(name=f"Concurrency {tag}", created_by_id=admin.id); s.add(c); s.flush()
