@@ -1,0 +1,24 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.4",
+  "serialNumber": "urn:uuid:9a2b6c1e-7d4f-4b8a-9c3e-1f2d3c4b5a69",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2022-03-15T12:00:00Z",
+    "tools": [{"vendor": "Example", "name": "legacy-generator", "version": "0.5.0"}]
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "requests",
+      "author": "Example Maintainer",
+      "name": "requests",
+      "version": "2.31.0",
+      "purl": "pkg:pypi/requests@2.31.0",
+      "hashes": [{"alg": "MD5", "content": "d41d8cd98f00b204e9800998ecf8427e"}],
+      "licenses": [{"license": {"name": "Example Licence 1.0", "url": "https://example.org/licence"}}]
+    },
+    {"type": "library", "bom-ref": "urllib3", "name": "urllib3", "version": "2.0.7", "purl": "pkg:pypi/urllib3@2.0.7"}
+  ],
+  "dependencies": [{"ref": "requests", "dependsOn": ["urllib3"]}]
+}

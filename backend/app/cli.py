@@ -154,6 +154,10 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--apply", action="store_true")
     r.set_defaults(func=purge_retention)
 
+    # Phase 2A (2026-12-01): offline vulnerability catalogue importers (operator-supplied files only).
+    from app.modules.sbom.catalogue.commands import add_parsers as add_catalogue_parsers
+    add_catalogue_parsers(sub)
+
     args = parser.parse_args(argv)
     return args.func(args)
 

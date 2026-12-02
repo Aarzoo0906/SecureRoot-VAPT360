@@ -55,7 +55,9 @@ export const PUBLIC_PAGES: ReadonlySet<string> = new Set([
 /** Public pages that accept a one-time `?token=` in the hash query. */
 export const TOKEN_PAGES: ReadonlySet<string> = new Set(["reset-password", "accept-invitation"]);
 /** List pages whose filters live in the hash query. */
-export const QUERY_PAGES: ReadonlySet<string> = new Set(["vulnerabilities"]);
+// sbom-inventory (checkpoint 5C.3): filters validated by utils/sbomInventory.ts.
+// sbom-vex (Phase 2B): tab and filters validated by utils/sbomVex.ts.
+export const QUERY_PAGES: ReadonlySet<string> = new Set(["vulnerabilities", "sbom-inventory", "sbom-vulnerabilities", "sbom-vex"]);
 export const MAX_QUERY_LENGTH = 1000;
 const SAFE_SEGMENT = /^[A-Za-z0-9._~-]{1,100}$/;
 /** Mirrors the backend's TokenBody (20-200 chars); URL-safe alphabet only. */

@@ -42,7 +42,7 @@ ROUNDTRIP_ENV = "VAPT360_RUN_MIGRATION_ROUNDTRIP"
 
 NOW = datetime.now(UTC)
 PREVIOUS_REVISION = "a3c368f65aad"
-THIS_REVISION = "f1b3d5e7a9c2"   # head after multi-tenancy, identity lifecycle and persisted reports
+THIS_REVISION = "a4c6e8f0b2d1"   # head after the VEX tables (Phase 2B); before that ... SBOM tables, the vulnerability catalogue and the project vulnerability analysis
 
 
 def make_job(db, asset: Asset, scanner="zap-baseline") -> ScanJob:

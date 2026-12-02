@@ -38,13 +38,17 @@ export class ApiError extends Error {
   readonly detail: string | null;
   /** Per-field validation messages (empty when the error is not field-level). */
   readonly fieldErrors: FieldErrors;
+  /** The response's parsed `detail` value as sent (structured error bodies, e.g. SBOM imports); null when absent. */
+  readonly raw: unknown;
 
-  constructor(message: string, status: number | null = null, detail: string | null = null, fieldErrors: FieldErrors = {}) {
+  constructor(message: string, status: number | null = null, detail: string | null = null, fieldErrors: FieldErrors = {},
+              raw: unknown = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.detail = detail;
     this.fieldErrors = fieldErrors;
+    this.raw = raw;
   }
 
   /** True when the server rejected the request body (422) rather than failing. */
@@ -261,18 +265,18 @@ const buildQuery = (query: RequestOptions["query"]): string => {
   return text ? `?${text}` : "";
 };
 
-const extractDetail = async (response: Response): Promise<{ message: string | null; fieldErrors: FieldErrors }> => {
+const extractDetail = async (response: Response): Promise<{ message: string | null; fieldErrors: FieldErrors; raw: unknown }> => {
   try {
     const data = (await response.json()) as { detail?: unknown };
-    return parseErrorDetail(data.detail);
+    return { ...parseErrorDetail(data.detail), raw: data.detail ?? null };
   } catch {
-    return { message: null, fieldErrors: {} }; /* non-JSON body */
+    return { message: null, fieldErrors: {}, raw: null }; /* non-JSON body */
   }
 };
 
 const failure = async (response: Response): Promise<ApiError> => {
-  const { message, fieldErrors } = await extractDetail(response);
-  return new ApiError(message ?? `Request failed with status ${response.status}`, response.status, message, fieldErrors);
+  const { message, fieldErrors, raw } = await extractDetail(response);
+  return new ApiError(message ?? `Request failed with status ${response.status}`, response.status, message, fieldErrors, raw);
 };
 
 const linkSignal = (signal: AbortSignal | undefined, controller: AbortController) =>

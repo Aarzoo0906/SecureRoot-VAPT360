@@ -23,6 +23,7 @@ from app.api.routes import (
     users,
     workers,
 )
+from app.modules import mount_enabled_modules
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(auth.router)
@@ -54,5 +55,9 @@ api_router.include_router(mobile.router)
 api_router.include_router(imports.router)
 api_router.include_router(organization.router)   # 2026-11-23 multi-tenancy
 api_router.include_router(platform.router)
+
+# Optional feature modules (2026-11-27), after every core router. With every
+# module disabled (the default) this adds nothing at all (app/modules).
+mount_enabled_modules(api_router)
 
 __all__ = ["api_router"]

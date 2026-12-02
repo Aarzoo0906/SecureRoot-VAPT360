@@ -1,6 +1,7 @@
 import {
   Activity,
   Boxes,
+  Bug,
   Building2,
   ClipboardList,
   Gauge,
@@ -10,23 +11,37 @@ import {
   History,
   LayoutDashboard,
   Network,
+  Package,
+  Layers,
+  PackageSearch,
+  Files,
+  GitFork,
   Plug,
   Radar,
   ScrollText,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
   UserCog,
   Users,
   type LucideIcon,
 } from "lucide-react";
 import type { PageKey } from "../../types";
+import { filterGroupsForModules, NO_MODULES, type EnabledModules, type ModuleKey } from "../../utils/modules";
 import { filterGroupsForRole } from "../../utils/roles";
 
 export interface NavItem {
   key: PageKey;
   label: string;
   icon: LucideIcon;
+  /**
+   * Optional feature module this page belongs to (utils/modules.ts). The item
+   * is shown only while the backend reports the module as enabled. Add it
+   * only together with the page itself: never list a module page that does
+   * not exist yet.
+   */
+  module?: ModuleKey;
 }
 
 export interface NavGroup {
@@ -70,6 +85,22 @@ export const navigationGroups: NavGroup[] = [
     ],
   },
   {
+    // Optional module (2026-11-27): every item is hidden unless GET /api/v1/modules lists "sbom".
+    title: "SBOM Management",
+    items: [
+      { key: "sbom-overview", label: "SBOM Overview", icon: PackageSearch, module: "sbom" },
+      { key: "sbom-documents", label: "SBOM Documents", icon: Files, module: "sbom" },
+      // Project-wide inventory (checkpoint 5C.3): one row per component version across the project's SBOMs.
+      { key: "sbom-inventory", label: "Component Inventory", icon: Layers, module: "sbom" },
+      // Phase 2A: project vulnerability analysis; shown only while the backend reports "sbom-vulnerabilities".
+      { key: "sbom-vulnerabilities", label: "SBOM Vulnerabilities", icon: Bug, module: "sbom-vulnerabilities" },
+      // Phase 2B: VEX documents, statements and analyst review; shown only while the backend reports "sbom-vex".
+      { key: "sbom-vex", label: "VEX", icon: ShieldCheck, module: "sbom-vex" },
+      { key: "sbom-components", label: "SBOM Components", icon: Package, module: "sbom" },
+      { key: "sbom-dependencies", label: "SBOM Dependencies", icon: GitFork, module: "sbom" },
+    ],
+  },
+  {
     title: "Organisation",
     items: [
       { key: "organization-profile", label: "Organisation Profile", icon: Building2 },
@@ -92,9 +123,15 @@ export const navigationGroups: NavGroup[] = [
   },
 ];
 
-/** The groups a role may see in the sidebar (empty when signed out). */
-export const navigationForRole = (role: string | null | undefined): NavGroup[] =>
-  filterGroupsForRole(navigationGroups, role);
+/**
+ * The groups a role may see in the sidebar (empty when signed out). Items of
+ * optional modules additionally need their module enabled (none by default).
+ */
+export const navigationForRole = (role: string | null | undefined, enabledModules: EnabledModules = NO_MODULES): NavGroup[] =>
+  filterGroupsForModules(filterGroupsForRole(navigationGroups, role), enabledModules);
 
 export const findNavItem = (key: PageKey): NavItem | undefined =>
   navigationGroups.flatMap((group) => group.items).find((item) => item.key === key);
+
+/** The optional module a page belongs to (undefined for core pages). */
+export const moduleForPage = (key: PageKey): ModuleKey | undefined => findNavItem(key)?.module;

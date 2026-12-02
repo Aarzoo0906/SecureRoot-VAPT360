@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic fixture: the same BOM as cyclonedx-1.6.json, in XML. -->
+<bom xmlns="http://cyclonedx.org/schema/bom/1.6" serialNumber="urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79" version="2">
+  <metadata>
+    <timestamp>2024-05-01T10:00:00Z</timestamp>
+    <lifecycles><lifecycle><phase>build</phase></lifecycle></lifecycles>
+    <tools>
+      <components>
+        <component type="application">
+          <group>example</group>
+          <name>example-sbom-generator</name>
+          <version>2.1.0</version>
+        </component>
+      </components>
+    </tools>
+    <authors><author><name>Jane Developer</name><email>jane@example.com</email></author></authors>
+    <component type="application" bom-ref="acme-portal">
+      <name>acme-portal</name>
+      <version>3.2.0</version>
+      <purl>pkg:generic/acme-portal@3.2.0</purl>
+    </component>
+    <supplier><name>Example Corp</name><url>https://example.com</url></supplier>
+    <licenses><license><id>CC0-1.0</id></license></licenses>
+    <properties><property name="example:build-id">4711</property></properties>
+  </metadata>
+  <components>
+    <component type="library" bom-ref="pkg:maven/org.apache.commons/commons-text@1.10.0?type=jar">
+      <supplier><name>The Apache Software Foundation</name><url>https://www.apache.org</url></supplier>
+      <group>org.apache.commons</group>
+      <name>commons-text</name>
+      <version>1.10.0</version>
+      <description>Apache Commons Text is a library focused on algorithms working on strings.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-1">3363381AEF8CEF2DBC1023B3E3A9433B08B64E01</hash>
+        <hash alg="SHA-256">770cd5f6b9c5f8bf05fb01c6d2a1d8fcbd2cd1a2b9a24d7b2e0c7b3d5f3e1a10</hash>
+      </hashes>
+      <licenses><license acknowledgement="declared"><id>Apache-2.0</id></license></licenses>
+      <cpe>cpe:2.3:a:apache:commons_text:1.10.0:*:*:*:*:*:*:*</cpe>
+      <purl>pkg:maven/org.apache.commons/commons-text@1.10.0?type=jar</purl>
+      <externalReferences>
+        <reference type="vcs"><url>https://github.com/apache/commons-text</url></reference>
+        <reference type="website"><url>https://commons.apache.org/proper/commons-text/</url></reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="pkg:npm/lodash@4.17.21">
+      <name>lodash</name>
+      <version>4.17.21</version>
+      <licenses><expression>MIT</expression></licenses>
+      <purl>pkg:npm/lodash@4.17.21</purl>
+      <properties><property name="example:direct">true</property></properties>
+    </component>
+    <component type="framework" bom-ref="acme-ui">
+      <publisher>Example Corp</publisher>
+      <name>acme-ui</name>
+      <components>
+        <component type="library" bom-ref="acme-ui-icons"><name>acme-ui-icons</name><version>2.0</version></component>
+      </components>
+    </component>
+    <component type="library">
+      <name>zlib</name>
+      <version>1.3</version>
+      <purl>pkg:generic/zlib@1.3</purl>
+    </component>
+  </components>
+  <services>
+    <service bom-ref="svc-auth"><name>auth-service</name><version>1</version></service>
+  </services>
+  <dependencies>
+    <dependency ref="acme-portal">
+      <dependency ref="pkg:maven/org.apache.commons/commons-text@1.10.0?type=jar"/>
+      <dependency ref="pkg:npm/lodash@4.17.21"/>
+      <dependency ref="acme-ui"/>
+      <dependency ref="svc-auth"/>
+    </dependency>
+    <dependency ref="acme-ui"><dependency ref="acme-ui-icons"/></dependency>
+    <dependency ref="pkg:npm/lodash@4.17.21"/>
+    <dependency ref="pkg:maven/org.apache.commons/commons-text@1.10.0?type=jar">
+      <dependency ref="pkg:maven/org.apache.commons/commons-lang3@3.12.0"/>
+    </dependency>
+  </dependencies>
+  <compositions>
+    <composition>
+      <aggregate>incomplete</aggregate>
+      <assemblies><assembly ref="acme-portal"/></assemblies>
+    </composition>
+  </compositions>
+</bom>

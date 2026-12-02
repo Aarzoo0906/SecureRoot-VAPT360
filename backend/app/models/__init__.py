@@ -27,14 +27,38 @@ from app.models.organization import Organization, OrganizationStatus
 from app.models.project import Project
 from app.models.report import Report
 from app.models.project_member import ProjectMember
+from app.models.sbom import SbomComponent, SbomDependency, SbomDocument   # Phase 1 SBOM (2026-11-27)
+from app.models.sbom_vulnerability import (   # Phase 2A project-level analysis (2026-12-01)
+    SbomComponentVulnerabilityMatch, SbomVulnerabilityAnalysis, SbomVulnerabilityComponentResult,
+)
+from app.models.sbom_vex import (   # Phase 2B VEX and analyst decisions (2026-12-02)
+    VexDecision, VexDecisionEvent, VexDocument, VexStatement, VexStatementComponent,
+)
 from app.models.scan_job import ScanJob
 from app.models.scan_profile import ScanProfile
 from app.models.scope import ScopeApproval, ScopeEntry
 from app.models.user import User
+from app.models.vulnerability import (   # Phase 2A vulnerability catalogue (2026-12-01)
+    VulnAffectedPackage, VulnAlias, VulnReference, VulnSeverity, VulnSourceRecord, VulnSyncRun,
+)
 from app.models.worker_instance import WorkerInstance
 
 __all__ = [
     "Base",
+    "VexDocument",
+    "VexStatement",
+    "VexStatementComponent",
+    "VexDecision",
+    "VexDecisionEvent",
+    "VulnSyncRun",
+    "VulnSourceRecord",
+    "VulnAlias",
+    "VulnAffectedPackage",
+    "VulnSeverity",
+    "VulnReference",
+    "SbomVulnerabilityAnalysis",
+    "SbomVulnerabilityComponentResult",
+    "SbomComponentVulnerabilityMatch",
     "Organization",
     "OrganizationStatus",
     "User",
@@ -45,6 +69,9 @@ __all__ = [
     "Asset",
     "ApiSpecification",
     "MobileArtifact",
+    "SbomDocument",
+    "SbomComponent",
+    "SbomDependency",
     "ScanJob",
     "ScanProfile",
     "AuditEvent",

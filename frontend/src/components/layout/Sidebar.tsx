@@ -1,6 +1,7 @@
 import { ChevronsLeft, ChevronsRight, ShieldCheck, X } from "lucide-react";
 import type { PageKey } from "../../types";
 import { useAuth } from "../../hooks/useAuth";
+import { useModules } from "../../hooks/useModules";
 import { navigationForRole } from "../navigation/navigation";
 
 interface SidebarProps {
@@ -22,8 +23,10 @@ export function Sidebar({
 }: SidebarProps) {
   const width = collapsed ? "lg:w-[72px]" : "lg:w-64";
   // Role-based groups (utils/roles.ts); the backend enforces access again.
+  // Optional-module items appear only while their module is enabled (utils/modules.ts).
   const { user } = useAuth();
-  const groups = navigationForRole(user?.role);
+  const { enabled } = useModules();
+  const groups = navigationForRole(user?.role, enabled);
 
   return (
     <>

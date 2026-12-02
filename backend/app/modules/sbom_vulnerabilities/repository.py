@@ -1,0 +1,352 @@
+"""SQL for project-level SBOM vulnerability analysis (Phase 2A, checkpoint 2A.4).
+
+Every tenant query names the authorised `project_id` explicitly (RLS only
+checks the organisation; membership is ensure_project's job). Catalogue
+queries read only active records (withdrawn OSV / rejected NVD never match).
+
+Bounded access:
+* the inventory is read with keyset pagination, `CHUNK` identities at a time;
+* candidates are fetched per chunk with ONE query for OSV packages and ONE for
+  NVD CPE pairs (each set <= CHUNK), plus one for their aliases / trees;
+* results and matches are bulk-inserted per chunk; no per-component query.
+"""
+from __future__ import annotations
+
+import uuid
+from collections import defaultdict
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import Select, and_, case, distinct, func, insert, literal, or_, select, text, tuple_, update
+from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.orm import Session
+
+from app.models.finding import Finding
+from app.models.sbom import SbomComponent, SbomDocument
+from app.models.sbom_vulnerability import (
+    ACTIVE_STATUSES, SbomComponentVulnerabilityMatch as M, SbomVulnerabilityAnalysis as A,
+    SbomVulnerabilityComponentResult as CR,
+)
+from app.models.vulnerability import (
+    VulnAffectedPackage as AP, VulnAlias as AL, VulnReference as REF, VulnSeverity as SEV, VulnSourceRecord as R,
+    VulnSyncRun as RUN,
+)
+from app.modules.sbom_vulnerabilities.evaluation import ComponentRow, nvd_record, osv_record
+
+CHUNK = 500
+MAX_RELATED_FINDINGS = 50
+MAX_DETAIL_PER_RECORD = 50
+ABANDON_AFTER_MINUTES = 30
+LIKE_ESCAPE = "\\"
+# Half-open bands [lower, upper) of the source-supplied CVSS base score (0.0-10.0, one decimal); the ONE table used
+# for both the displayed band (severity_band) and the severity filter. 0.0 (CVSS "None") is grouped with Low: the
+# platform scale has no None band, and the display always showed it as Low. A missing score is "unscored".
+SEVERITY_BANDS = {"critical": (9.0, None), "high": (7.0, 9.0), "medium": (4.0, 7.0), "low": (0.0, 4.0)}
+
+
+def severity_band(score: float | None) -> str:
+    if score is None:
+        return "unscored"
+    for band, (lower, upper) in SEVERITY_BANDS.items():
+        if score >= lower and (upper is None or score < upper):
+            return band
+    return "low"                                # below 0 cannot be stored (base_score CHECK 0..10)
+
+
+def _active_documents(project_id: uuid.UUID):
+    return and_(SbomDocument.project_id == project_id, SbomDocument.archived_at.is_(None),
+                SbomDocument.import_status == "completed")
+
+
+# ---------------------------------------------------------------- inventory and snapshots
+
+def inventory_state(db: Session, project_id: uuid.UUID) -> tuple[int, datetime | None, int]:
+    """(active completed documents, latest import time, distinct component identities)."""
+    docs, latest = db.execute(select(func.count(), func.max(SbomDocument.imported_at))
+                              .where(_active_documents(project_id))).one()
+    identities = db.execute(select(func.count(distinct(SbomComponent.identity_key)))
+                            .join(SbomDocument, SbomDocument.id == SbomComponent.sbom_document_id)
+                            .where(SbomComponent.project_id == project_id, _active_documents(project_id))).scalar_one()
+    return int(docs), latest, int(identities)
+
+
+def catalogue_state(db: Session) -> tuple[datetime | None, int]:
+    """(latest completed import run, active catalogue records)."""
+    latest = db.execute(select(func.max(RUN.finished_at)).where(RUN.status == "completed")).scalar_one()
+    active = db.execute(select(func.count()).select_from(R).where(R.status == "active")).scalar_one()
+    return latest, int(active)
+
+
+def component_chunk(db: Session, project_id: uuid.UUID, after: str | None, limit: int = CHUNK) -> list[ComponentRow]:
+    """Distinct identities of the active inventory (latest occurrence's purl/CPE/version), keyset-paged."""
+    stmt = (select(SbomComponent.identity_key, SbomComponent.purl, SbomComponent.cpe, SbomComponent.version)
+            .ext(distinct_on(SbomComponent.identity_key))
+            .join(SbomDocument, SbomDocument.id == SbomComponent.sbom_document_id)
+            .where(SbomComponent.project_id == project_id, _active_documents(project_id))
+            .order_by(SbomComponent.identity_key, SbomDocument.imported_at.desc(), SbomComponent.id)
+            .limit(limit))
+    if after is not None:
+        stmt = stmt.where(SbomComponent.identity_key > after)
+    return [ComponentRow(*row) for row in db.execute(stmt).all()]
+
+
+# ---------------------------------------------------------------- candidates
+
+class Candidates:
+    """Engine records of one chunk, indexed by the identity that selected them (no all-pairs evaluation)."""
+
+    def __init__(self) -> None:
+        self.records: dict[uuid.UUID, Any] = {}
+        self.canonical: dict[uuid.UUID, str] = {}
+        self.by_key: dict[tuple[str, str], list[uuid.UUID]] = defaultdict(list)
+
+    def for_key(self, key: tuple[str, str] | None) -> list[tuple[uuid.UUID, Any]]:
+        if key is None:
+            return []
+        return [(rid, self.records[rid]) for rid in dict.fromkeys(self.by_key.get(key, []))]
+
+
+def osv_candidates(db: Session, packages: set[tuple[str, str]]) -> Candidates:
+    """Active OSV records affecting any (ecosystem, normalised name) of the chunk; one query + one for aliases."""
+    out = Candidates()
+    if not packages:
+        return out
+    rows = db.execute(select(AP.record_id, R.source_id, R.canonical_id, AP.ecosystem, AP.package_name, AP.package_name_original,
+                             AP.ranges, AP.versions, AP.versions_truncated)
+                      .join(R, R.id == AP.record_id)
+                      .where(AP.source == "osv", R.status == "active",
+                             tuple_(AP.ecosystem, AP.package_name).in_(sorted(packages)))).all()
+    by_record: dict[uuid.UUID, list[dict[str, Any]]] = defaultdict(list)
+    source_ids: dict[uuid.UUID, str] = {}
+    for r in rows:
+        by_record[r.record_id].append({"ecosystem": r.ecosystem, "package_name_original": r.package_name_original,
+                                       "ranges": r.ranges, "versions": r.versions, "versions_truncated": r.versions_truncated})
+        source_ids[r.record_id] = r.source_id
+        out.canonical[r.record_id] = r.canonical_id
+        out.by_key[(r.ecosystem, r.package_name)].append(r.record_id)
+    aliases: dict[uuid.UUID, list[str]] = defaultdict(list)
+    if by_record:
+        for rid, alias in db.execute(select(AL.record_id, AL.alias).where(AL.record_id.in_(list(by_record)))).all():
+            aliases[rid].append(alias)
+    out.records = {rid: osv_record(source_ids[rid], aliases[rid], False, affected) for rid, affected in by_record.items()}
+    return out
+
+
+def nvd_candidates(db: Session, cpe_pairs: set[tuple[str, str]]) -> Candidates:
+    """Active NVD records with a vulnerable cpeMatch for any (vendor, product) of the chunk; trees kept whole."""
+    out = Candidates()
+    if not cpe_pairs:
+        return out
+    pairs = db.execute(select(AP.record_id, AP.cpe_vendor, AP.cpe_product).distinct()
+                       .where(AP.source == "nvd", tuple_(AP.cpe_vendor, AP.cpe_product).in_(sorted(cpe_pairs)))).all()
+    ids = list({p.record_id for p in pairs})
+    if not ids:
+        return out
+    rows = db.execute(select(R.id, R.source_id, R.canonical_id, R.configurations)
+                      .where(R.id.in_(ids), R.source == "nvd", R.status == "active")).all()
+    out.records = {r.id: nvd_record(r.source_id, False, r.configurations) for r in rows}
+    out.canonical = {r.id: r.canonical_id for r in rows}
+    for p in pairs:
+        if p.record_id in out.records:
+            out.by_key[(p.cpe_vendor, p.cpe_product)].append(p.record_id)
+    return out
+
+
+# ---------------------------------------------------------------- writes (inside the analysis transaction)
+
+def insert_results(db: Session, results: list[dict[str, Any]], matches: list[dict[str, Any]]) -> None:
+    if results:
+        db.execute(insert(CR.__table__), results)
+    if matches:
+        db.execute(insert(M.__table__), matches)
+
+
+def mark_abandoned(db: Session, project_id: uuid.UUID) -> list[uuid.UUID]:
+    """Queued/running analyses of this project older than ABANDON_AFTER_MINUTES (e.g. the API process restarted)
+    -> failed. Age: a running analysis counts from started_at, a queued one from requested_at, so a long wait in
+    the queue never abandons an analysis that started recently. Returns the ids that were marked."""
+    age_from = func.coalesce(A.started_at, A.requested_at)
+    rows = db.execute(update(A).where(A.project_id == project_id, A.status.in_(ACTIVE_STATUSES),
+                                      age_from < func.now() - text(f"interval '{ABANDON_AFTER_MINUTES} minutes'"))
+                      .values(status="failed", failed_at=func.clock_timestamp(), error_code="abandoned", updated_at=func.now())
+                      .returning(A.id)).all()
+    return [row[0] for row in rows]
+
+
+# ---------------------------------------------------------------- reads
+
+def latest_analysis(db: Session, project_id: uuid.UUID, *, completed: bool = False) -> A | None:
+    stmt = select(A).where(A.project_id == project_id)
+    if completed:
+        stmt = stmt.where(A.status == "completed")
+    return db.execute(stmt.order_by(A.requested_at.desc(), A.id).limit(1)).scalar_one_or_none()
+
+
+def _like(q: str) -> str:
+    return "%" + q.replace(LIKE_ESCAPE, LIKE_ESCAPE * 2).replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _severity_scores():
+    return (select(SEV.record_id, func.max(SEV.base_score).label("score"))
+            .where(SEV.kind == "cvss", SEV.base_score.is_not(None)).group_by(SEV.record_id).subquery("sev"))
+
+
+def vulnerability_groups(analysis: A, *, q: str | None, match_class: str | None, ecosystem: str | None,
+                         source: str | None) -> Select:
+    """One row per canonical vulnerability of the analysis (project-scoped), with aggregates."""
+    sev = _severity_scores()
+    conditions = [M.analysis_id == analysis.id, M.project_id == analysis.project_id]
+    if match_class:
+        conditions.append(M.match_class == match_class)
+    if source:
+        conditions.append(M.source == source)
+    if ecosystem:
+        conditions.append(CR.ecosystem == ecosystem)
+    if q:
+        pattern = _like(q)
+        conditions.append(or_(M.canonical_id.ilike(pattern, escape=LIKE_ESCAPE), M.source_id.ilike(pattern, escape=LIKE_ESCAPE),
+                              CR.package_name.ilike(pattern, escape=LIKE_ESCAPE), R.summary.ilike(pattern, escape=LIKE_ESCAPE)))
+    rank = case((M.match_class == "confirmed", 0), (M.match_class == "probable", 1), else_=2)
+    return (select(M.canonical_id.label("canonical_id"),
+                   func.min(rank).label("best_rank"),
+                   func.count(distinct(M.identity_key)).label("component_count"),
+                   func.count().filter(M.match_class == "confirmed").label("confirmed"),
+                   func.count().filter(M.match_class == "probable").label("probable"),
+                   func.count().filter(M.match_class == "insufficient_information").label("insufficient"),
+                   func.array_agg(distinct(M.source)).label("sources"),
+                   func.max(sev.c.score).label("max_score"),
+                   func.max(R.summary).label("summary"))
+            .select_from(M)
+            .join(CR, and_(CR.analysis_id == M.analysis_id, CR.identity_key == M.identity_key))
+            .join(R, R.id == M.source_record_id)
+            .outerjoin(sev, sev.c.record_id == M.source_record_id)
+            .where(*conditions)
+            .group_by(M.canonical_id))
+
+
+def list_vulnerabilities(db: Session, analysis: A, *, q: str | None, match_class: str | None, ecosystem: str | None,
+                         source: str | None, severity: str | None, sort: str, limit: int, offset: int):
+    groups = vulnerability_groups(analysis, q=q, match_class=match_class, ecosystem=ecosystem, source=source).subquery("g")
+    stmt = select(groups)
+    if severity == "unscored":
+        stmt = stmt.where(groups.c.max_score.is_(None))
+    elif severity:
+        lower, upper = SEVERITY_BANDS[severity]
+        stmt = stmt.where(groups.c.max_score >= lower)
+        if upper is not None:
+            stmt = stmt.where(groups.c.max_score < upper)
+    order = {"severity": [groups.c.max_score.desc().nulls_last(), groups.c.best_rank],
+             "match": [groups.c.best_rank, groups.c.max_score.desc().nulls_last()],
+             "components": [groups.c.component_count.desc(), groups.c.best_rank],
+             "id": []}[sort]
+    total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar_one()
+    rows = db.execute(stmt.order_by(*order, groups.c.canonical_id).limit(limit).offset(offset)).mappings().all()
+    return [dict(r) for r in rows], int(total)
+
+
+def vulnerability_summary(db: Session, analysis: A) -> dict[str, int]:
+    groups = vulnerability_groups(analysis, q=None, match_class=None, ecosystem=None, source=None).subquery("g")
+    row = db.execute(select(func.count(), func.count().filter(groups.c.best_rank == 0),
+                            func.count().filter(groups.c.best_rank == 1), func.count().filter(groups.c.best_rank == 2))
+                     .select_from(groups)).one()
+    affected = db.execute(select(func.count(distinct(M.identity_key)))
+                          .where(M.analysis_id == analysis.id, M.project_id == analysis.project_id)).scalar_one()
+    return {"vulnerabilities": row[0], "with_confirmed": row[1], "probable_only": row[2], "insufficient_only": row[3],
+            "affected_components": int(affected)}
+
+
+def matches_for(db: Session, analysis: A, *, canonical_id: str | None = None, identity_key: str | None = None) -> list[dict[str, Any]]:
+    conditions = [M.analysis_id == analysis.id, M.project_id == analysis.project_id]
+    if canonical_id is not None:
+        conditions.append(M.canonical_id == canonical_id)
+    if identity_key is not None:
+        conditions.append(M.identity_key == identity_key)
+    rank = case((M.match_class == "confirmed", 0), (M.match_class == "probable", 1), else_=2)
+    rows = db.execute(select(M, CR.package_name, CR.package_name_original, CR.ecosystem, CR.purl, CR.cpe,
+                             CR.evaluated_version.label("component_version"), R.summary)
+                      .join(CR, and_(CR.analysis_id == M.analysis_id, CR.identity_key == M.identity_key))
+                      .join(R, R.id == M.source_record_id)
+                      .where(*conditions).order_by(rank, M.canonical_id, M.identity_key, M.source_id).limit(500)).all()
+    out = []
+    for row in rows:
+        m = row[0]
+        out.append({c: getattr(m, c) for c in ("identity_key", "source_record_id", "source", "source_id", "canonical_id",
+                                                "match_class", "matched_identifier", "evaluated_version", "comparator",
+                                                "matched_range", "fixed_versions", "reasons", "evidence")}
+                   | {"package_name": row.package_name, "package_name_original": row.package_name_original,
+                      "ecosystem": row.ecosystem, "purl": row.purl, "cpe": row.cpe, "summary": row.summary})
+    return out
+
+
+def records_detail(db: Session, record_ids: list[uuid.UUID]) -> list[dict[str, Any]]:
+    """Source records with aliases, severities, references and affected packages (each bounded)."""
+    if not record_ids:
+        return []
+    records = db.execute(select(R).where(R.id.in_(record_ids)).order_by(R.source, R.source_id)).scalars().all()
+    def children(model, order):
+        grouped: dict[uuid.UUID, list[Any]] = defaultdict(list)
+        for row in db.execute(select(model).where(model.record_id.in_(record_ids)).order_by(model.record_id, order)).scalars():
+            if len(grouped[row.record_id]) < MAX_DETAIL_PER_RECORD:
+                grouped[row.record_id].append(row)
+        return grouped
+    aliases, sevs = children(AL, AL.alias), children(SEV, SEV.ordinal)
+    refs, affected = children(REF, REF.ordinal), children(AP, AP.ordinal)
+    out = []
+    for r in records:
+        out.append({"id": r.id, "source": r.source, "source_id": r.source_id, "canonical_id": r.canonical_id, "status": r.status,
+                    "vuln_status": r.vuln_status, "source_identifier": r.source_identifier, "schema_version": r.schema_version,
+                    "published_at": r.published_at, "modified_at": r.modified_at, "withdrawn_at": r.withdrawn_at,
+                    "summary": r.summary, "details": r.details,
+                    "aliases": [a.alias for a in aliases[r.id]],
+                    "severities": [{"kind": s.kind, "cvss_version": s.cvss_version, "vector": s.vector,
+                                    "base_score": float(s.base_score) if s.base_score is not None else None,
+                                    "base_severity": s.base_severity, "source_label": s.source_label,
+                                    "metric_type": s.metric_type} for s in sevs[r.id]],
+                    "references": [{"url": x.url, "ref_type": x.ref_type, "source_label": x.source_label, "tags": x.tags}
+                                   for x in refs[r.id]],
+                    "affected": [{"ecosystem": a.ecosystem, "package_name": a.package_name_original or a.package_name,
+                                  "purl": a.purl, "cpe_criteria": a.cpe_criteria, "ranges": a.ranges,
+                                  "versions": (a.versions or [])[:50], "versions_truncated": a.versions_truncated or len(a.versions or []) > 50,
+                                  "configuration_ref": a.configuration_ref} for a in affected[r.id]]})
+    return out
+
+
+def related_findings(db: Session, project_id: uuid.UUID, cve_ids: list[str]) -> list[Finding]:
+    if not cve_ids:
+        return []
+    containment = [Finding.cve_ids.contains([cve]) for cve in cve_ids[:20]]
+    return list(db.execute(select(Finding).where(Finding.project_id == project_id, or_(*containment))
+                           .order_by(Finding.last_seen_at.desc(), Finding.id).limit(MAX_RELATED_FINDINGS)).scalars())
+
+
+def cve_aliases(db: Session, analysis: A, canonical_id: str) -> list[str]:
+    """The canonical id (when a CVE) and the validated CVE aliases of the records matched in this analysis."""
+    record_ids = select(M.source_record_id).where(M.analysis_id == analysis.id, M.project_id == analysis.project_id,
+                                                  M.canonical_id == canonical_id)
+    aliases = db.execute(select(AL.alias).where(AL.record_id.in_(record_ids), AL.alias_type == "cve")
+                         .union(select(R.source_id).where(R.id.in_(record_ids), R.source == "nvd"))).scalars().all()
+    ids = ([canonical_id] if canonical_id.startswith("CVE-") else []) + sorted(set(aliases) - {canonical_id})
+    return ids
+
+
+def component_result(db: Session, analysis: A, identity_key: str) -> CR | None:
+    return db.execute(select(CR).where(CR.analysis_id == analysis.id, CR.project_id == analysis.project_id,
+                                       CR.identity_key == identity_key)).scalar_one_or_none()
+
+
+def component_in_inventory(db: Session, project_id: uuid.UUID, identity_key: str) -> bool:
+    return db.execute(select(literal(1)).select_from(SbomComponent)
+                      .join(SbomDocument, SbomDocument.id == SbomComponent.sbom_document_id)
+                      .where(SbomComponent.project_id == project_id, SbomComponent.identity_key == identity_key,
+                             _active_documents(project_id)).limit(1)).first() is not None
+
+
+def intelligence_status(db: Session) -> dict[str, Any]:
+    counts = db.execute(select(R.source, R.status, func.count()).group_by(R.source, R.status)).all()
+    runs = db.execute(select(RUN.source, func.max(RUN.finished_at)).where(RUN.status == "completed").group_by(RUN.source)).all()
+    out: dict[str, Any] = {s: {"active": 0, "withdrawn": 0, "rejected": 0, "last_import_at": None} for s in ("osv", "nvd")}
+    for source, state, n in counts:
+        out[source][state] = int(n)
+    for source, finished in runs:
+        out[source]["last_import_at"] = finished
+    return out

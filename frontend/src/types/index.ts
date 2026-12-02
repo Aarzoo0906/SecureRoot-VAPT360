@@ -80,11 +80,18 @@ export type OrganisationPageKey = "organization-profile" | "organization-users" 
 /** Platform operation (Super Admin only; no tenant data). */
 export type PlatformPageKey = "platform-overview" | "platform-organizations" | "platform-audit" | "system-health";
 
+/** SBOM Management (optional module "sbom"; shown only while the backend reports it enabled). */
+/** "sbom-vulnerabilities": Phase 2A project vulnerability analysis (optional module "sbom-vulnerabilities"). */
+/** "sbom-vex": Phase 2B VEX documents, statements and analyst review (optional module "sbom-vex"). */
+export type SbomPageKey = "sbom-overview" | "sbom-documents" | "sbom-inventory" | "sbom-components" | "sbom-dependencies"
+  | "sbom-vulnerabilities" | "sbom-vex";
+
 /** Identifiers for every routable page (sidebar pages plus the public ones). */
 export type PageKey =
   | PublicPageKey
   | OrganisationPageKey
   | PlatformPageKey
+  | SbomPageKey
   | "dashboard"
   | "clients"
   | "projects"

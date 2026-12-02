@@ -5,15 +5,20 @@ import type { PageKey } from "../types/index.ts";
 import {
   canAccessPage, filterGroupsForRole, homePageFor, isOrgAdmin, isSuperAdmin, ORGANISATION_PAGES, PLATFORM_PAGES, roleDescription, roleLabel,
 } from "./roles.ts";
+import { filterGroupsForModules, NO_MODULES, type EnabledModules, type ModuleKey } from "./modules.ts";
 
 // navigation.ts imports icon components, so its groups are read as source text
-// (as navigation.test.ts does) and fed to the same pure filter the sidebar uses.
+// (as navigation.test.ts does) and fed to the same pure filters the sidebar
+// uses: role first, then optional modules (none enabled unless a test says so).
 const source = readFileSync(new URL("../components/navigation/navigation.ts", import.meta.url), "utf8");
 const groups = [...source.matchAll(/title:\s*"([^"]+)",\s*items:\s*\[([\s\S]*?)\]\s*,?\s*\}/g)].map((m) => ({
   title: m[1],
-  items: [...m[2].matchAll(/key:\s*"([^"]+)"/g)].map((k) => ({ key: k[1] as PageKey })),
+  items: [...m[2].matchAll(/\{\s*key:\s*"([^"]+)"([^}]*)\}/g)].map((k) => ({
+    key: k[1] as PageKey, module: (/module:\s*"([^"]+)"/.exec(k[2])?.[1] as ModuleKey | undefined),
+  })),
 }));
-const visible = (role: string | null) => filterGroupsForRole(groups, role).map((g) => ({ title: g.title, keys: g.items.map((i) => i.key) }));
+const visible = (role: string | null, enabled: EnabledModules = NO_MODULES) =>
+  filterGroupsForModules(filterGroupsForRole(groups, role), enabled).map((g) => ({ title: g.title, keys: g.items.map((i) => i.key) }));
 
 const TENANT_GROUPS = ["Main", "Security Assessment", "Vulnerability Management"];
 
@@ -45,7 +50,7 @@ describe("role labels", () => {
 
 describe("role → navigation", () => {
   it("parses every group from navigation.ts", () => {
-    assert.deepEqual(groups.map((g) => g.title), [...TENANT_GROUPS, "Organisation", "Administration", "Platform"]);
+    assert.deepEqual(groups.map((g) => g.title), [...TENANT_GROUPS, "SBOM Management", "Organisation", "Administration", "Platform"]);
   });
 
   it("super admin sees only the Platform group", () => {
@@ -121,5 +126,60 @@ describe("viewer navigation (read-only tenant role)", () => {
   });
   it("lands on the dashboard", () => {
     assert.equal(homePageFor("viewer"), "dashboard");
+  });
+});
+
+describe("optional SBOM module navigation", () => {
+  // sbom-inventory: project-wide Component Inventory (checkpoint 5C.3).
+  const SBOM_KEYS = ["sbom-overview", "sbom-documents", "sbom-inventory", "sbom-components", "sbom-dependencies"];
+  const enabled: EnabledModules = new Set<ModuleKey>(["sbom"]);
+  // Phase 2A (2A.4): the vulnerability page follows Component Inventory and belongs to its own module.
+  const ALL_KEYS = ["sbom-overview", "sbom-documents", "sbom-inventory", "sbom-vulnerabilities", "sbom-components", "sbom-dependencies"];
+  const both: EnabledModules = new Set<ModuleKey>(["sbom", "sbom-vulnerabilities"]);
+  // Phase 2B: the VEX page follows SBOM Vulnerabilities and belongs to its own module.
+  const WITH_VEX = ["sbom-overview", "sbom-documents", "sbom-inventory", "sbom-vulnerabilities", "sbom-vex", "sbom-components", "sbom-dependencies"];
+  const all: EnabledModules = new Set<ModuleKey>(["sbom", "sbom-vulnerabilities", "sbom-vex"]);
+
+  it("every SBOM item belongs to the sbom module, except the vulnerabilities and VEX pages", () => {
+    const group = groups.find((g) => g.title === "SBOM Management");
+    assert.deepEqual(group?.items.map((i) => [i.key, i.module]), WITH_VEX.map((k) => [k, k === "sbom-vulnerabilities" ? "sbom-vulnerabilities" : k === "sbom-vex" ? "sbom-vex" : "sbom"]));
+  });
+
+  it("VEX appears only with its module enabled, after SBOM Vulnerabilities", () => {
+    for (const role of ["admin", "analyst", "viewer"]) {
+      assert.deepEqual(visible(role, all)[TENANT_GROUPS.length]?.keys, WITH_VEX, role);
+      assert.ok(!visible(role, both)[TENANT_GROUPS.length]?.keys.includes("sbom-vex"), role);
+    }
+    assert.deepEqual(visible("super_admin", all).map((g) => g.title), ["Platform"]);
+  });
+
+  it("SBOM Vulnerabilities appears only with both modules enabled", () => {
+    for (const role of ["admin", "analyst", "viewer"]) {
+      assert.deepEqual(visible(role, both)[TENANT_GROUPS.length]?.keys, ALL_KEYS, role);
+      const onlyVulns = visible(role, new Set<ModuleKey>(["sbom-vulnerabilities"])).find((g) => g.title === "SBOM Management");
+      assert.deepEqual(onlyVulns?.keys ?? ["sbom-vulnerabilities"], ["sbom-vulnerabilities"], role);
+    }
+    assert.deepEqual(visible("super_admin", both).map((g) => g.title), ["Platform"]);
+  });
+
+  it("is hidden for every role while the module is not enabled", () => {
+    for (const role of ["super_admin", "admin", "analyst", "viewer", null]) {
+      assert.ok(!visible(role).some((g) => g.title === "SBOM Management"), String(role));
+    }
+  });
+
+  it("appears after Vulnerability Management for tenant roles once enabled; never for the Super Admin", () => {
+    for (const role of ["admin", "analyst", "viewer"]) {
+      const v = visible(role, enabled);
+      assert.equal(v[TENANT_GROUPS.length]?.title, "SBOM Management", role);
+      assert.deepEqual(v[TENANT_GROUPS.length]?.keys, SBOM_KEYS, role);
+    }
+    assert.deepEqual(visible("super_admin", enabled).map((g) => g.title), ["Platform"]);
+  });
+
+  it("enabling the module leaves every other group unchanged", () => {
+    for (const role of ["admin", "analyst", "viewer", "super_admin"]) {
+      assert.deepEqual(visible(role, enabled).filter((g) => g.title !== "SBOM Management"), visible(role), role);
+    }
   });
 });

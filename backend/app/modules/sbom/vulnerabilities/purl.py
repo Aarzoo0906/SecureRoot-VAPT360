@@ -1,0 +1,189 @@
+"""Package URL parsing (github.com/package-url/purl-spec) and package identity.
+
+`parse_purl` follows the specification's parsing order: "#" subpath, "?"
+qualifiers, "pkg:" scheme, type, "@" version, then namespace and name.
+Percent-encoding is decoded strictly (a "%" must be followed by two hex
+digits and the bytes must be UTF-8); control characters are refused. The
+original text is always kept.
+
+`package_identity` turns a parsed purl into the (OSV ecosystem, normalised
+name) pair the matcher compares on. Normalisation is limited to what each
+ecosystem itself defines; nothing is guessed:
+
+  npm     "@scope/name" when scoped (the scope must start with "@"), case kept
+  pypi    PEP 503 normalised name: lower-case, runs of "-", "_" and "." -> "-"
+  maven   "groupId:artifactId" (exactly one namespace segment), case kept
+  golang  full module path "namespace/name", case kept
+
+Other known types map to their OSV ecosystem for explicit-version-list
+lookups only (never CONFIRMED). Distribution types (deb, rpm, apk) need a
+distribution release to choose an OSV ecosystem and are not supported.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+MAX_PURL_LENGTH = 2000                  # = sbom_components.purl
+
+_TYPE = re.compile(r"^[A-Za-z.+-][A-Za-z0-9.+-]*$")
+_QUALIFIER_KEY = re.compile(r"^[A-Za-z.\-_][A-Za-z0-9.\-_]*$")
+_PEP503 = re.compile(r"[-_.]+")
+
+
+class PurlError(ValueError):
+    """Not a valid package URL."""
+
+
+@dataclass(frozen=True)
+class PackageURL:
+    type: str
+    namespace: tuple[str, ...]
+    name: str
+    version: str | None
+    qualifiers: tuple[tuple[str, str], ...]
+    subpath: str | None
+    original: str = field(compare=False)
+
+    def qualifier(self, key: str) -> str | None:
+        return dict(self.qualifiers).get(key)
+
+
+@dataclass(frozen=True)
+class PackageIdentity:
+    """What the matcher compares: an OSV ecosystem and a normalised package name."""
+    ecosystem: str
+    name: str
+    comparable: bool                     # the ecosystem has a version comparator
+    original_name: str
+
+
+def _decode(segment: str, what: str) -> str:
+    out = bytearray()
+    i = 0
+    raw = segment.encode("utf-8")
+    while i < len(raw):
+        b = raw[i]
+        if b == 0x25:                    # "%"
+            hex_ = raw[i + 1:i + 3]
+            if len(hex_) != 2 or not all(c in b"0123456789abcdefABCDEF" for c in hex_):
+                raise PurlError(f"invalid percent-encoding in {what}")
+            out.append(int(hex_, 16))
+            i += 3
+        else:
+            out.append(b)
+            i += 1
+    try:
+        text = out.decode("utf-8")
+    except UnicodeDecodeError:
+        raise PurlError(f"{what} is not valid UTF-8 after decoding") from None
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in text):
+        raise PurlError(f"{what} contains control characters")
+    return text
+
+
+def parse_purl(text: object) -> PackageURL:
+    if not isinstance(text, str):
+        raise PurlError("not a string")
+    original = text
+    value = text.strip()
+    if not value or len(value) > MAX_PURL_LENGTH or any(c.isspace() for c in value):
+        raise PurlError("empty, too long or contains whitespace")
+
+    subpath = None
+    if "#" in value:                     # split once from the right (purl-spec)
+        value, _, subpath_raw = value.rpartition("#")
+        parts = [_decode(s, "subpath") for s in subpath_raw.strip("/").split("/") if s not in ("", ".", "..")]
+        subpath = "/".join(parts) or None
+
+    qualifiers: dict[str, str] = {}
+    if "?" in value:
+        value, _, qualifiers_raw = value.rpartition("?")
+        for item in qualifiers_raw.split("&"):
+            if not item:
+                continue
+            key, eq, val = item.partition("=")
+            if not eq or not _QUALIFIER_KEY.match(key):
+                raise PurlError("invalid qualifier")
+            key = key.lower()
+            if key in qualifiers:
+                raise PurlError(f"duplicate qualifier {key}")
+            decoded = _decode(val, "qualifier value")
+            if decoded:
+                qualifiers[key] = decoded
+
+    scheme, colon, rest = value.partition(":")
+    if not colon or scheme.lower() != "pkg":
+        raise PurlError("scheme must be 'pkg'")
+    rest = rest.lstrip("/")
+    type_, slash, rest = rest.partition("/")
+    if not slash or not _TYPE.match(type_):
+        raise PurlError("missing or invalid type")
+    type_ = type_.lower()
+
+    rest = rest.strip("/")
+    at = rest.rfind("@")
+    version = None
+    if at > rest.rfind("/"):             # an "@" after the last "/" separates the version
+        version = _decode(rest[at + 1:], "version") or None
+        rest = rest[:at]
+    segments = [s for s in rest.split("/") if s]
+    if not segments:
+        raise PurlError("missing name")
+    name = _decode(segments[-1], "name")
+    namespace = tuple(_decode(s, "namespace") for s in segments[:-1])
+    if not name or any(not s for s in namespace):
+        raise PurlError("empty name or namespace segment")
+    return PackageURL(type_, namespace, name, version, tuple(sorted(qualifiers.items())), subpath, original)
+
+
+# purl type -> OSV ecosystem. The four with comparators, then list-only ones.
+COMPARABLE_TYPES = {"npm": "npm", "pypi": "PyPI", "maven": "Maven", "golang": "Go"}
+LIST_ONLY_TYPES = {"cargo": "crates.io", "gem": "RubyGems", "nuget": "NuGet", "composer": "Packagist",
+                   "hex": "Hex", "pub": "Pub", "hackage": "Hackage", "cran": "CRAN", "swift": "SwiftURL"}
+UNSUPPORTED_DISTRIBUTION_TYPES = frozenset({"deb", "rpm", "apk", "alpm", "qpkg", "oci", "docker"})
+
+
+class IdentityError(ValueError):
+    """The purl is valid but names no package identity this engine supports."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def normalise_name(ecosystem: str, name: str) -> str:
+    """The name as the ecosystem compares it (used for source records too)."""
+    if ecosystem == "PyPI":
+        return _PEP503.sub("-", name).lower()
+    return name
+
+
+def package_identity(purl: PackageURL) -> PackageIdentity:
+    t = purl.type
+    if t == "npm":
+        if purl.namespace:
+            if len(purl.namespace) != 1 or not purl.namespace[0].startswith("@") or len(purl.namespace[0]) < 2:
+                raise IdentityError("invalid_purl", "npm namespace must be a single '@scope'")
+            name = f"{purl.namespace[0]}/{purl.name}"
+        else:
+            name = purl.name
+        return PackageIdentity("npm", name, True, name)
+    if t == "pypi":
+        if purl.namespace:
+            raise IdentityError("invalid_purl", "pypi purls have no namespace")
+        return PackageIdentity("PyPI", normalise_name("PyPI", purl.name), True, purl.name)
+    if t == "maven":
+        if len(purl.namespace) != 1:
+            raise IdentityError("invalid_purl", "maven purls need exactly one namespace (groupId)")
+        name = f"{purl.namespace[0]}:{purl.name}"
+        return PackageIdentity("Maven", name, True, name)
+    if t == "golang":
+        if not purl.namespace:
+            raise IdentityError("invalid_purl", "golang purls need a module path namespace")
+        name = "/".join((*purl.namespace, purl.name))
+        return PackageIdentity("Go", name, True, name)
+    if t in LIST_ONLY_TYPES:
+        name = "/".join((*purl.namespace, purl.name))
+        return PackageIdentity(LIST_ONLY_TYPES[t], name, False, name)
+    raise IdentityError("unsupported_ecosystem", f"purl type {t!r} is not supported for vulnerability matching")

@@ -56,4 +56,7 @@ export const SUPER_ADMIN = {
 
 export const health: Record<string, Handler> = {
   "GET /health": () => ({ json: { status: "ok" } }),
+  // Optional-module discovery (2026-11-27): with no module enabled the backend
+  // does not mount GET /api/v1/modules, so the real answer is 404.
+  "GET /api/v1/modules": () => ({ status: 404, json: { detail: "Not Found" } }),
 };

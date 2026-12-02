@@ -110,6 +110,24 @@ class Settings(BaseSettings):
     # In-process limits on login, registration, job creation/rerun, PDF reports
     # and comments (app/core/rate_limit.py). Per process: see the Day 28 report.
     rate_limit_enabled: bool = True
+    # --- Optional feature modules (Phase 1, 2026-11-27) ------------------------
+    # Each flag defaults to false. A disabled module mounts no routes and is
+    # not advertised; with every module disabled the API is unchanged
+    # (app/modules/__init__.py). Read once at start-up: restart to apply.
+    # FEATURE_SBOM_ENABLED: SBOM Management. Needs migration a7c9e2f4b6d8
+    # applied to the database first; keep false until then.
+    feature_sbom_enabled: bool = False
+    # FEATURE_SBOM_VULNERABILITIES_ENABLED (Phase 2A, 2026-12-01): project-level
+    # SBOM vulnerability analysis. Takes effect only together with
+    # FEATURE_SBOM_ENABLED; needs migrations c8e1a3f5b7d9 and e3b5d7f9a1c4 and an
+    # imported vulnerability catalogue. Keep false until then.
+    feature_sbom_vulnerabilities_enabled: bool = False
+    # Phase 2B VEX documents, reconciliation and analyst decisions (2026-12-02). Effective only together with
+    # FEATURE_SBOM_ENABLED and FEATURE_SBOM_VULNERABILITIES_ENABLED; needs migration a4c6e8f0b2d1. Keep false.
+    feature_sbom_vex_enabled: bool = False
+    # SBOM upload cap (bytes): 20 MiB by default, never more than 50 MiB. The
+    # body is streamed against this cap; it is also the parser's document limit.
+    sbom_upload_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
     # --- Persisted reports (2026-11-23) -----------------------------------------
     # Stored PDF content older than this is cleared (row kept as history).
     report_retention_days: int = Field(default=365, ge=1, le=3650)
