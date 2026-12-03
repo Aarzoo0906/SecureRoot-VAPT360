@@ -56,6 +56,7 @@ with retention, and a worker liveness registry.
 | Reports | `backend/app/reports` | Report context, Jinja2 template, WeasyPrint rendering |
 | Operator CLI | `backend/app/cli.py` | Account bootstrap and retention |
 | Infrastructure | `docker-compose.yml`, `infra/` | PostgreSQL, worker, ZAP, MobSF, egress proxy, lab targets |
+| Optional feature modules | `backend/app/modules` | Modules mounted only when their feature flag is on, advertised by `GET /api/v1/modules`. Currently three, each off by default: SBOM Management (`FEATURE_SBOM_ENABLED`), see [sbom-management.md](sbom-management.md); SBOM vulnerability intelligence and analysis (`FEATURE_SBOM_VULNERABILITIES_ENABLED`, needs SBOM), see [vulnerability-intelligence.md](vulnerability-intelligence.md); VEX and analyst review (`FEATURE_SBOM_VEX_ENABLED`, needs both), see [vex.md](vex.md) |
 
 ## 3. Technology stack
 

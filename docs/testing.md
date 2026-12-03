@@ -160,6 +160,51 @@ npx playwright test -c playwright.live.config.ts
   file was deleted. A rerun needs new test accounts (and the e-mail pattern in
   the spec adjusted to them). Never commit the credentials file.
 
+### 3.3 SBOM Management (optional module)
+
+* Backend: `tests/test_sbom_*.py` (parser, ingestion, migration rendering,
+  routes, and the `*_database*` / `test_sbom_postgres_gaps.py` PostgreSQL
+  suites). The test harness can migrate its configured database
+  automatically, so follow section 1.2 and point database-backed runs only
+  at a **disposable, explicitly approved** database, never `vapt360` or
+  `vapt360_test`.
+* Frontend: unit tests in `src/services/sbom*.test.ts` and
+  `src/utils/sbom*.test.ts`; mocked-API browser tests in `e2e/sbom.spec.ts`
+  and `e2e/sbom-inventory.spec.ts` (inventory, component detail,
+  dependencies and dependents).
+* Real-browser tests (no mocks) in `e2e-real/`: `enabled.real.spec.ts`,
+  `inventory.real.spec.ts` and `disabled-inventory.real.spec.ts` (port 8010;
+  `disabled.real.spec.ts` is the older variant pinned to port 8011). They
+  need an isolated API and Vite started by the operator against a disposable
+  database, and the `CP4B_*` variables described in
+  `e2e-real/playwright.real.config.ts`. Logins are rate-limited (30 per IP
+  per 5 minutes), so wait about 5 minutes between consecutive full runs.
+* Results and verification status: [sbom-management.md](sbom-management.md),
+  section 8.
+
+### 3.4 VEX (Phase 2B, optional module)
+
+Commands and suites: [vex.md](vex.md), section 13. Database-backed VEX tests
+run only through a guarded runner against a freshly created disposable
+database; never against `vapt360_test`.
+
+### 3.5 Phase 2 completion (optional modules)
+
+* Database-free (`pytest --noconftest`): `test_sbom_vuln_cvss.py`, `test_sbom_vuln_versions_ecosystems.py`,
+  `test_sbom_vuln_risk.py`, `test_sbom_vuln_references.py`, `test_vuln_exploit_import.py`, `test_sbom_vex_stale_evidence.py`,
+  `test_phase2_completion_migration.py` (offline rendering of migration `b6d8f0a2c4e6`).
+* PostgreSQL (disposable database only): `test_phase2_completion_database.py` (promotion, idempotency, aliases, related
+  findings, VEX safety, RLS, SQL risk parity with the Python model, list filters and ranking, KEV/EPSS stores, rescore,
+  pair-specific staleness, asynchronous import, re-import, asset context audit). The real concurrency test
+  `test_two_concurrent_promotions_of_the_same_pair_create_one_finding` commits rows that cannot be removed (audit events
+  are immutable) and runs only with `VAPT360_RUN_COMMITTED_RACE=1` on a database that is dropped afterwards.
+* The VEX PostgreSQL tests run the real background import synchronously through an inline executor on the test
+  connection (`InlineImportExecutor` in `test_sbom_vex_database.py`).
+* Mocked browser: new tests in `e2e/sbom-vulnerabilities.spec.ts` (risk/exploitation/VEX filters, risk explanation,
+  promotion with confirmation, refusals, viewer) and `e2e/sbom-vex.spec.ts` (asynchronous progress, background
+  rejection, explicit re-import).
+* Results: [phase2-completion-verification-report.md](phase2-completion-verification-report.md).
+
 ## 4. Last recorded results
 
 | Check | Command | Result | Recorded |
@@ -167,6 +212,17 @@ npx playwright test -c playwright.live.config.ts
 | Backend full suite | `pytest` | 1611 passed, 0 failed, 1 skipped (no coverage in this run) | 2026-11-23 audit, after the OpenAPI loader fix |
 | Backend line coverage | `pytest --cov=app` | 94% (10,775 statements, 688 missed) | 2026-11-23, before the OpenAPI loader fix |
 | Frontend unit tests | `npm test` | 478 passed, 0 failed | 2026-11-23 |
+| Backend full suite (Phase 2B) | guarded runner, disposable `vapt360_test_phase2b_val`, `pytest tests` | 3075 tests: 3074 passed, 0 failed, 1 skipped (opt-in migration round trip) | 2026-12-02 |
+| Backend database-free (SBOM, vulnerabilities, VEX) | `pytest --noconftest` on 27 files + registry test | 1002 passed, 0 failed | 2026-12-02 |
+| Frontend unit tests | `npm test` | 822 passed, 0 failed | 2026-12-02 |
+| Mocked browser (all specs) | `npx playwright test` | 105 passed, 0 failed (11 VEX) | 2026-12-02 |
+| Real browser (VEX on / off) | `e2e-real/vex.real.spec.ts`, `disabled-vex.real.spec.ts` | 4 + 1 passed (see the Phase 2B report for the runs) | 2026-12-02 |
+| **Corrective task** backend full suite | guarded runner, fresh `vapt360_test_corrective_full2`, `pytest tests` | 3097 tests: 3096 passed, 0 failed, 1 skipped (opt-in round trip) | 2026-12-02 |
+| **Corrective task** backend DB-free | `pytest --noconftest` on 27 files + registry test | 1019 passed, 0 failed | 2026-12-02 |
+| **Corrective task** frontend unit | `npm test` | 823 passed, 0 failed | 2026-12-02 |
+| **Corrective task** mocked browser | `npx playwright test` | 106 passed, 0 failed | 2026-12-02 |
+| **Corrective task** real browser, Phase 2A | `vulnerabilities`, `inventory`, `disabled-vulnerabilities`, `disabled` (one command each, VEX on for the enabled suites) | 14 + 15 + 1 + 1 = 31 passed in the final runs (earlier attempts in the corrective report) | 2026-12-02 |
+| **Corrective task** real browser, Phase 2B | `vex.real.spec.ts` (one run), `disabled-vex.real.spec.ts` | 4 + 1 passed | 2026-12-02 |
 | Lint and types | `npm run lint`, `tsc` | clean | 2026-11-23 |
 | Production build | `npm run build` | succeeded | 2026-11-23 |
 | Playwright, mocked API | `npm run e2e` | 5 / 5 (Edge) | 2026-11-23 |
