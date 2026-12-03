@@ -29,7 +29,7 @@ import { can } from "../utils/permissions";
 import {
   ASSET_TYPES, MAX_ASSET_PAGE, deleteAsset, getAsset, getAssetAuthorizationStatus, listProjectAssets, type Asset, type AssetType,
 } from "../services/assets";
-import { assetErrorMessage, assetTypeLabel, decisionLabel, filterAssets, type AssetFilters } from "../utils/assets";
+import { assetErrorMessage, assetTypeLabel, CRITICALITY_LABELS, decisionLabel, EXPOSURE_LABELS, filterAssets, type AssetFilters } from "../utils/assets";
 import { formatDateTime } from "../utils/findings";
 
 interface AssetsPageProps {
@@ -221,6 +221,8 @@ function AssetDetailDrawer({ id, version, projectName, canManage, onClose, onOpe
                 ["Target", <span className="break-all font-mono text-text-main">{asset.target}</span>],
                 ["Project", projectName],
                 ["Description", asset.description ? <span className="whitespace-pre-wrap">{asset.description}</span> : "—"],
+                ["Criticality", asset.criticality ? CRITICALITY_LABELS[asset.criticality] : "Unknown"],
+                ["Exposure", asset.exposure ? EXPOSURE_LABELS[asset.exposure] : "Unknown"],
                 ["Attributes", Object.keys(asset.attributes).length ? (
                   <ul className="space-y-0.5">
                     {Object.entries(asset.attributes).map(([k, v]) => (

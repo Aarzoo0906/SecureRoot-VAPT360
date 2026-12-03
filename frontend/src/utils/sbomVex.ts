@@ -268,7 +268,13 @@ export const isDecisionTarget = (canonicalId: unknown, identityKey: unknown): bo
 // ---------------------------------------------------------------- refusals
 
 const MESSAGES: Record<string, string> = {
-  duplicate_document: "This exact VEX document is already imported in this project.",
+  duplicate_document: "This exact VEX document is already imported (or being imported) in this project.",
+  withdrawn_document: "This exact document was imported before and withdrawn. Re-import it explicitly to create a new, unreviewed document.",
+  import_capacity_busy: "The import queue is full. Try again in a minute.",
+  import_failed: "The import failed; nothing from the document was applied. Upload it again to retry.",
+  abandoned: "The import did not finish (the service restarted). Upload the document again.",
+  claim_failed: "The import could not be started. Upload the document again.",
+  submission_failed: "The import could not be queued. Upload the document again.",
   document_version_exists: "A different document with the same identifier and version is already imported. Publish a new version instead.",
   document_not_withdrawable: "Only an imported document that is not already withdrawn can be withdrawn.",
   document_not_imported: "Only an imported document can be correlated.",
@@ -304,7 +310,19 @@ export interface VexIssue { code: string; message: string; path: string | null }
 export type VexUploadFailure =
   | { kind: "rejected"; message: string; documentId: string | null; errors: VexIssue[] }
   | { kind: "duplicate"; message: string; existingDocumentId: string | null }
+  | { kind: "withdrawn"; message: string; existingDocumentId: string | null }
   | { kind: "other"; message: string };
+
+export const VEX_PENDING_STATUSES = ["queued", "processing"] as const;
+export const isPendingImport = (status: string | null | undefined): boolean =>
+  status === "queued" || status === "processing";
+
+/** The outcome of a finished asynchronous import, from the document itself (fixed messages, bounded issues). */
+export function describeFailedImport(doc: { id: string; error_code?: string | null; validation_errors?: unknown }): VexUploadFailure {
+  const code = doc.error_code ?? null;
+  return { kind: "rejected", message: code && MESSAGES[code] ? MESSAGES[code] : "The document was rejected; nothing from it was applied.",
+           documentId: isUuid(doc.id) ? doc.id : null, errors: issues(doc.validation_errors) };
+}
 
 const issues = (value: unknown): VexIssue[] =>
   Array.isArray(value)
@@ -321,9 +339,11 @@ export function describeVexUploadError(error: { status: number | null; raw: unkn
     return { kind: "rejected", message: code && MESSAGES[code] ? MESSAGES[code] : "The document was rejected; nothing from it was applied.",
              documentId: isUuid(raw.document_id) ? raw.document_id : null, errors: issues(raw.errors) };
   }
-  if (error.status === 409 && code === "duplicate_document") {
+  if (error.status === 409 && (code === "duplicate_document" || code === "withdrawn_document")) {
     const existing = typeof raw.existing_document_id === "string" && isUuid(raw.existing_document_id) ? raw.existing_document_id : null;
-    return { kind: "duplicate", message: MESSAGES.duplicate_document, existingDocumentId: existing };
+    return code === "duplicate_document"
+      ? { kind: "duplicate", message: MESSAGES.duplicate_document, existingDocumentId: existing }
+      : { kind: "withdrawn", message: MESSAGES.withdrawn_document, existingDocumentId: existing };
   }
   return { kind: "other", message: vexErrorMessage(code && MESSAGES[code] ? code : error.status) };
 }

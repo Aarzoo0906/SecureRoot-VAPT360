@@ -100,7 +100,8 @@ test.describe.serial("VEX enabled", () => {
 
     // The exact same bytes again: refused as a duplicate, nothing new stored.
     const dup = await uploadThroughUi(p, "again.json", OPENVEX);
-    await expect(dup.getByRole("alert")).toContainText("This exact VEX document is already imported in this project.");
+    // (Phase 2 completion: imports are asynchronous, so the message also covers a copy still being imported.)
+    await expect(dup.getByRole("alert")).toContainText("This exact VEX document is already imported (or being imported) in this project.");
     await dup.getByRole("button", { name: "Cancel" }).click();
     // An invalid document is recorded as rejected, with its errors.
     const bad = await uploadThroughUi(p, "broken.json", JSON.stringify({ "@context": "https://openvex.dev/ns/v0.2.0", statements: [] }));

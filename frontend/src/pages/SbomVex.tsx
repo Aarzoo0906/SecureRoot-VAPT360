@@ -38,14 +38,19 @@ import { useProject } from "../hooks/useProject";
 import { useResource, type LoadState } from "../hooks/useResource";
 import { ApiError } from "../services/api";
 import {
-  getReconciliation, getVexOverview, listVexDocuments, listVexStatements, uploadVexDocument, type VexDocument, type VexPair,
+  getReconciliation, getVexDocument, getVexOverview, listVexDocuments, listVexStatements, uploadVexDocument, type VexDocument, type VexPair,
   type VexStatement,
 } from "../services/sbomVex";
 import {
-  canWriteVex, componentLabel, CORRELATION_STATUSES, vexWhen as when, CORRELATION_VIEW, describeVexUploadError, EFFECTIVE_SOURCE_LABELS, EFFECTIVE_SOURCES,
+  canWriteVex, componentLabel, CORRELATION_STATUSES, vexWhen as when, CORRELATION_VIEW, describeFailedImport, describeVexUploadError,
+  EFFECTIVE_SOURCE_LABELS, EFFECTIVE_SOURCES, isPendingImport, vexErrorMessage,
   justificationLabel, parseVexQuery, reasonText, REVIEW_STATE_VIEW, REVIEW_STATES, serialiseVexQuery, STATUS_VIEW, updateVexFilters, VEX_MAX_SEARCH_LENGTH,
   VEX_MAX_UPLOAD_BYTES, VEX_PAGE_SIZE, VEX_STATUSES, VEX_TABS, type VexFilters, type VexTab, type VexUploadFailure,
 } from "../utils/sbomVex";
+
+// Phase 2 completion: asynchronous import polling (2 s, at most ~5 minutes before handing over to the document list).
+const VEX_POLL_MS = 2000;
+const VEX_POLL_ATTEMPTS = 150;
 
 interface Props {
   /** Raw hash query (without "?"); validated here. */
@@ -207,7 +212,8 @@ function OverviewTab({ projectId, version, apply }: { projectId: string; version
                         <button type="button" className="flex w-full items-center justify-between gap-2 py-1.5 text-left hover:text-primary"
                                 onClick={() => apply({ tab: "documents", document: d.id })}>
                           <span className="min-w-0 truncate text-text-main">{d.file_name}</span>
-                          <span className="shrink-0 text-text-muted">{d.import_status === "failed" ? "Rejected" : <LifecycleBadge lifecycle={d.lifecycle_status} />}</span>
+                          <span className="shrink-0 text-text-muted">{d.import_status === "failed" ? "Rejected"
+                            : isPendingImport(d.import_status) ? "Importing…" : <LifecycleBadge lifecycle={d.lifecycle_status} />}</span>
                         </button>
                       </li>
                     ))}
@@ -280,7 +286,9 @@ function DocumentsTab({ projectId, version, filters, apply, searchText, setSearc
     ) },
     { key: "format", header: "Format", hideBelow: "sm", render: (d) => d.format ? `${d.format === "openvex" ? "OpenVEX" : "CycloneDX"} ${d.spec_version ?? ""}` : "—" },
     { key: "status", header: "Status", render: (d) => d.import_status === "failed"
-      ? <span className="text-xs text-critical-fg">Rejected</span> : <LifecycleBadge lifecycle={d.lifecycle_status} /> },
+      ? <span className="text-xs text-critical-fg">Rejected</span>
+      : isPendingImport(d.import_status) ? <span className="text-xs text-text-muted">{d.stalled ? "Stalled (will be marked failed)" : d.import_status === "queued" ? "Queued" : "Processing"}</span>
+      : <LifecycleBadge lifecycle={d.lifecycle_status} /> },
     { key: "statements", header: "Statements", align: "right", hideBelow: "md", render: (d) => d.statement_count },
     { key: "imported", header: "Uploaded", hideBelow: "lg", render: (d) => when(d.created_at) },
   ];
@@ -434,21 +442,43 @@ function UploadDrawer({ open, projectId, onClose, onUploaded, onOpenDocument }: 
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
   const [failure, setFailure] = useState<VexUploadFailure | null>(null);
   const tooLarge = file !== null && file.size > VEX_MAX_UPLOAD_BYTES;
-  const reset = () => { setFile(null); setFailure(null); };
-  const send = async () => {
+  const reset = () => { setFile(null); setFailure(null); setProgress(null); };
+  // Phase 2 completion (F): the upload answers 202 with a QUEUED document; poll it until completed or failed.
+  const waitForImport = async (docId: string) => {
+    for (let attempt = 0; attempt < VEX_POLL_ATTEMPTS; attempt++) {
+      const doc = await getVexDocument(docId, projectId);
+      if (doc.import_status === "completed") return doc;
+      if (doc.import_status === "failed" || doc.stalled) return doc;
+      setProgress(doc.import_status === "queued" ? "Queued for import…" : "Validating, storing and correlating statements…");
+      await new Promise((resolve) => window.setTimeout(resolve, VEX_POLL_MS));
+    }
+    return null;
+  };
+  const send = async (reimport = false) => {
     if (!file || tooLarge || file.size === 0) return;
     setBusy(true);
     setFailure(null);
+    setProgress("Uploading…");
     try {
-      const doc = await uploadVexDocument(projectId, file, file.name);
-      reset();
-      onUploaded(doc.id);
+      const queued = await uploadVexDocument(projectId, file, file.name, undefined, reimport);
+      const doc = await waitForImport(queued.id);
+      if (doc === null) {
+        setFailure({ kind: "other", message: "The import is still running. It will appear in the document list when it finishes." });
+        onUploaded(queued.id);
+      } else if (doc.import_status === "completed") {
+        reset();
+        onUploaded(doc.id);
+      } else {
+        setFailure(doc.stalled ? { kind: "other", message: vexErrorMessage("abandoned") } : describeFailedImport(doc));
+      }
     } catch (error) {
       setFailure(describeVexUploadError(error instanceof ApiError ? { status: error.status, raw: error.raw } : null));
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   };
   return (
@@ -456,8 +486,8 @@ function UploadDrawer({ open, projectId, onClose, onUploaded, onOpenDocument }: 
             description="JSON CycloneDX VEX (1.4 to 1.6) or OpenVEX 0.2.0, at most 5 MiB."
             footer={<div className="flex justify-end gap-2">
               <Button size="sm" variant="ghost" onClick={() => { reset(); onClose(); }} disabled={busy}>Cancel</Button>
-              <Button size="sm" variant="primary" onClick={send} disabled={!file || tooLarge || busy} icon={<ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />}>
-                {busy ? "Uploading…" : "Upload and validate"}
+              <Button size="sm" variant="primary" onClick={() => send(false)} disabled={!file || tooLarge || busy} icon={<ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />}>
+                {busy ? "Importing…" : "Upload and validate"}
               </Button>
             </div>}>
       <div className="space-y-4 text-sm">
@@ -469,7 +499,9 @@ function UploadDrawer({ open, projectId, onClose, onUploaded, onOpenDocument }: 
           <li>Statements apply only to components with the exact same package URL or CPE in this project. Names are never matched.</li>
           <li>Links inside the document are never fetched. Signatures are not verified: provenance is recorded as unverified.</li>
           <li>A rejected document is kept with its errors; nothing from it is applied.</li>
+          <li>The import runs in the background; this window shows its progress. Imported statements are advisory until an analyst reviews them.</li>
         </ul>
+        {progress && <p role="status" aria-live="polite" className="text-xs text-text-muted">{progress}</p>}
         {failure && (
           <div role="alert" className="space-y-2 rounded-lg border border-critical/40 bg-critical/10 px-4 py-3 text-xs text-critical-fg">
             <p>{failure.message}</p>
@@ -478,6 +510,14 @@ function UploadDrawer({ open, projectId, onClose, onUploaded, onOpenDocument }: 
             )}
             {failure.kind === "duplicate" && failure.existingDocumentId && (
               <Button size="sm" variant="secondary" onClick={() => onOpenDocument(failure.existingDocumentId!)}>Open the existing document</Button>
+            )}
+            {failure.kind === "withdrawn" && (
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="primary" disabled={busy} onClick={() => send(true)}>Re-import as a new document</Button>
+                {failure.existingDocumentId && (
+                  <Button size="sm" variant="secondary" onClick={() => onOpenDocument(failure.existingDocumentId!)}>Open the withdrawn document</Button>
+                )}
+              </div>
             )}
             {failure.kind === "rejected" && failure.documentId && (
               <Button size="sm" variant="secondary" onClick={() => onOpenDocument(failure.documentId!)}>Open the rejected document</Button>

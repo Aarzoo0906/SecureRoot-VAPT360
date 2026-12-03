@@ -50,9 +50,17 @@ export interface Asset {
   attributes: AssetAttributes;
   /** Cached "approved for assessment right now"; see getAssetAuthorizationStatus for the reasoned decision. */
   is_in_scope: boolean;
+  /** Phase 2 completion: contextual-risk inputs; null = unknown (never assumed safe). */
+  criticality?: AssetCriticality | null;
+  exposure?: AssetExposure | null;
   created_at: string;
   updated_at: string;
 }
+
+export const ASSET_CRITICALITIES = ["critical", "high", "medium", "low"] as const;
+export type AssetCriticality = (typeof ASSET_CRITICALITIES)[number];
+export const ASSET_EXPOSURES = ["internet_facing", "internal", "isolated"] as const;
+export type AssetExposure = (typeof ASSET_EXPOSURES)[number];
 
 export interface AssetCreate {
   name: string;
@@ -60,6 +68,8 @@ export interface AssetCreate {
   target: string;
   description?: string | null;
   attributes?: AssetAttributes;
+  criticality?: AssetCriticality | null;
+  exposure?: AssetExposure | null;
 }
 
 /** PATCH body: `asset_type` is not changeable; `attributes` replaces the whole object ({} clears). */
@@ -68,14 +78,19 @@ export interface AssetUpdate {
   target?: string;
   description?: string | null;
   attributes?: AssetAttributes;
+  /** null marks the value unknown again (audited before/after). */
+  criticality?: AssetCriticality | null;
+  exposure?: AssetExposure | null;
 }
 
 /** The four active assessment modules. */
 export type ActiveScanModule = "web" | "api" | "mobile" | "network";
 /** Retired cloud modules: historical jobs/profiles only, never selectable. */
 export type RetiredScanModule = "public_cloud" | "private_cloud";
+/** Phase 2 completion: evidence-only jobs of promoted SBOM findings (display only). */
+export type EvidenceScanModule = "sbom";
 /** Any module the API may return (active plus retired historical values). */
-export type ScanModule = ActiveScanModule | RetiredScanModule;
+export type ScanModule = ActiveScanModule | RetiredScanModule | EvidenceScanModule;
 export const ACTIVE_SCAN_MODULES: readonly ActiveScanModule[] = ["web", "api", "mobile", "network"];
 export type AuthorizationStatus = "draft" | "active" | "revoked";
 export type DecisionReason = "approved" | "no_authorization" | "asset_excluded" | "not_in_scope" | "asset_type_unsupported"

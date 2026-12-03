@@ -11,6 +11,8 @@ import { Table, type Column } from "../components/ui/Table";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { EvidencePanel } from "../components/findings/EvidencePanel";
 import { FindingComments } from "../components/findings/FindingComments";
+import { SbomFindingEvidence } from "../components/findings/SbomFindingEvidence";
+import { useModules } from "../hooks/useModules";
 import { useAuth } from "../hooks/useAuth";
 import { useProject } from "../hooks/useProject";
 import { errorMessage, useResource } from "../hooks/useResource";
@@ -599,6 +601,7 @@ interface DetailBodyProps {
 
 function DetailBody({ data, canChange, canComment, onUpdated, onStale }: DetailBodyProps) {
   const f = data.finding;
+  const sbomVulnerabilities = useModules().enabled.has("sbom-vulnerabilities");
   return (
     <div className="grid grid-cols-1 gap-6 px-5 py-4 lg:grid-cols-3">
       <div className="min-w-0 space-y-4 lg:col-span-2">
@@ -636,6 +639,7 @@ function DetailBody({ data, canChange, canComment, onUpdated, onStale }: DetailB
           ) : <p className="text-xs italic text-text-dim">{NONE_RECORDED}</p>}
         </div>
         <EvidencePanel finding={f} occurrences={data.occurrences} />
+        {sbomVulnerabilities && <SbomFindingEvidence finding={f} canChange={canChange} onUpdated={onUpdated} />}
       </div>
 
       <div className="min-w-0 space-y-5">

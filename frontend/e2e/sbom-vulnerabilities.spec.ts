@@ -150,6 +150,35 @@ const COMPONENT = {
   other_versions_truncated: false, occurrences: { items: [], total: 0, limit: 50, offset: 0 },
 };
 
+// ---------------------------------------------------------------- Phase 2 completion dataset (risk, exploitation, promotion)
+
+const ASSET_ID = "55555555-0000-4000-8000-000000000001";
+const PKEY = "cd".repeat(32);
+const PAIR_RISK = {
+  canonical_id: "CVE-2099-0002", identity_key: PKEY, package_name: "left-pad", version: "1.3.0", ecosystem: "npm", match_class: "probable",
+  level: "high", score: null, provisional: true, complete: false, severity_score: 9.8, severity_origin: "calculated", source_score: null,
+  calculated_score: 9.8, exploit: "kev", kev: true, epss: null, criticality: "high", exposure: null, criticality_known_worst: null,
+  exposure_known_worst: null, effective_vex_status: null, vex_review_state: "no_statement", unknowns: ["asset_exposure"],
+  explanation: "CVSS 9.8 (calculated from the CVSS vector). Listed in the CISA Known Exploited Vulnerabilities catalogue (+25; level at least high). Asset exposure unknown (not lowered).",
+};
+const RISK_DETAIL = {
+  canonical_id: "CVE-2099-0002", analysis: analysis(),
+  records: [{ ...DETAIL.records[0], id: "88888888-0000-4000-8000-000000000009", source_id: "GHSA-cfgh-2345-jmpq", canonical_id: "CVE-2099-0002",
+              details: "Plain details.", severities: [{ kind: "cvss", cvss_version: "3.1", vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+              base_score: null, base_severity: null, source_label: null, metric_type: null, calculated_base_score: 9.8, calculation_code: "calculated" }],
+              references: [{ url: "https://nvd.nist.gov/vuln/detail/CVE-2099-0002", ref_type: "WEB", source_label: null, tags: [], trusted: true },
+                           { url: "https://evil.example/x", ref_type: "WEB", source_label: null, tags: [], trusted: false }] }],
+  matches: [{ ...PROBABLE_MATCH, identity_key: PKEY, canonical_id: "CVE-2099-0002", package_name: "left-pad", package_name_original: "left-pad",
+              evaluated_version: "1.3.0", purl: "pkg:npm/left-pad@1.3.0" }],
+  risk: [PAIR_RISK],
+  exploitation: { kev: [{ cve_id: "CVE-2099-0002", vendor_project: "x", product: "left-pad", vulnerability_name: "y", date_added: "2026-11-01",
+                          due_date: null, known_ransomware: "unknown" }], epss: [], kev_data_available: true, epss_data_available: false },
+};
+const LINK = { id: "66666666-0000-4000-8000-000000000001", finding_id: "99999999-0000-4000-8000-000000000777", asset_id: ASSET_ID,
+               canonical_id: "CVE-2099-0002", identity_key: PKEY, link_kind: "promoted", match_class: "probable", purl: "pkg:npm/left-pad@1.3.0",
+               component_version: "1.3.0", reason: "Bundled and reachable", analysis_id: ANALYSIS_ID, sbom_document_id: null, created_by_id: null,
+               created_at: STAMP, finding: null };
+
 // ---------------------------------------------------------------- mocked server
 
 interface Server {
@@ -163,6 +192,9 @@ interface Server {
   startStatus: { status: number; detail: string } | null;
   findings: number;
   external: string[];
+  /** Phase 2 completion: bodies of POST .../promote, and what the promote endpoint answers. */
+  promotions: unknown[];
+  promoteAnswer: { status: number; body: unknown };
 }
 
 const json = (body: unknown, status = 200) => ({ status, json: body });
@@ -212,6 +244,20 @@ function handlers(role: Role, s: Server, modules: string[]): Handlers {
   h[`GET ${VULNS}/CVE-2099-0001/findings`] = () =>
     json({ canonical_id: "CVE-2099-0001", cve_ids_searched: ["CVE-2099-0001"], items: Array.from({ length: s.findings }, (_, i) => finding(i + 1)), limit: 50 });
   h[`GET ${VULNS}/CVE-2099-9999`] = () => json({ detail: "Vulnerability not found in this project" }, 404);
+  // Phase 2 completion: a vulnerability with contextual risk, exploitation data and a probable match to promote.
+  h[`GET ${VULNS}/CVE-2099-0002`] = () => json(RISK_DETAIL);
+  h[`GET ${VULNS}/CVE-2099-0002/findings`] = () => json({ canonical_id: "CVE-2099-0002", cve_ids_searched: ["CVE-2099-0002"], items: [], limit: 50 });
+  h[`GET ${VULNS}/CVE-2099-0002/promotion`] = (route: Route) => {
+    const q = new URL(route.request().url()).searchParams;
+    return json({ canonical_id: "CVE-2099-0002", identity_key: q.get("identity_key"), match_class: "probable", promotable: false,
+                  requires_confirmation: true, blocked_by_vex: false,
+                  candidate_assets: [{ id: ASSET_ID, name: "storefront", target: "shop.example.com", criticality: "high", exposure: null }],
+                  links: [], related_findings: [], vex: null, cve_ids: ["CVE-2099-0002"] });
+  };
+  h[`POST ${VULNS}/CVE-2099-0002/promote`] = (route: Route) => {
+    s.promotions.push(route.request().postDataJSON());
+    return json(s.promoteAnswer.body, s.promoteAnswer.status);
+  };
   h[`GET /api/v1/sbom/components/${KEY}`] = () => json(COMPONENT);
   h[`GET /api/v1/sbom/components/${KEY}/vulnerabilities`] = () => json({
     identity_key: KEY, analysis: analysis(), freshness: FRESH,
@@ -233,7 +279,8 @@ async function open(p: Page, { role = "admin", hash = "#/sbom-vulnerabilities", 
   /** Hold every list request until this resolves (loading state); the mocked API then answers it. */
   listGate?: Promise<void> | null;
 } = {}): Promise<Server> {
-  const s: Server = { api: undefined as unknown as MockApi, listQueries: [], posts: 0, latest, items, listStatus, startStatus, findings, external: [] };
+  const s: Server = { api: undefined as unknown as MockApi, listQueries: [], posts: 0, latest, items, listStatus, startStatus, findings, external: [],
+                      promotions: [], promoteAnswer: { status: 201, body: { created: true, link: LINK } } };
   // Every request the browser sends must go to the dev server or the mocked API; record anything else.
   p.on("request", (r) => {
     const url = r.url();
@@ -559,5 +606,85 @@ test("with the vulnerability module disabled there is no navigation entry and th
   // The top bar always shows the route title (level 1); the page's own heading (level 2) must not render.
   await expect(p.getByRole("heading", { name: "SBOM Vulnerabilities", level: 2 })).toHaveCount(0);
   expect(s.api.calls.filter((c) => c.path.includes("vulnerab"))).toEqual([]);         // no vulnerability endpoint was called
+  clean(s);
+});
+
+// ---------------------------------------------------------------- Phase 2 completion: risk, prioritisation, VEX filter, promotion
+
+test("risk, exploitation and VEX filters and the risk sort reach the API and the URL", async ({ page: p }) => {
+  const items = DATASET.map((v, i) => (i === 0 ? { ...v, risk: { level: "critical", score: null, provisional: true },
+                                                    exploit: { kev: true, epss: null }, findings: { linked: 1, open: 1 } } : v));
+  const s = await open(p, { items: items as Item[], modules: ["sbom", "sbom-vulnerabilities", "sbom-vex"] });
+  await expect(row(p, "CVE-2099-0001")).toContainText("Critical (provisional)");
+  await expect(row(p, "CVE-2099-0001")).toContainText("Known exploited (KEV)");
+  await p.getByLabel("Contextual risk", { exact: true }).selectOption("critical");
+  await p.getByLabel("Exploitation", { exact: true }).selectOption("kev");
+  await p.getByLabel("VEX status", { exact: true }).selectOption("stale");
+  await p.getByLabel("Sort by", { exact: true }).selectOption("risk");
+  await expect.poll(() => lastQuery(s)).toMatchObject({ risk_level: "critical", exploited: "kev", vex_state: "stale", sort: "risk" });
+  await expect(p).toHaveURL(/risk=critical/);
+  await expect(p).toHaveURL(/exploited=kev/);
+  await expect(p).toHaveURL(/vex=stale/);
+  clean(s);
+});
+
+test("the VEX status filter is offered only while the VEX module is enabled", async ({ page: p }) => {
+  const s = await open(p);
+  await expect(table(p)).toBeVisible();
+  await expect(p.getByLabel("VEX status", { exact: true })).toHaveCount(0);
+  await expect(p.getByLabel("Contextual risk", { exact: true })).toBeVisible();
+  expect(s.listQueries.every((q) => !q.has("vex_state"))).toBe(true);
+  clean(s);
+});
+
+test("the detail explains the contextual risk, shows calculated scores separately and links only trusted references", async ({ page: p }) => {
+  const s = await open(p, { hash: "#/sbom-vulnerabilities/CVE-2099-0002" });
+  await expect(p.getByRole("heading", { name: "CVE-2099-0002" })).toBeVisible();
+  const risk = p.getByRole("list", { name: "Contextual risk by component" });
+  await expect(risk).toContainText("High (provisional)");
+  await expect(risk).toContainText("9.8 (calculated from vector)");
+  await expect(risk).toContainText("Listed in CISA KEV");
+  await expect(risk).toContainText("asset exposure");
+  await expect(p.getByText("calculated from the vector: 9.8")).toBeVisible();
+  await expect(p.getByText(/in the CISA Known Exploited Vulnerabilities catalogue/).first()).toBeVisible();
+  await expect(p.getByRole("link", { name: "https://nvd.nist.gov/vuln/detail/CVE-2099-0002" })).toBeVisible();
+  await expect(p.getByRole("link", { name: "https://evil.example/x" })).toHaveCount(0);
+  await expect(p.getByText("https://evil.example/x")).toBeVisible();
+  clean(s);
+});
+
+test("an analyst promotes a probable match only with an explicit confirmation and a reason", async ({ page: p }) => {
+  const s = await open(p, { role: "analyst", hash: "#/sbom-vulnerabilities/CVE-2099-0002" });
+  await p.getByText("Finding Management · left-pad 1.3.0").click();
+  const promote = p.getByRole("button", { name: "Promote to finding" });
+  await expect(promote).toBeDisabled();
+  await p.getByLabel(/I reviewed it and confirm/).check();
+  await p.getByLabel("Reason (required)").fill("short");
+  await expect(promote).toBeDisabled();
+  await p.getByLabel("Reason (required)").fill("Bundled and reachable from the checkout");
+  await promote.click();
+  await expect(p.getByText("Finding created in Finding Management.")).toBeVisible();
+  expect(s.promotions).toEqual([{ identity_key: PKEY, asset_id: ASSET_ID, reason: "Bundled and reachable from the checkout",
+                                   confirm_uncertain: true, allow_related: false }]);
+  clean(s);
+});
+
+test("a refused promotion shows fixed text, never server text", async ({ page: p }) => {
+  const s = await open(p, { role: "analyst", hash: "#/sbom-vulnerabilities/CVE-2099-0002" });
+  s.promoteAnswer = { status: 409, body: { detail: { code: "vex_decision_not_affected", decision_id: "x" } } };
+  await p.getByText("Finding Management · left-pad 1.3.0").click();
+  await p.getByLabel(/I reviewed it and confirm/).check();
+  await p.getByLabel("Reason (required)").fill("Bundled and reachable from the checkout");
+  await p.getByRole("button", { name: "Promote to finding" }).click();
+  await expect(p.getByRole("alert").filter({ hasText: "An analyst decided this component is not affected" })).toBeVisible();
+  clean(s);
+});
+
+test("a viewer sees the eligibility but no promotion action", async ({ page: p }) => {
+  const s = await open(p, { role: "viewer", hash: "#/sbom-vulnerabilities/CVE-2099-0002" });
+  await p.getByText("Finding Management · left-pad 1.3.0").click();
+  await expect(p.getByText("Analysts and admins can promote this match to Finding Management.")).toBeVisible();
+  await expect(p.getByRole("button", { name: "Promote to finding" })).toHaveCount(0);
+  expect(s.promotions).toEqual([]);
   clean(s);
 });

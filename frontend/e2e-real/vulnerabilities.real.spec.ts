@@ -159,9 +159,13 @@ test.describe.serial("SBOM Vulnerabilities against the real backend (analyst)", 
     expect(await p.evaluate(() => (window as unknown as { __p2a?: number }).__p2a)).toBeUndefined();
     await expect(p.getByText("9.8", { exact: true })).toBeVisible();                       // NVD CVSS 3.1 base score, as supplied
     await expect(p.getByText("p2a-lodash", { exact: true }).first()).toBeVisible();          // affected package (source data)
-    const ref = p.getByRole("link", { name: "https://example.org/p2a/advisory/0001" });
-    await expect(ref).toHaveAttribute("rel", "noopener noreferrer");
-    await expect(ref).toHaveAttribute("target", "_blank");
+    // Phase 2 completion (hardening 12.3): example.org is not an allow-listed advisory host, so the backend marks the
+    // reference untrusted and the UI shows it as plain text, never as a link (trusted hosts keep rel="noopener noreferrer").
+    const detailApi = await (await analyst.get(`${V}/vulnerabilities/CVE-2099-0001?project_id=${SEED.project_vuln}`)).json();
+    const refs = detailApi.records.flatMap((r: { references: { url: string; trusted: boolean }[] }) => r.references);
+    expect(refs.find((x: { url: string }) => x.url === "https://example.org/p2a/advisory/0001")?.trusted).toBe(false);
+    await expect(p.getByText("https://example.org/p2a/advisory/0001", { exact: true })).toBeVisible();
+    await expect(p.getByRole("link", { name: "https://example.org/p2a/advisory/0001" })).toHaveCount(0);
     await expect(p.getByRole("link", { name: /javascript:/ })).toHaveCount(0);
     const matches = p.getByRole("list", { name: "Matched components" });
     await expect(matches.locator(":scope > li").filter({ hasText: "Confirmed match" })).toHaveCount(1);

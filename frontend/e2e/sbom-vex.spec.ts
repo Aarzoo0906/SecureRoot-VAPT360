@@ -127,6 +127,10 @@ interface Server {
   decisionAnswer: { status: number; json: unknown } | null;
   docs: Array<Record<string, unknown>>;
   external: string[];
+  /** Phase 2 completion (asynchronous import): polls answered "processing" before the document completes, and whether it
+   *  then fails in the background with validation errors. */
+  pending: number;
+  backgroundFailure: boolean;
 }
 
 const json = (body: unknown, status = 200) => ({ status, json: body });
@@ -165,6 +169,15 @@ function handlers(role: Role, s: Server, modules: string[]): Handlers {
   };
   for (const d of [DOC_ID, NEW_DOC_ID, FAILED_DOC_ID]) {
     h[`GET ${V}/documents/${d}`] = () => {
+      if (d === NEW_DOC_ID && s.pending > 0) {
+        s.pending -= 1;
+        return json(detail({ ...(s.docs.find((x) => x.id === d) ?? doc({ id: d })), import_status: "processing", format: null }));
+      }
+      if (d === NEW_DOC_ID && s.backgroundFailure) {
+        return json({ ...doc({ id: d, import_status: "failed", format: null, statement_count: 0 }), error_code: "document_version_exists",
+                      validation_errors: [{ code: "document_version_exists", message: "another document has this source id and version", path: null }],
+                      validation_warnings: [], correlation: {} });
+      }
       const found = s.docs.find((x) => x.id === d) ?? doc({ id: d });
       return json(d === FAILED_DOC_ID ? { ...found, validation_errors: [{ code: "invalid_vulnerability_id", message: "not a vulnerability identifier", path: "statements[0].vulnerability.name" }],
                                           validation_warnings: [], correlation: {} } : detail(found));
@@ -179,9 +192,10 @@ function handlers(role: Role, s: Server, modules: string[]): Handlers {
     const req = route.request();
     s.uploads.push({ body: req.postData() ?? "", contentType: req.headers()["content-type"] ?? null, query: q(route) });
     if (s.uploadAnswer) return json(s.uploadAnswer.json, s.uploadAnswer.status);
+    // Phase 2 completion: 202 with the QUEUED document; GET .../documents/{id} reports the progress (s.pending).
     const created = doc({ id: NEW_DOC_ID, file_name: q(route).get("file_name"), author: "Uploaded Vendor" });
     s.docs = [created, ...s.docs];
-    return json(detail(created), 201);
+    return json({ ...detail({ ...created, import_status: "queued", format: null }), correlation: {} }, 202);
   };
   h[`GET ${V}/statements`] = (route) => {
     record("statements")(route);
@@ -224,7 +238,7 @@ function handlers(role: Role, s: Server, modules: string[]): Handlers {
 async function open(p: Page, { role = "analyst", hash = "#/sbom-vex", modules = ["sbom", "sbom-vulnerabilities", "sbom-vex"] }: {
   role?: Role; hash?: string; modules?: string[];
 } = {}): Promise<Server> {
-  const s: Server = { api: undefined as unknown as MockApi, queries: {}, uploads: [], posts: [], uploadAnswer: null, decisionAnswer: null,
+  const s: Server = { api: undefined as unknown as MockApi, queries: {}, uploads: [], posts: [], uploadAnswer: null, decisionAnswer: null, pending: 0, backgroundFailure: false,
                       docs: [doc(), doc({ id: FAILED_DOC_ID, file_name: "broken.json", import_status: "failed", format: null, author: null })], external: [] };
   p.on("request", (r) => {
     const url = r.url();
@@ -475,5 +489,49 @@ test("the vulnerability detail shows VEX status and catalogue intelligence, and 
   await card.getByRole("button", { name: "Review in VEX" }).click();
   await expect(tab(p, "Review")).toHaveAttribute("aria-selected", "true");
   await expect.poll(() => s.queries.reconciliation?.at(-1)?.get("q")).toBe(CVE);
+  await clean(p, s);
+});
+
+// ---------------------------------------------------------------- asynchronous import and re-import (Phase 2 completion)
+
+test("an upload is processed in the background: progress is shown until the document completes", async ({ page: p }) => {
+  const s = await open(p);
+  s.pending = 2;
+  await p.getByRole("button", { name: "Upload VEX" }).click();
+  const dialog = p.getByRole("dialog", { name: "Upload a VEX document" });
+  await dialog.getByLabel("VEX file").setInputFiles({ name: "async.json", mimeType: "application/json", buffer: Buffer.from("{}") });
+  await dialog.getByRole("button", { name: "Upload and validate" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Validating, storing and correlating statements");
+  await expect(p.getByRole("dialog", { name: "async.json" })).toBeVisible({ timeout: 20_000 });
+  expect(s.pending).toBe(0);
+  await clean(p, s);
+});
+
+test("a document rejected in the background shows the fixed reason and its recorded errors", async ({ page: p }) => {
+  const s = await open(p);
+  s.backgroundFailure = true;
+  await p.getByRole("button", { name: "Upload VEX" }).click();
+  const dialog = p.getByRole("dialog", { name: "Upload a VEX document" });
+  await dialog.getByLabel("VEX file").setInputFiles({ name: "v2.json", mimeType: "application/json", buffer: Buffer.from("{}") });
+  await dialog.getByRole("button", { name: "Upload and validate" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("same identifier and version");
+  await expect(dialog.getByRole("alert")).toContainText("another document has this source id and version");
+  await clean(p, s);
+});
+
+test("withdrawn bytes are re-imported only after an explicit choice", async ({ page: p }) => {
+  const s = await open(p);
+  s.uploadAnswer = { status: 409, json: { detail: { code: "withdrawn_document", existing_document_id: DOC_ID } } };
+  await p.getByRole("button", { name: "Upload VEX" }).click();
+  const dialog = p.getByRole("dialog", { name: "Upload a VEX document" });
+  await dialog.getByLabel("VEX file").setInputFiles({ name: "again.json", mimeType: "application/json", buffer: Buffer.from("{}") });
+  await dialog.getByRole("button", { name: "Upload and validate" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("withdrawn");
+  expect(Object.fromEntries(s.uploads[0].query)).toEqual({ project_id: PROJECT, file_name: "again.json" });     // no reimport yet
+  s.uploadAnswer = null;
+  await dialog.getByRole("button", { name: "Re-import as a new document" }).click();
+  await expect.poll(() => s.uploads.length).toBe(2);
+  expect(Object.fromEntries(s.uploads[1].query)).toEqual({ project_id: PROJECT, file_name: "again.json", reimport: "true" });
+  await expect(p.getByRole("dialog", { name: "again.json" })).toBeVisible({ timeout: 20_000 });
   await clean(p, s);
 });

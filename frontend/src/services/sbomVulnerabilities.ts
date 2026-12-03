@@ -9,6 +9,12 @@
  *   POST /api/v1/sbom/vulnerability-analyses?project_id=
  *   GET  /api/v1/sbom/vulnerability-analyses/latest?project_id=
  *   GET  /api/v1/sbom/vulnerability-intelligence/status
+ *   (Phase 2 completion)
+ *   GET    /api/v1/sbom/vulnerabilities/{vuln_id}/promotion?project_id=&identity_key=
+ *   POST   /api/v1/sbom/vulnerabilities/{vuln_id}/promote?project_id=      analyst/admin
+ *   POST   /api/v1/sbom/vulnerabilities/{vuln_id}/links?project_id=        analyst/admin
+ *   DELETE /api/v1/sbom/finding-links/{link_id}?project_id=               analyst/admin
+ *   GET    /api/v1/sbom/findings/{finding_id}/sbom-links
  *
  * Inputs are validated before any request (utils/sbomVulnerabilities.ts); an
  * invalid value rejects with VulnerabilityInputError and never reaches the API.
@@ -17,8 +23,9 @@
 import { request } from "./api.ts";
 import { isIdentityKey, isUuid } from "../utils/sbomInventory.ts";
 import {
-  isVulnerabilityId, MATCH_CLASSES, SEVERITY_FILTERS, SOURCES, VULN_MAX_LIMIT, VULN_MAX_OFFSET, VULN_MAX_SEARCH_LENGTH,
-  VULN_SORTS, type MatchClass, type SeverityFilter, type VulnerabilitySort, type VulnerabilitySource,
+  EXPLOIT_FILTERS, isVulnerabilityId, MATCH_CLASSES, MIN_PROMOTION_REASON, RISK_LEVELS, SEVERITY_FILTERS, SOURCES, VEX_STATE_FILTERS,
+  VULN_MAX_LIMIT, VULN_MAX_OFFSET, VULN_MAX_SEARCH_LENGTH, VULN_SORTS, type ExploitFilter, type MatchClass, type RiskLevel,
+  type SeverityFilter, type VexStateFilter, type VulnerabilitySort, type VulnerabilitySource,
 } from "../utils/sbomVulnerabilities.ts";
 
 const BASE = "/api/v1/sbom";
@@ -65,13 +72,32 @@ export interface LatestAnalysis {
   can_analyse: boolean;
 }
 
+export interface RiskSummary {
+  by_level: Partial<Record<RiskLevel, number>>;
+  kev: number;
+  epss_elevated: number;
+  calculated_only: number;
+  unscored: number;
+  with_stale_decisions: number;
+  linked_to_findings: number;
+  kev_data_available: boolean;
+  epss_data_available: boolean;
+}
+
 export interface VulnerabilitySummary {
   vulnerabilities: number;
   with_confirmed: number;
   probable_only: number;
   insufficient_only: number;
   affected_components: number;
+  risk?: RiskSummary | null;
 }
+
+export interface RiskOut { level: RiskLevel; score: number | null; provisional: boolean }
+export interface ExploitOut { kev: boolean; epss: number | null }
+/** Effective VEX status over the vulnerability's components: ANALYST decisions only (never an imported statement). */
+export interface VexListOut { effective: string; decided: number; stale: number; conflicting: number; awaiting_review: number; reopened: number }
+export interface LinkedFindingsOut { linked: number; open: number }
 
 export interface VulnerabilityListItem {
   canonical_id: string;
@@ -82,8 +108,15 @@ export interface VulnerabilityListItem {
   insufficient: number;
   sources: VulnerabilitySource[];
   max_cvss_score: number | null;
+  severity_score?: number | null;
+  severity_origin?: "source" | "calculated" | null;
+  max_calculated_score?: number | null;
   severity: "critical" | "high" | "medium" | "low" | "unscored";
   summary: string | null;
+  risk?: RiskOut | null;
+  exploit?: ExploitOut | null;
+  vex?: VexListOut | null;
+  findings?: LinkedFindingsOut | null;
 }
 
 export interface VulnerabilityPage {
@@ -125,9 +158,12 @@ export interface SourceSeverity {
   base_severity: string | null;
   source_label: string | null;
   metric_type: string | null;
+  calculated_base_score?: number | null;
+  calculation_code?: string | null;
 }
 
-export interface SourceReference { url: string; ref_type: string | null; source_label: string | null; tags: string[] }
+/** `trusted`: https on an allow-listed advisory host (backend); anything else is shown as plain text. */
+export interface SourceReference { url: string; ref_type: string | null; source_label: string | null; tags: string[]; trusted?: boolean }
 
 export interface SourceAffected {
   ecosystem: string | null;
@@ -160,11 +196,46 @@ export interface SourceRecord {
   affected: SourceAffected[];
 }
 
+export interface PairRisk {
+  canonical_id: string;
+  identity_key: string;
+  package_name: string | null;
+  version: string | null;
+  ecosystem: string | null;
+  match_class: MatchClass;
+  level: RiskLevel;
+  score: number | null;
+  provisional: boolean;
+  complete: boolean;
+  severity_score: number | null;
+  severity_origin: "source" | "calculated" | null;
+  source_score: number | null;
+  calculated_score: number | null;
+  exploit: string;
+  kev: boolean;
+  epss: number | null;
+  criticality: string | null;
+  exposure: string | null;
+  criticality_known_worst: string | null;
+  exposure_known_worst: string | null;
+  effective_vex_status: string | null;
+  vex_review_state: string | null;
+  unknowns: string[];
+  explanation: string;
+}
+
+export interface KevEntry { cve_id: string; vendor_project: string | null; product: string | null; vulnerability_name: string | null;
+  date_added: string; due_date: string | null; known_ransomware: string | null }
+export interface EpssScore { cve_id: string; epss: number; percentile: number; score_date: string }
+export interface Exploitation { kev: KevEntry[]; epss: EpssScore[]; kev_data_available: boolean; epss_data_available: boolean }
+
 export interface VulnerabilityDetail {
   canonical_id: string;
   analysis: VulnerabilityAnalysis;
   records: SourceRecord[];
   matches: VulnerabilityMatch[];
+  risk?: PairRisk[];
+  exploitation?: Exploitation | null;
 }
 
 export interface RelatedFinding {
@@ -204,7 +275,32 @@ export interface ComponentVulnerabilities {
   freshness: AnalysisFreshness | null;
   result: ComponentResult | null;
   matches: VulnerabilityMatch[];
+  risk?: PairRisk[];
 }
+
+// ---------------------------------------------------------------- Finding Management integration (Phase 2 completion)
+
+export interface AssetRef { id: string; name: string; target: string; criticality: string | null; exposure: string | null }
+export interface FindingRef { id: string; title: string; severity: string; status: string; asset_id: string; scanner: string }
+export interface FindingLink {
+  id: string; finding_id: string; asset_id: string; canonical_id: string; identity_key: string; link_kind: "promoted" | "linked";
+  match_class: MatchClass | null; purl: string | null; component_version: string | null; reason: string | null;
+  analysis_id: string | null; sbom_document_id: string | null; created_by_id: string | null; created_at: string;
+  finding: FindingRef | null;
+}
+export interface VexPair { effective_status: string | null; effective_source: "analyst" | "none"; review_state: string;
+  decision_id: string | null; decision_version: number | null; decision_state: string | null }
+export interface PromotionEligibility {
+  canonical_id: string; identity_key: string; match_class: MatchClass; promotable: boolean; requires_confirmation: boolean;
+  blocked_by_vex: boolean; candidate_assets: AssetRef[]; links: FindingLink[]; related_findings: FindingRef[]; vex: VexPair | null;
+  cve_ids: string[];
+}
+export interface PromotionResult { created: boolean; link: FindingLink }
+export interface FindingSbomLink {
+  link: FindingLink; current_match_class: MatchClass | null; still_matched: boolean; vex: VexPair | null;
+  suggestion: { to_status: string; reason: string } | null;
+}
+export interface FindingSbomLinks { finding_id: string; items: FindingSbomLink[] }
 
 export interface SourceStatus { active: number; withdrawn: number; rejected: number; last_import_at: string | null }
 
@@ -249,6 +345,9 @@ export interface VulnerabilityListParams {
   ecosystem?: string | null;
   severity?: SeverityFilter | null;
   source?: VulnerabilitySource | null;
+  risk?: RiskLevel | null;
+  exploited?: ExploitFilter | null;
+  vexState?: VexStateFilter | null;
   sort?: VulnerabilitySort;
   limit?: number;
   offset?: number;
@@ -258,7 +357,10 @@ export interface VulnerabilityListParams {
 
 export function listSbomVulnerabilities(p: VulnerabilityListParams, signal?: AbortSignal): Promise<VulnerabilityPage> {
   return guard(() => {
-    const { projectId, q, matchClass, ecosystem, severity, source, sort = "severity", limit = 50, offset = 0 } = p;
+    const { projectId, q, matchClass, ecosystem, severity, source, risk, exploited, vexState, sort = "severity", limit = 50, offset = 0 } = p;
+    check(risk == null || (RISK_LEVELS as readonly string[]).includes(risk), "invalid risk level");
+    check(exploited == null || (EXPLOIT_FILTERS as readonly string[]).includes(exploited), "invalid exploitation filter");
+    check(vexState == null || (VEX_STATE_FILTERS as readonly string[]).includes(vexState), "invalid VEX state");
     check(isUuid(projectId), "invalid project id");
     check(q == null || (q.trim().length > 0 && q.length <= VULN_MAX_SEARCH_LENGTH), "invalid search");
     check(matchClass == null || (MATCH_CLASSES as readonly string[]).includes(matchClass), "invalid match class");
@@ -271,6 +373,7 @@ export function listSbomVulnerabilities(p: VulnerabilityListParams, signal?: Abo
     return request<VulnerabilityPage>(`${BASE}/vulnerabilities`, {
       signal, query: { project_id: projectId, q: q?.trim() || undefined, match_class: matchClass ?? undefined,
                        ecosystem: ecosystem ?? undefined, severity: severity ?? undefined, source: source ?? undefined,
+                       risk_level: risk ?? undefined, exploited: exploited ?? undefined, vex_state: vexState ?? undefined,
                        sort, limit, offset },
     });
   });
@@ -317,4 +420,63 @@ export function getLatestAnalysis(projectId: string, signal?: AbortSignal): Prom
 
 export function getIntelligenceStatus(signal?: AbortSignal): Promise<IntelligenceStatus> {
   return request<IntelligenceStatus>(`${BASE}/vulnerability-intelligence/status`, { signal });
+}
+
+// ---------------------------------------------------------------- Finding Management integration (Phase 2 completion)
+
+export function getPromotionEligibility(vulnId: string, projectId: string, identityKey: string, signal?: AbortSignal): Promise<PromotionEligibility> {
+  return guard(() => {
+    const path = vulnPath(vulnId, "/promotion");
+    check(isUuid(projectId), "invalid project id");
+    check(isIdentityKey(identityKey), "invalid component identity key");
+    return request<PromotionEligibility>(path, { signal, query: { project_id: projectId, identity_key: identityKey } });
+  });
+}
+
+export interface PromoteInput {
+  identityKey: string;
+  assetId?: string | null;
+  reason?: string | null;
+  confirmUncertain?: boolean;
+  allowRelated?: boolean;
+}
+
+export function promoteVulnerability(vulnId: string, projectId: string, input: PromoteInput): Promise<PromotionResult> {
+  return guard(() => {
+    const path = vulnPath(vulnId, "/promote");
+    check(isUuid(projectId), "invalid project id");
+    check(isIdentityKey(input.identityKey), "invalid component identity key");
+    check(input.assetId == null || isUuid(input.assetId), "invalid asset id");
+    const reason = input.reason?.trim() || null;
+    check(reason === null || (reason.length >= MIN_PROMOTION_REASON && reason.length <= 1000), "invalid reason");
+    return request<PromotionResult>(path, { method: "POST", query: { project_id: projectId }, body: {
+      identity_key: input.identityKey, asset_id: input.assetId ?? null, reason, confirm_uncertain: Boolean(input.confirmUncertain),
+      allow_related: Boolean(input.allowRelated) } });
+  });
+}
+
+export function linkFinding(vulnId: string, projectId: string, identityKey: string, findingId: string, reason?: string | null): Promise<FindingLink> {
+  return guard(() => {
+    const path = vulnPath(vulnId, "/links");
+    check(isUuid(projectId) && isUuid(findingId), "invalid id");
+    check(isIdentityKey(identityKey), "invalid component identity key");
+    const text = reason?.trim() || null;
+    check(text === null || (text.length >= MIN_PROMOTION_REASON && text.length <= 1000), "invalid reason");
+    return request<FindingLink>(path, { method: "POST", query: { project_id: projectId },
+                                        body: { identity_key: identityKey, finding_id: findingId, reason: text } });
+  });
+}
+
+export function unlinkFinding(linkId: string, projectId: string): Promise<void> {
+  return guard(() => {
+    check(isUuid(linkId) && isUuid(projectId), "invalid id");
+    return request<void>(`${BASE}/finding-links/${encodeURIComponent(linkId)}`, { method: "DELETE", query: { project_id: projectId } });
+  });
+}
+
+export function getFindingSbomLinks(findingId: string, signal?: AbortSignal): Promise<FindingSbomLinks> {
+  return guard(() => {
+    check(isUuid(findingId), "invalid finding id");
+    return request<FindingSbomLinks>(`${BASE}/findings/${encodeURIComponent(findingId)}/sbom-links`, { signal });
+  });
 }

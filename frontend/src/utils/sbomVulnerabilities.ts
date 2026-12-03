@@ -3,8 +3,10 @@
  *
  * Match classes are presented as the backend defines them; a PROBABLE match is
  * never described as a confirmed vulnerability, and no class implies that a
- * component is exploitable. Severities come only from scores a source
- * supplied; nothing is computed here.
+ * component is exploitable. Severities come from the backend: the score a source
+ * supplied, else one the backend calculated from the CVSS vector (always labelled
+ * as calculated). Contextual risk, exploitation data and the effective VEX status
+ * (analyst decisions only) are computed by the backend; nothing is computed here.
  */
 import { isUuid } from "./sbomInventory.ts";
 
@@ -14,8 +16,16 @@ export const SEVERITY_FILTERS = ["critical", "high", "medium", "low", "unscored"
 export type SeverityFilter = (typeof SEVERITY_FILTERS)[number];
 export const SOURCES = ["osv", "nvd"] as const;
 export type VulnerabilitySource = (typeof SOURCES)[number];
-export const VULN_SORTS = ["severity", "match", "components", "id"] as const;
+export const VULN_SORTS = ["severity", "risk", "exploited", "match", "components", "criticality", "id"] as const;
 export type VulnerabilitySort = (typeof VULN_SORTS)[number];
+// Phase 2 completion: contextual risk, exploitation and VEX status filters (backend values).
+export const RISK_LEVELS = ["critical", "high", "medium", "low", "undetermined", "not_affected", "fixed"] as const;
+export type RiskLevel = (typeof RISK_LEVELS)[number];
+export const EXPLOIT_FILTERS = ["kev", "epss", "any", "none"] as const;
+export type ExploitFilter = (typeof EXPLOIT_FILTERS)[number];
+export const VEX_STATE_FILTERS = ["affected", "not_affected", "fixed", "under_investigation", "no_decision", "stale", "conflicting",
+                                  "awaiting_review", "reopened"] as const;
+export type VexStateFilter = (typeof VEX_STATE_FILTERS)[number];
 
 export const VULN_MAX_LIMIT = 200;
 export const VULN_MAX_OFFSET = 100_000;
@@ -40,11 +50,16 @@ export interface VulnerabilityFilters {
   ecosystem: string;
   severity: SeverityFilter | "";
   source: VulnerabilitySource | "";
+  risk: RiskLevel | "";
+  exploited: ExploitFilter | "";
+  vex: VexStateFilter | "";
   sort: VulnerabilitySort;
   offset: number;
 }
 
-export const DEFAULT_FILTERS: VulnerabilityFilters = { q: "", matchClass: "", ecosystem: "", severity: "", source: "", sort: "severity", offset: 0 };
+export const DEFAULT_FILTERS: VulnerabilityFilters = {
+  q: "", matchClass: "", ecosystem: "", severity: "", source: "", risk: "", exploited: "", vex: "", sort: "severity", offset: 0,
+};
 
 const oneOf = <T extends string>(values: readonly T[], raw: string | null): T | "" =>
   raw !== null && (values as readonly string[]).includes(raw) ? (raw as T) : "";
@@ -61,6 +76,8 @@ export function parseVulnerabilityQuery(query: string | null | undefined): { fil
       q: q.trim() ? q : "", matchClass: oneOf(MATCH_CLASSES, p.get("class")),
       ecosystem: ecosystem.length <= 100 && /^[A-Za-z0-9.:+_ -]*$/.test(ecosystem) ? ecosystem : "",
       severity: oneOf(SEVERITY_FILTERS, p.get("severity")), source: oneOf(SOURCES, p.get("source")),
+      risk: oneOf(RISK_LEVELS, p.get("risk")), exploited: oneOf(EXPLOIT_FILTERS, p.get("exploited")),
+      vex: oneOf(VEX_STATE_FILTERS, p.get("vex")),
       sort: oneOf(VULN_SORTS, p.get("sort")) || "severity",
       offset: Number.isInteger(offset) && offset >= 0 && offset <= VULN_MAX_OFFSET ? offset : 0,
     },
@@ -76,6 +93,9 @@ export function serialiseVulnerabilityQuery(f: VulnerabilityFilters, projectId?:
   if (f.ecosystem) p.set("ecosystem", f.ecosystem);
   if (f.severity) p.set("severity", f.severity);
   if (f.source) p.set("source", f.source);
+  if (f.risk) p.set("risk", f.risk);
+  if (f.exploited) p.set("exploited", f.exploited);
+  if (f.vex) p.set("vex", f.vex);
   if (f.sort !== "severity") p.set("sort", f.sort);
   if (f.offset > 0) p.set("offset", String(f.offset));
   return p.toString();
@@ -117,6 +137,108 @@ export function displaySeverity(band: SeverityFilter): DisplaySeverity | null {
 }
 
 export const scoreLabel = (score: number | null): string => (score === null ? "Not scored by source" : score.toFixed(1));
+
+/** The score the severity band is based on, saying where it came from (a calculated score is never shown as a source score). */
+export function severityScoreLabel(score: number | null | undefined, origin: "source" | "calculated" | null | undefined): string {
+  if (score === null || score === undefined) return "No CVSS score (unscored)";
+  return origin === "calculated" ? `${score.toFixed(1)} (calculated from vector)` : `${score.toFixed(1)} (source)`;
+}
+
+// ---------------------------------------------------------------- contextual risk, exploitation, VEX status (Phase 2 completion)
+
+export interface RiskLevelView { label: string; tone: "danger" | "warning" | "neutral" | "success"; description: string }
+
+export const RISK_LEVEL_VIEW: Record<RiskLevel, RiskLevelView> = {
+  critical: { label: "Critical", tone: "danger", description: "Highest contextual risk: severity, exploitation and asset context combined." },
+  high: { label: "High", tone: "danger", description: "High contextual risk (a CISA KEV listing is always at least high)." },
+  medium: { label: "Medium", tone: "warning", description: "Medium contextual risk." },
+  low: { label: "Low", tone: "neutral", description: "Low contextual risk with the known context." },
+  undetermined: { label: "Undetermined", tone: "neutral", description: "No CVSS score from any source: risk is not estimated (not treated as low)." },
+  not_affected: { label: "Not affected", tone: "success", description: "An analyst decided this component is not affected (reopenable)." },
+  fixed: { label: "Fixed", tone: "success", description: "An analyst decided this is fixed (reopenable)." },
+};
+
+/** "High · 72" when the score is complete; "High (provisional)" when context is unknown - never a made-up number. */
+export function riskLabel(risk: { level: RiskLevel; score: number | null; provisional: boolean } | null | undefined): string {
+  if (!risk) return "—";
+  const base = RISK_LEVEL_VIEW[risk.level]?.label ?? risk.level;
+  if (risk.score !== null) return `${base} · ${risk.score}`;
+  return risk.provisional ? `${base} (provisional)` : base;
+}
+
+export function exploitLabel(e: { kev: boolean; epss: number | null } | null | undefined): string {
+  if (!e) return "—";
+  if (e.kev) return "Known exploited (KEV)";
+  if (e.epss !== null && e.epss >= 0.1) return `EPSS ${(e.epss * 100).toFixed(1)}%`;
+  if (e.epss !== null) return `EPSS ${(e.epss * 100).toFixed(1)}% (low)`;
+  return "No exploitation data";
+}
+
+const VEX_EFFECTIVE_LABELS: Record<string, string> = {
+  none: "No analyst decision", mixed: "Mixed decisions", affected: "Affected (analyst)", not_affected: "Not affected (analyst)",
+  fixed: "Fixed (analyst)", under_investigation: "Under investigation (analyst)",
+};
+
+/** The effective VEX status of a list row. Only analyst decisions are effective; imported statements never appear as one. */
+export function vexListLabel(v: { effective: string; stale: number; conflicting: number; awaiting_review: number; reopened: number } | null | undefined): string {
+  if (!v) return "—";
+  const parts = [VEX_EFFECTIVE_LABELS[v.effective] ?? v.effective];
+  if (v.stale) parts.push(`${v.stale} stale`);
+  if (v.conflicting) parts.push(`${v.conflicting} conflicting`);
+  if (v.awaiting_review) parts.push(`${v.awaiting_review} awaiting review`);
+  if (v.reopened) parts.push(`${v.reopened} reopened`);
+  return parts.join(" · ");
+}
+
+export const VEX_FILTER_LABELS: Record<VexStateFilter, string> = {
+  affected: "Affected (analyst)", not_affected: "Not affected (analyst)", fixed: "Fixed (analyst)",
+  under_investigation: "Under investigation (analyst)", no_decision: "No analyst decision", stale: "Stale decision",
+  conflicting: "Conflicting statements", awaiting_review: "Statements awaiting review", reopened: "Reopened decision",
+};
+
+export const EXPLOIT_FILTER_LABELS: Record<ExploitFilter, string> = {
+  kev: "Known exploited (CISA KEV)", epss: "EPSS ≥ 10%", any: "Any exploitation evidence", none: "No exploitation evidence",
+};
+
+const UNKNOWN_LABELS: Record<string, string> = {
+  severity: "severity", asset_criticality: "asset criticality", asset_exposure: "asset exposure", exploitation_data: "exploitation data",
+};
+export const unknownsLabel = (unknowns: string[]): string => unknowns.map((u) => UNKNOWN_LABELS[u] ?? u).join(", ");
+
+// ---------------------------------------------------------------- Finding Management integration (Phase 2 completion)
+
+const PROMOTION_ERRORS: Record<string, string> = {
+  match_not_confirmed: "This match is not confirmed. Confirm it explicitly and give a reason to promote it.",
+  reason_required: "A reason is required to promote an unconfirmed match.",
+  reason_too_short: "The reason must be at least 10 characters.",
+  asset_required: "The SBOM holding this component has no asset. Choose the asset the finding belongs to.",
+  asset_ambiguous: "The component is in SBOMs of several assets. Choose the asset the finding belongs to.",
+  asset_not_found: "That asset is not part of this project.",
+  related_finding_exists: "A finding on this asset already names this vulnerability. Link to it, or create a separate finding explicitly.",
+  vex_decision_not_affected: "An analyst decided this component is not affected; it is not promoted. Reopen the decision first.",
+  vex_decision_fixed: "An analyst decided this is fixed; it is not promoted. Reopen the decision first.",
+  pair_not_found: "This vulnerability is not matched to this component in the latest analysis.",
+  finding_not_found: "That finding is not part of this project.",
+  already_linked: "This vulnerability and component are already linked on that asset.",
+  promoted_link_is_permanent: "A promotion link documents how the finding was created and cannot be removed.",
+  link_not_found: "The link no longer exists.",
+};
+
+/** User-facing text for a promotion/link refusal ({code} detail objects or plain codes); never raw server text. */
+export function promotionErrorMessage(detail: unknown, status?: number | null): string {
+  const code = typeof detail === "string" ? detail : detail && typeof detail === "object" && "code" in detail
+    ? String((detail as { code: unknown }).code) : null;
+  if (code && PROMOTION_ERRORS[code]) return PROMOTION_ERRORS[code];
+  if (status === 429) return "Too many requests. Wait a few minutes and try again.";
+  if (status === 403) return "Your role in this project cannot change findings.";
+  if (status === 404) return "Not available to you.";
+  return "The request could not be completed. Try again.";
+}
+
+/** Analysts and admins may promote/link (the server decides with project write access). */
+export const canPromote = (role: string | null | undefined): boolean => role === "admin" || role === "analyst";
+
+export const MIN_PROMOTION_REASON = 10;
 
 const REASON_LABELS: Record<string, string> = {
   no_package_identifier: "No package URL or CPE",

@@ -6,7 +6,9 @@
  * Nothing here touches the network: no DNS, no HTTP, no scanning. The
  * backend re-validates everything and is the only authority for scope.
  */
-import type { Asset, AssetAttributes, AssetCreate, AssetType, AssetUpdate, DecisionReason, RetiredAssetType } from "../services/assets";
+import type {
+  Asset, AssetAttributes, AssetCreate, AssetCriticality, AssetExposure, AssetType, AssetUpdate, DecisionReason, RetiredAssetType,
+} from "../services/assets";
 
 /** Retired cloud types: displayable for historical rows, never registrable or editable. */
 export const isRetiredAssetType = (type: AssetType): type is RetiredAssetType => type === "cloud_account" || type === "kubernetes_cluster";
@@ -209,7 +211,15 @@ export interface AssetFormValues {
   description: string;
   /** Only the per-type keys the form shows; other stored keys are preserved on edit. */
   attributes: Record<string, string>;
+  /** Phase 2 completion: contextual-risk inputs; "" = unknown (never assumed safe). */
+  criticality?: AssetCriticality | "";
+  exposure?: AssetExposure | "";
 }
+
+export const CRITICALITY_LABELS: Record<AssetCriticality, string> = { critical: "Critical", high: "High", medium: "Medium", low: "Low" };
+export const EXPOSURE_LABELS: Record<AssetExposure, string> = {
+  internet_facing: "Internet-facing", internal: "Internal network", isolated: "Isolated / air-gapped",
+};
 export type AssetFormErrors = Partial<Record<"name" | "asset_type" | "target" | "description", string>> & { attributes?: Record<string, string> };
 
 export const EMPTY_ASSET_FORM: AssetFormValues = { name: "", asset_type: "domain", target: "", description: "", attributes: {} };
@@ -218,6 +228,7 @@ export const ASSET_LIMITS = { name: 200, target: 500, description: 10_000 } as c
 export const formFromAsset = (a: Asset): AssetFormValues => ({
   name: a.name, asset_type: a.asset_type, target: a.target, description: a.description ?? "",
   attributes: Object.fromEntries(attributeFields[a.asset_type].map((f) => [f.key, a.attributes[f.key] == null ? "" : String(a.attributes[f.key])])),
+  criticality: a.criticality ?? "", exposure: a.exposure ?? "",
 });
 
 export function validateAssetForm(values: AssetFormValues): AssetFormErrors {
@@ -253,6 +264,8 @@ export function toAssetCreateBody(values: AssetFormValues): AssetCreate {
   if (description) body.description = description;
   const attributes = attributesFromForm(values.asset_type, values.attributes);
   if (Object.keys(attributes).length) body.attributes = attributes;
+  if (values.criticality) body.criticality = values.criticality;
+  if (values.exposure) body.exposure = values.exposure;
   return body;
 }
 
@@ -270,6 +283,9 @@ export function toAssetUpdateBody(original: Asset, values: AssetFormValues): Ass
   if (description !== (original.description ?? null)) body.description = description;
   const attributes = attributesFromForm(values.asset_type, values.attributes, original.attributes);
   if (!sameAttributes(attributes, original.attributes)) body.attributes = attributes;
+  // Context: only real changes are sent; "" back to unknown sends null (the server audits before/after).
+  if (values.criticality !== undefined && (values.criticality || null) !== (original.criticality ?? null)) body.criticality = values.criticality || null;
+  if (values.exposure !== undefined && (values.exposure || null) !== (original.exposure ?? null)) body.exposure = values.exposure || null;
   return body;
 }
 

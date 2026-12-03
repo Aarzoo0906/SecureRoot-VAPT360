@@ -78,7 +78,12 @@ export function SbomVexDocumentDetail({ projectId, documentId, canWrite, onClose
           <div className="space-y-5">
             <dl className="grid gap-x-4 gap-y-1.5 text-xs sm:grid-cols-[max-content_1fr]">
               <dt className="text-text-dim">Import</dt>
-              <dd className="text-text-main">{d.import_status === "completed" ? "Imported" : "Rejected (nothing applied)"} · {when(d.created_at)}</dd>
+              <dd className="text-text-main">
+                {d.import_status === "completed" ? "Imported" : d.import_status === "failed" ? "Rejected (nothing applied)"
+                  : d.import_status === "queued" ? "Queued for import" : "Processing"} · {when(d.created_at)}
+                {d.reimport_of_id && <span className="block text-xs text-text-dim">Re-import of a withdrawn document; its statements are new and unreviewed.</span>}
+                {d.import_status === "failed" && d.error_code && <span className="block text-xs text-text-dim">Reason: {vexErrorMessage(d.error_code)}</span>}
+              </dd>
               <dt className="text-text-dim">Lifecycle</dt>
               <dd className="flex flex-wrap items-center gap-2"><LifecycleBadge lifecycle={d.lifecycle_status} />
                 {d.superseded_by_id && <button type="button" className="text-primary hover:underline" onClick={() => onOpenDocument(d.superseded_by_id!)}>Open the newer version</button>}

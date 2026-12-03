@@ -23,10 +23,20 @@ describe("vulnerability ids", () => {
 
 describe("URL filters", () => {
   it("round-trips every filter and the project", () => {
-    const filters = { q: "lodash", matchClass: "probable", ecosystem: "npm", severity: "high", source: "nvd", sort: "components", offset: 50 } as const;
+    const filters = { q: "lodash", matchClass: "probable", ecosystem: "npm", severity: "high", source: "nvd", risk: "", exploited: "",
+                      vex: "", sort: "components", offset: 50 } as const;
     const query = serialiseVulnerabilityQuery(filters, PROJECT);
     assert.equal(query, `project_id=${PROJECT}&q=lodash&class=probable&ecosystem=npm&severity=high&source=nvd&sort=components&offset=50`);
     assert.deepEqual(parseVulnerabilityQuery(query), { filters, projectId: PROJECT });
+  });
+
+  it("round-trips the Phase 2 completion filters (risk, exploitation, VEX state) and the risk sort", () => {
+    const filters = { ...DEFAULT_FILTERS, risk: "critical", exploited: "kev", vex: "stale", sort: "risk" } as const;
+    const query = serialiseVulnerabilityQuery(filters, PROJECT);
+    assert.equal(query, `project_id=${PROJECT}&risk=critical&exploited=kev&vex=stale&sort=risk`);
+    assert.deepEqual(parseVulnerabilityQuery(query), { filters, projectId: PROJECT });
+    const bad = parseVulnerabilityQuery("risk=extreme&exploited=maybe&vex=accepted&sort=random").filters;
+    assert.deepEqual([bad.risk, bad.exploited, bad.vex, bad.sort], ["", "", "", "severity"]);
   });
 
   it("drops invalid values instead of sending them", () => {
@@ -96,5 +106,49 @@ describe("roles and evidence", () => {
     assert.deepEqual(evidenceEntries({ a: "x", b: { c: 1 } }), [["a", "x"], ["b", '{"c":1}']]);
     assert.equal(evidenceEntries(Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`k${i}`, i]))).length, 12);
     assert.deepEqual(evidenceEntries(null), []);
+  });
+});
+
+describe("Phase 2 completion presentation", () => {
+  it("shows a risk score only when the backend gave one; otherwise provisional, never a number", async () => {
+    const { riskLabel, RISK_LEVEL_VIEW } = await import("./sbomVulnerabilities.ts");
+    assert.equal(riskLabel({ level: "high", score: 72, provisional: false }), "High · 72");
+    assert.equal(riskLabel({ level: "high", score: null, provisional: true }), "High (provisional)");
+    assert.equal(riskLabel({ level: "not_affected", score: null, provisional: false }), "Not affected");
+    assert.equal(riskLabel(null), "—");
+    assert.match(RISK_LEVEL_VIEW.undetermined.description, /not treated as low/);
+  });
+
+  it("labels calculated scores as calculated, never as source scores", async () => {
+    const { severityScoreLabel } = await import("./sbomVulnerabilities.ts");
+    assert.equal(severityScoreLabel(9.8, "calculated"), "9.8 (calculated from vector)");
+    assert.equal(severityScoreLabel(7.5, "source"), "7.5 (source)");
+    assert.equal(severityScoreLabel(null, null), "No CVSS score (unscored)");
+  });
+
+  it("VEX list status is analyst-only and spells out stale/conflicting/awaiting states", async () => {
+    const { vexListLabel } = await import("./sbomVulnerabilities.ts");
+    assert.equal(vexListLabel({ effective: "none", stale: 0, conflicting: 0, awaiting_review: 2, reopened: 0 }), "No analyst decision · 2 awaiting review");
+    assert.equal(vexListLabel({ effective: "not_affected", stale: 1, conflicting: 1, awaiting_review: 0, reopened: 0 }),
+                 "Not affected (analyst) · 1 stale · 1 conflicting");
+    assert.equal(vexListLabel(null), "—");
+  });
+
+  it("exploitation labels", async () => {
+    const { exploitLabel } = await import("./sbomVulnerabilities.ts");
+    assert.equal(exploitLabel({ kev: true, epss: 0.9 }), "Known exploited (KEV)");
+    assert.equal(exploitLabel({ kev: false, epss: 0.25 }), "EPSS 25.0%");
+    assert.equal(exploitLabel({ kev: false, epss: 0.01 }), "EPSS 1.0% (low)");
+    assert.equal(exploitLabel({ kev: false, epss: null }), "No exploitation data");
+  });
+
+  it("promotion refusals map to fixed text, never server text", async () => {
+    const { promotionErrorMessage, canPromote } = await import("./sbomVulnerabilities.ts");
+    assert.match(promotionErrorMessage({ code: "match_not_confirmed", match_class: "probable" }), /not confirmed/);
+    assert.match(promotionErrorMessage("vex_decision_not_affected"), /not affected/);
+    assert.match(promotionErrorMessage({ code: "related_finding_exists", findings: ["x"] }), /already names/);
+    assert.match(promotionErrorMessage("<script>alert(1)</script>"), /could not be completed/);
+    assert.match(promotionErrorMessage(null, 403), /cannot change findings/);
+    assert.ok(canPromote("analyst") && canPromote("admin") && !canPromote("viewer") && !canPromote(undefined));
   });
 });

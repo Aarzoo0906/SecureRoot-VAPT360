@@ -40,7 +40,8 @@ export interface VexDocument {
   media_type: string | null;
   file_size: number;
   document_sha256: string;
-  import_status: "completed" | "failed";
+  /** queued/processing: asynchronous import in progress (Phase 2 completion); poll getVexDocument until terminal. */
+  import_status: "queued" | "processing" | "completed" | "failed";
   format: "cyclonedx" | "openvex" | null;
   spec_version: string | null;
   source_document_id: string | null;
@@ -59,6 +60,14 @@ export interface VexDocument {
   correlated_at: string | null;
   uploaded_by_id: string | null;
   created_at: string;
+  processing_started_at?: string | null;
+  processing_finished_at?: string | null;
+  /** Fixed code of a failed import (a validation code, document_version_exists, import_failed, abandoned). */
+  error_code?: string | null;
+  /** The withdrawn document whose exact bytes this document re-imports. */
+  reimport_of_id?: string | null;
+  /** Queued/processing longer than the abandonment limit (the service restarted); it will be marked failed. */
+  stalled?: boolean;
 }
 
 export interface VexDocumentDetail extends VexDocument {
@@ -246,9 +255,12 @@ const search = (q: string | null | undefined) => {
 
 // ---------------------------------------------------------------- documents
 
-export function uploadVexDocument(projectId: string, file: Blob, fileName: string, signal?: AbortSignal): Promise<VexDocumentDetail> {
+/** Upload: answers 202 with the QUEUED document (asynchronous import); poll getVexDocument until completed or failed.
+ * `reimport` explicitly re-imports the exact bytes of a withdrawn document as a new, unreviewed document. */
+export function uploadVexDocument(projectId: string, file: Blob, fileName: string, signal?: AbortSignal,
+                                  reimport = false): Promise<VexDocumentDetail> {
   return guard(() => {
-    const query = { ...project(projectId), file_name: fileName.slice(0, 255) };
+    const query = { ...project(projectId), file_name: fileName.slice(0, 255), ...(reimport ? { reimport: "true" } : {}) };
     check(file.size > 0 && file.size <= VEX_MAX_UPLOAD_BYTES, "invalid file size");
     return requestUpload<VexDocumentDetail>(`${BASE}/documents`, {
       body: file, contentType: "application/json", query, signal, timeoutMs: VEX_UPLOAD_TIMEOUT_MS,
@@ -258,7 +270,7 @@ export function uploadVexDocument(projectId: string, file: Blob, fileName: strin
 
 export interface DocumentListParams {
   projectId: string;
-  importStatus?: "completed" | "failed" | null;
+  importStatus?: "queued" | "processing" | "completed" | "failed" | null;
   lifecycle?: "active" | "superseded" | "withdrawn" | null;
   q?: string | null;
   limit?: number;

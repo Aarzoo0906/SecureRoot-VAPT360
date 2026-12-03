@@ -13,7 +13,12 @@
  * - `project_id` in the URL selects that project (a shared link opens the
  *   same project; the server still checks access).
  * - Filters live in the URL, validated before any request; search is
- *   debounced. Severity comes only from scores a source supplied.
+ *   debounced. Severity is the source score, else a score the backend
+ *   calculated from the CVSS vector (labelled "calculated").
+ * - Phase 2 completion: contextual risk (level, and a score only when the
+ *   context is complete), exploitation evidence (imported KEV/EPSS), the
+ *   effective VEX status (analyst decisions only; the VEX filter appears only
+ *   while the "sbom-vex" module is enabled) and linked findings; sort by risk.
  */
 import { Bug, Play, RefreshCw, Search, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -28,6 +33,7 @@ import { EmptyState, LoadingState, ResourceState } from "../components/ui/States
 import { Table, type Column } from "../components/ui/Table";
 import { useAuth } from "../hooks/useAuth";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
+import { useModules } from "../hooks/useModules";
 import { useProject } from "../hooks/useProject";
 import { useResource } from "../hooks/useResource";
 import { ApiError } from "../services/api";
@@ -36,10 +42,12 @@ import {
   type VulnerabilityPage,
 } from "../services/sbomVulnerabilities";
 import {
-  analysisErrorMessage, canRunAnalysis, isRoutableVulnerabilityId, MATCH_CLASS_VIEW, MATCH_CLASSES, parseVulnerabilityQuery,
-  scoreLabel, serialiseVulnerabilityQuery, SEVERITY_FILTERS, updateFilters, VULN_MAX_SEARCH_LENGTH, VULN_PAGE_SIZE,
-  type VulnerabilityFilters,
+  analysisErrorMessage, canRunAnalysis, EXPLOIT_FILTER_LABELS, EXPLOIT_FILTERS, exploitLabel, isRoutableVulnerabilityId,
+  MATCH_CLASS_VIEW, MATCH_CLASSES, parseVulnerabilityQuery, RISK_LEVEL_VIEW, RISK_LEVELS, riskLabel, serialiseVulnerabilityQuery,
+  SEVERITY_FILTERS, severityScoreLabel, updateFilters, VEX_FILTER_LABELS, VEX_STATE_FILTERS, vexListLabel, VULN_MAX_SEARCH_LENGTH,
+  VULN_PAGE_SIZE, type VulnerabilityFilters,
 } from "../utils/sbomVulnerabilities";
+import { RiskBadge } from "../components/sbom/SbomRiskCommon";
 
 interface Props {
   /** Raw hash query (without "?"); validated here. */
@@ -54,13 +62,19 @@ const CLASS_OPTIONS = MATCH_CLASSES.map((c) => ({ value: c, label: MATCH_CLASS_V
 const SEVERITY_OPTIONS = SEVERITY_FILTERS.map((s) => ({ value: s, label: s === "unscored" ? "Not scored" : s[0].toUpperCase() + s.slice(1) }));
 const SOURCE_OPTIONS = [{ value: "osv", label: "OSV" }, { value: "nvd", label: "NVD" }] as const;
 const SORT_OPTIONS = [
-  { value: "severity", label: "Severity (source score)" }, { value: "match", label: "Match class" },
-  { value: "components", label: "Affected components" }, { value: "id", label: "Identifier" },
+  { value: "severity", label: "Severity (CVSS)" }, { value: "risk", label: "Highest contextual risk" },
+  { value: "exploited", label: "Exploitation evidence" }, { value: "match", label: "Match class" },
+  { value: "criticality", label: "Asset criticality" }, { value: "components", label: "Affected components" },
+  { value: "id", label: "Identifier" },
 ] as const;
+const RISK_OPTIONS = RISK_LEVELS.map((r) => ({ value: r, label: RISK_LEVEL_VIEW[r].label }));
+const EXPLOIT_OPTIONS = EXPLOIT_FILTERS.map((e) => ({ value: e, label: EXPLOIT_FILTER_LABELS[e] }));
+const VEX_OPTIONS = VEX_STATE_FILTERS.map((v) => ({ value: v, label: VEX_FILTER_LABELS[v] }));
 
 export function SbomVulnerabilitiesPage({ query, onQueryChange, onOpenProjects, onOpenVulnerability }: Props) {
   const { projectId, select } = useProject();
   const { user } = useAuth();
+  const vexOn = useModules().enabled.has("sbom-vex");
   const parsed = useMemo(() => parseVulnerabilityQuery(query), [query]);
   const filters = parsed.filters;
 
@@ -115,7 +129,9 @@ export function SbomVulnerabilitiesPage({ query, onQueryChange, onOpenProjects, 
   // --- list (re-read when a newer analysis completes)
   const params = projectId ? {
     projectId, q: filters.q || null, matchClass: filters.matchClass || null, ecosystem: filters.ecosystem || null,
-    severity: filters.severity || null, source: filters.source || null, sort: filters.sort, limit: VULN_PAGE_SIZE, offset: filters.offset,
+    severity: filters.severity || null, source: filters.source || null, risk: filters.risk || null,
+    exploited: filters.exploited || null, vexState: vexOn ? filters.vex || null : null,
+    sort: filters.sort, limit: VULN_PAGE_SIZE, offset: filters.offset,
   } : null;
   const list = useResource(`sbom-vulns:${JSON.stringify(params)}:${completedId}`, (signal) => listSbomVulnerabilities(params!, signal),
                            { enabled: params !== null, keepPreviousOnReload: true });
@@ -166,8 +182,12 @@ export function SbomVulnerabilitiesPage({ query, onQueryChange, onOpenProjects, 
   );
   if (!projectId) return <div className="space-y-4">{header}<SbomProjectRequired onOpenProjects={onOpenProjects} /></div>;
 
-  const filtersActive = Boolean(filters.q || filters.matchClass || filters.ecosystem || filters.severity || filters.source);
-  const clear = () => { setSearchText(""); apply({ q: "", matchClass: "", ecosystem: "", severity: "", source: "" }); };
+  const filtersActive = Boolean(filters.q || filters.matchClass || filters.ecosystem || filters.severity || filters.source
+                                || filters.risk || filters.exploited || (vexOn && filters.vex));
+  const clear = () => {
+    setSearchText("");
+    apply({ q: "", matchClass: "", ecosystem: "", severity: "", source: "", risk: "", exploited: "", vex: "" });
+  };
 
   const columns: Column<VulnerabilityListItem>[] = [
     { key: "id", header: "Vulnerability", className: "max-w-md", render: (v) => (
@@ -177,11 +197,28 @@ export function SbomVulnerabilitiesPage({ query, onQueryChange, onOpenProjects, 
       </div>
     ) },
     { key: "class", header: "Best match", render: (v) => <MatchClassBadge matchClass={v.best_match_class} short /> },
+    { key: "risk", header: "Contextual risk", render: (v) => v.risk
+      ? <RiskBadge risk={v.risk} title={`${RISK_LEVEL_VIEW[v.risk.level].description} ${riskLabel(v.risk)}`} /> : <span className="text-xs text-text-dim">—</span> },
     { key: "severity", header: "Severity", hideBelow: "sm", render: (v) => (
-      <span className="inline-flex items-center gap-2" title={`Highest source CVSS score: ${scoreLabel(v.max_cvss_score)}`}>
+      <span className="inline-flex items-center gap-2" title={`CVSS: ${severityScoreLabel(v.severity_score ?? v.max_cvss_score, v.severity_origin ?? (v.max_cvss_score !== null ? "source" : null))}`}>
         <SourceSeverity band={v.severity} />
-        {v.max_cvss_score !== null && <span className="text-xs text-text-muted">{scoreLabel(v.max_cvss_score)}</span>}
+        {(v.severity_score ?? v.max_cvss_score) != null && (
+          <span className="text-xs text-text-muted">
+            {(v.severity_score ?? v.max_cvss_score)!.toFixed(1)}{v.severity_origin === "calculated" ? " (calc.)" : ""}
+          </span>
+        )}
       </span>
+    ) },
+    { key: "exploit", header: "Exploitation", hideBelow: "md", render: (v) => (
+      <span className={`text-xs ${v.exploit?.kev ? "font-medium text-critical-fg" : "text-text-muted"}`}>{exploitLabel(v.exploit)}</span>
+    ) },
+    ...(vexOn ? [{ key: "vex", header: "VEX (analyst)", hideBelow: "lg" as const, render: (v: VulnerabilityListItem) => (
+      <span className="text-xs text-text-muted">{vexListLabel(v.vex)}</span>
+    ) }] : []),
+    { key: "findings", header: "Findings", hideBelow: "lg", align: "right", render: (v) => (
+      v.findings && v.findings.linked > 0
+        ? <span className="text-xs" title={`${v.findings.linked} linked finding(s), ${v.findings.open} open`}>{v.findings.open} open / {v.findings.linked}</span>
+        : <span className="text-xs text-text-dim">—</span>
     ) },
     { key: "components", header: "Components", align: "right", render: (v) => v.component_count },
     { key: "breakdown", header: "Confirmed / probable / insufficient", hideBelow: "lg", render: (v) => `${v.confirmed} / ${v.probable} / ${v.insufficient}` },
@@ -255,6 +292,17 @@ export function SbomVulnerabilitiesPage({ query, onQueryChange, onOpenProjects, 
           <FormField label="Source">
             {(field) => <Select {...field} value={filters.source} placeholder="All sources" options={[...SOURCE_OPTIONS]} onChange={(v) => apply({ source: v })} />}
           </FormField>
+          <FormField label="Contextual risk">
+            {(field) => <Select {...field} value={filters.risk} placeholder="All risk levels" options={RISK_OPTIONS} onChange={(v) => apply({ risk: v })} />}
+          </FormField>
+          <FormField label="Exploitation">
+            {(field) => <Select {...field} value={filters.exploited} placeholder="Any" options={EXPLOIT_OPTIONS} onChange={(v) => apply({ exploited: v })} />}
+          </FormField>
+          {vexOn && (
+            <FormField label="VEX status" hint="Analyst decisions only; imported statements are advisory.">
+              {(field) => <Select {...field} value={filters.vex} placeholder="Any" options={VEX_OPTIONS} onChange={(v) => apply({ vex: v })} />}
+            </FormField>
+          )}
           <FormField label="Sort by">
             {(field) => <Select {...field} value={filters.sort} options={[...SORT_OPTIONS]} onChange={(v) => v && apply({ sort: v })} />}
           </FormField>
@@ -266,7 +314,8 @@ export function SbomVulnerabilitiesPage({ query, onQueryChange, onOpenProjects, 
       <ConfirmDialog open={confirming} title="Run vulnerability analysis?" confirmLabel="Run analysis" busy={starting}
                      onConfirm={start} onCancel={() => setConfirming(false)}>
         Every active SBOM component of this project is matched against the imported OSV and NVD records. The analysis runs in the
-        background and replaces the results shown here when it completes. It does not create or change findings.
+        background and replaces the results shown here when it completes. It does not create or change findings; an analyst
+        promotes a confirmed match to Finding Management explicitly from the vulnerability's detail page.
       </ConfirmDialog>
     </div>
   );
@@ -306,6 +355,16 @@ function SummaryCards({ page }: { page: VulnerabilityPage }) {
     { label: "Insufficient information only", value: s.insufficient_only, hint: "Could not be evaluated reliably" },
     { label: "Affected components", value: s.affected_components, hint: "Component versions with any match" },
   ];
+  const r = s.risk;
+  if (r) {
+    cards.push(
+      { label: "Critical / high risk", value: (r.by_level.critical ?? 0) + (r.by_level.high ?? 0), hint: "Contextual risk of the riskiest component" },
+      { label: "Known exploited", value: r.kev, hint: r.kev_data_available ? "In the imported CISA KEV catalogue" : "No KEV data imported" },
+      { label: "Undetermined risk", value: r.by_level.undetermined ?? 0, hint: "No CVSS score from any source" },
+      { label: "Linked to findings", value: r.linked_to_findings, hint: "Promoted or linked to Finding Management" },
+      { label: "Stale VEX decisions", value: r.with_stale_decisions, hint: "Evidence changed since the analyst decided" },
+    );
+  }
   return (
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
       {cards.map((c) => (

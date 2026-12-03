@@ -16,6 +16,7 @@ import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import { EmptyState, ResourceState } from "../ui/States";
 import { AnalysisLine, Evidence, FreshnessNotice, MatchClassBadge, ReasonChips } from "./SbomVulnerabilityCommon";
+import { PairRiskCard } from "./SbomRiskCommon";
 
 interface Props {
   projectId: string;
@@ -88,6 +89,7 @@ function Panel({ data, onOpenVulnerability }: { data: ComponentVulnerabilities; 
           </ul>
         )}
       </Card>
+      <PairRiskCard risks={data.risk ?? []} title="Contextual risk by vulnerability" showVulnerability />
     </div>
   );
 }

@@ -140,3 +140,20 @@ describe("retired cloud asset types", () => {
     assert.deepEqual(filterAssets([historical], { query: "retired", type: "", scope: "" }).map((x) => x.id), ["h1"]);
   });
 });
+
+describe("asset risk context (Phase 2 completion)", () => {
+  const base = { id: "a1", project_id: "p1", name: "web", asset_type: "domain", target: "a.example.com", description: null,
+                 attributes: {}, is_in_scope: false, created_at: "", updated_at: "" } as const;
+  it("sends only real context changes and null to mark a value unknown again", () => {
+    const asset = { ...base, criticality: "high", exposure: null } as const;
+    const form = formFromAsset(asset as never);
+    assert.equal(form.criticality, "high");
+    assert.equal(form.exposure, "");
+    assert.deepEqual(toAssetUpdateBody(asset as never, form), {});
+    assert.deepEqual(toAssetUpdateBody(asset as never, { ...form, criticality: "", exposure: "internet_facing" }),
+                     { criticality: null, exposure: "internet_facing" });
+    const created = toAssetCreateBody({ ...EMPTY_ASSET_FORM, name: "n", target: "x.example.com", criticality: "low" });
+    assert.equal(created.criticality, "low");
+    assert.equal("exposure" in created, false);
+  });
+});

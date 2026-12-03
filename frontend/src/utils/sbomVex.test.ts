@@ -135,3 +135,25 @@ describe("refusals", () => {
     assert.equal(describeVexUploadError(null).kind, "other");
   });
 });
+
+describe("asynchronous import and re-import (Phase 2 completion)", () => {
+  it("pending states and failed imports are read from the document", async () => {
+    const { isPendingImport, describeFailedImport } = await import("./sbomVex.ts");
+    assert.ok(isPendingImport("queued") && isPendingImport("processing") && !isPendingImport("completed") && !isPendingImport("failed"));
+    const failed = describeFailedImport({ id: "44444444-0000-4000-8000-000000000009", error_code: "document_version_exists",
+                                          validation_errors: [{ code: "document_version_exists", message: "x" }, "junk"] });
+    assert.equal(failed.kind, "rejected");
+    assert.match(failed.message, /same identifier and version/);
+    if (failed.kind === "rejected") assert.deepEqual(failed.errors.map((e) => e.code), ["document_version_exists"]);
+    assert.match(describeFailedImport({ id: "x", error_code: "<script>" }).message, /rejected; nothing from it was applied/);
+  });
+
+  it("a withdrawn duplicate offers an explicit re-import; capacity busy is a fixed message", async () => {
+    const { describeVexUploadError: describe409 } = await import("./sbomVex.ts");
+    const id = "44444444-0000-4000-8000-00000000000a";
+    const w = describe409({ status: 409, raw: { code: "withdrawn_document", existing_document_id: id } });
+    assert.equal(w.kind, "withdrawn");
+    assert.equal(w.kind === "withdrawn" ? w.existingDocumentId : null, id);
+    assert.match(describe409({ status: 503, raw: "import_capacity_busy" }).message, /queue is full/);
+  });
+});

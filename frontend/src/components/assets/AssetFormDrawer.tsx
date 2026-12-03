@@ -11,10 +11,13 @@ import { ShieldAlert } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { useToast } from "../../hooks/useToast";
 import { ApiError } from "../../services/api";
-import { ASSET_TYPES, createAsset, isRegistrableAssetType, updateAsset, type Asset, type AssetType } from "../../services/assets";
+import {
+  ASSET_CRITICALITIES, ASSET_EXPOSURES, ASSET_TYPES, createAsset, isRegistrableAssetType, updateAsset, type Asset, type AssetCriticality,
+  type AssetExposure, type AssetType,
+} from "../../services/assets";
 import {
   ASSET_LIMITS, EMPTY_ASSET_FORM, assetErrorMessage, assetTypeLabel, attributeFields, formFromAsset, hasErrors, targetSpec,
-  toAssetCreateBody, toAssetUpdateBody, validateAssetForm, type AssetFormErrors, type AssetFormValues,
+  toAssetCreateBody, toAssetUpdateBody, validateAssetForm, type AssetFormErrors, type AssetFormValues, CRITICALITY_LABELS, EXPOSURE_LABELS,
 } from "../../utils/assets";
 import { Button } from "../ui/Button";
 import { Drawer } from "../ui/Drawer";
@@ -150,6 +153,16 @@ export function AssetFormDrawer({ editor, onClose, onSaved }: Props) {
         ))}
         <FormField label="Description" error={errors.description}>
           {(control) => <Textarea {...control} value={values.description} onChange={setField("description")} maxLength={ASSET_LIMITS.description} rows={3} disabled={busy} />}
+        </FormField>
+        <FormField label="Business criticality" hint="Used by the SBOM contextual risk. Leave unknown if not assessed; unknown never lowers a risk.">
+          {(control) => <Select {...control} value={values.criticality ?? ""} placeholder="Unknown" disabled={busy}
+                                options={ASSET_CRITICALITIES.map((c) => ({ value: c, label: CRITICALITY_LABELS[c] }))}
+                                onChange={(v) => setValues((cur) => ({ ...cur, criticality: v as AssetCriticality | "" }))} />}
+        </FormField>
+        <FormField label="Exposure" hint="How reachable the asset is. Changes are audited.">
+          {(control) => <Select {...control} value={values.exposure ?? ""} placeholder="Unknown" disabled={busy}
+                                options={ASSET_EXPOSURES.map((e) => ({ value: e, label: EXPOSURE_LABELS[e] }))}
+                                onChange={(v) => setValues((cur) => ({ ...cur, exposure: v as AssetExposure | "" }))} />}
         </FormField>
       </form>
     </Drawer>
