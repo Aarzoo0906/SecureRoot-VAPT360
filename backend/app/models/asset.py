@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 
 from typing import Any
 
-from sqlalchemy import Boolean, ForeignKey, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -16,11 +16,20 @@ if TYPE_CHECKING:
     from app.models.scan_job import ScanJob
 
 
+# Phase 2 completion (2026-12-03): analyst-managed risk context. NULL = unknown (never assumed safe).
+ASSET_CRITICALITIES = ("critical", "high", "medium", "low")
+ASSET_EXPOSURES = ("internet_facing", "internal", "isolated")
+
+
 class Asset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Something in scope for assessment: a URL, API, APK, IP range, account..."""
 
     __tablename__ = "assets"
     __table_args__ = (
+        CheckConstraint("criticality IS NULL OR criticality IN ('critical', 'high', 'medium', 'low')",
+                        name="criticality_values"),
+        CheckConstraint("exposure IS NULL OR exposure IN ('internet_facing', 'internal', 'isolated')",
+                        name="exposure_values"),
         UniqueConstraint("project_id", "target", name="uq_assets_project_id_target"),
         # Referenced by the composite FK on scan_jobs so a scan job can only
         # point at an asset inside its own project.
@@ -48,6 +57,10 @@ class Asset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     is_in_scope: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
+    # Contextual risk inputs (Phase 2 completion). Set only by an analyst/admin through the asset API (audited);
+    # NULL means unknown, and an unknown value never lowers a contextual risk.
+    criticality: Mapped[str | None] = mapped_column(String(10))
+    exposure: Mapped[str | None] = mapped_column(String(16))
 
     project: Mapped["Project"] = relationship(back_populates="assets")
     # scan_jobs/findings reach assets through composite FKs; pin each

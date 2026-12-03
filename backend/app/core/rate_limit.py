@@ -57,6 +57,8 @@ SBOM_UPLOAD = Limit("sbom-upload", 10, 10 * 60)           # per user (2026-11-27
 SBOM_VULN_ANALYSIS = Limit("sbom-vuln-analysis", 6, 10 * 60)  # per user (2026-12-01, Phase 2A analysis requests)
 SBOM_VEX_UPLOAD = Limit("sbom-vex-upload", 10, 10 * 60)    # per user (2026-12-02, Phase 2B VEX uploads)
 SBOM_VEX_DECISION = Limit("sbom-vex-decision", 60, 10 * 60)  # per user (2026-12-02, analyst decisions and re-correlation)
+SBOM_FINDING_LINK = Limit("sbom-finding-link", 60, 10 * 60)  # per user (2026-12-03, promotions, links and unlinks)
+SBOM_ASSET_CONTEXT = Limit("sbom-asset-context", 60, 10 * 60)  # per user (2026-12-03, asset criticality/exposure changes)
 # 2026-11-23 identity lifecycle
 PASSWORD_RESET = Limit("password-reset", 5, 15 * 60)      # per IP; requests and confirmations
 INVITE_ACCEPT = Limit("invite-accept", 10, 15 * 60)       # per IP; previews and acceptances

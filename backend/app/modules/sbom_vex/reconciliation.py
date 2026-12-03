@@ -22,10 +22,17 @@ Rules
    changes the Phase 2A match class, and "affected" is never presented as confirmed exploitability.
 5. Review required when: statements await review (no decision yet); conflicting statements; a not_affected
    VEX status without justification or impact statement; a reopened decision; a stale decision.
-6. Stale decision (documented rule): the decision is older than (a) an applicable statement imported after it,
-   or (b) the latest completed Phase 2A analysis ("new_intelligence_after_decision"); or (c) it accepted a
-   statement that no longer applies (withdrawn, superseded or no longer correlated). A stale decision is not
-   effective until an analyst decides again.
+6. Stale decision (documented rule; made pair-specific in the Phase 2 completion, workstream E): a decision is
+   stale when (a) an applicable statement for THIS pair was imported after it ("new_intelligence_after_decision");
+   or (b) the automated match evidence of THIS pair changed since the analyst decided ("match_evidence_changed"):
+   the decision stores `evidence_digest` = evidence_digest() of the pair's matches at decision time (source, source
+   id, match class, evaluated version and the source record's content hash), and the latest completed analysis
+   gives a different digest - including the pair no longer being matched at all; or (c) it accepted a statement
+   that no longer applies (withdrawn, superseded or no longer correlated; "accepted_statement_no_longer_applicable").
+   An analysis that leaves this pair's evidence unchanged does NOT make the decision stale. Decisions recorded
+   before migration b6d8f0a2c4e6 have no digest and keep the earlier, broader rule: (b') any later completed
+   analysis makes them stale ("new_intelligence_after_decision"). A stale decision is not effective until an
+   analyst decides again; its history is never rewritten.
 7. Review state of a pair, in priority order: reopened, stale, accepted, rejected, decided (analyst decision
    without a statement), conflicting, awaiting_review, no_statement.
 
@@ -34,8 +41,22 @@ tests/test_sbom_vex_database.py proves both agree on a mixed dataset.
 """
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime
+
+EMPTY_EVIDENCE_DIGEST = hashlib.md5(b"", usedforsecurity=False).hexdigest()
+
+
+def evidence_line(source: str, source_id: str, match_class: str, evaluated_version: str | None, raw_sha256: str) -> str:
+    """One match's evidence identity; repository._SUMMARY_SQL builds exactly the same text."""
+    return f"{source}|{source_id}|{match_class}|{evaluated_version or ''}|{raw_sha256}"
+
+
+def evidence_digest(lines) -> str:
+    """md5 over the pair's evidence lines in code-point order joined by newlines (SQL: string_agg ... COLLATE "C").
+    A change detector only (not a security function); the empty set has its own fixed digest."""
+    return hashlib.md5(chr(10).join(sorted(lines)).encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -44,6 +65,7 @@ class MatchView:
     identity_key: str
     match_class: str                   # confirmed | probable | insufficient_information
     sources: tuple[str, ...]
+    evidence: tuple[str, ...] = ()     # evidence_line() of every match row of the pair (workstream E)
 
 
 @dataclass(frozen=True)
@@ -73,6 +95,7 @@ class DecisionView:
     statement_verdict: str | None
     updated_at: datetime
     version: int
+    evidence_digest: str | None = None  # None: recorded before workstream E (legacy rule 6 b')
 
 
 @dataclass
@@ -109,8 +132,10 @@ def _publisher(s: StatementView) -> str:
 def reconcile(matches: list[MatchView], statements: list[StatementView], decisions: list[DecisionView],
               analysis_completed_at: datetime | None) -> list[PairResult]:
     pairs: dict[tuple[str, str], PairResult] = {}
+    digests: dict[tuple[str, str], str] = {}
     for m in matches:
         pairs[(m.canonical_id, m.identity_key)] = PairResult(m.canonical_id, m.identity_key, m.match_class, m.sources)
+        digests[(m.canonical_id, m.identity_key)] = evidence_digest(m.evidence)
     by_pair: dict[tuple[str, str], list[StatementView]] = {}
     for s in statements:
         by_pair.setdefault((s.canonical_id, s.identity_key), []).append(s)
@@ -145,8 +170,12 @@ def reconcile(matches: list[MatchView], statements: list[StatementView], decisio
         else:
             if d.state == "reopened":
                 r.review_reasons.append("decision_reopened")
-            if any(s.imported_at > d.updated_at for s in sts) or (analysis_completed_at and analysis_completed_at > d.updated_at):
+            legacy = d.evidence_digest is None and bool(analysis_completed_at and analysis_completed_at > d.updated_at)
+            if any(s.imported_at > d.updated_at for s in sts) or legacy:
                 r.review_reasons.append("new_intelligence_after_decision")
+                stale = True
+            if d.evidence_digest is not None and d.evidence_digest != digests.get(key, EMPTY_EVIDENCE_DIGEST):
+                r.review_reasons.append("match_evidence_changed")
                 stale = True
             if d.statement_id and d.statement_verdict == "accepted" and d.statement_id not in {s.id for s in sts}:
                 r.review_reasons.append("accepted_statement_no_longer_applicable")

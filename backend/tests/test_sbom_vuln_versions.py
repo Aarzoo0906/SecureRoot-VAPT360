@@ -131,8 +131,10 @@ def test_go_rejects_shorthand_and_branches(bad):
 
 # ---------------------------------------------------------------- registry
 
-def test_only_four_ecosystems_have_comparators():
-    assert {e: scheme_for_ecosystem(e).name for e in ("npm", "PyPI", "Maven", "Go")} == {
-        "npm": "npm-semver", "PyPI": "pep440", "Maven": "maven", "Go": "go-semver"}
-    for unsupported in ("crates.io", "RubyGems", "NuGet", "Debian", "Debian:12", "pypi", "maven", None, ""):
+def test_only_the_eight_supported_ecosystems_have_comparators():
+    supported = ("npm", "PyPI", "Maven", "Go", "crates.io", "RubyGems", "NuGet", "Packagist")
+    assert {e: scheme_for_ecosystem(e).name for e in supported} == {
+        "npm": "npm-semver", "PyPI": "pep440", "Maven": "maven", "Go": "go-semver", "crates.io": "cargo-semver",
+        "RubyGems": "rubygems", "NuGet": "nuget", "Packagist": "composer"}
+    for unsupported in ("Hex", "Pub", "Debian", "Debian:12", "Alpine", "pypi", "maven", "nuget", "crates", None, ""):
         assert scheme_for_ecosystem(unsupported) is None

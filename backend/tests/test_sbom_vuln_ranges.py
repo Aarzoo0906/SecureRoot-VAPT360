@@ -97,7 +97,7 @@ def test_unsupported_range_types_are_undetermined(range_type):
 
 
 def test_ecosystem_ranges_without_a_comparator_are_undetermined():
-    out = evaluate_osv_range("1.0.0", "crates.io", eco(("introduced", "0"), ("fixed", "1.0.1")))
+    out = evaluate_osv_range("1.0.0", "Hex", eco(("introduced", "0"), ("fixed", "1.0.1")))
     assert out.status is U and out.reasons == [Reason.UNSUPPORTED_ECOSYSTEM_SEMANTICS]
 
 
@@ -124,7 +124,7 @@ def test_explicit_versions_list_matches_exactly_or_by_comparator_equality():
 
 
 def test_explicit_list_in_an_ecosystem_without_comparator_is_not_reliable():
-    entry = OsvAffected("RubyGems", "rails", versions=("7.0.4",))
+    entry = OsvAffected("Hex", "phoenix", versions=("7.0.4",))
     hit = evaluate_osv_affected("7.0.4", entry)
     assert hit.status is A and not hit.reliable and Reason.LIST_ONLY_ECOSYSTEM in hit.reasons
     miss = evaluate_osv_affected("7.0.5", entry)

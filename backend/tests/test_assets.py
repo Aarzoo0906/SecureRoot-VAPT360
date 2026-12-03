@@ -18,6 +18,8 @@ def project_assets(project_id) -> str:
 EXPECTED_KEYS = {
     "id", "project_id", "name", "asset_type", "target", "description",
     "attributes", "is_in_scope", "created_at", "updated_at",
+    # Phase 2 completion (migration b6d8f0a2c4e6): contextual-risk inputs, null = unknown.
+    "criticality", "exposure",
 }
 
 DOMAIN = {"name": "Shop", "asset_type": "domain", "target": "Shop.Example.COM."}
@@ -370,3 +372,19 @@ def test_existing_history_is_untouched_by_an_update(client, db, project, admin_h
     client.patch(f"/api/v1/assets/{created['id']}", json={"name": "LAN renamed"}, headers=admin_headers)
     again = _asset_events(db, uuid.UUID(created["id"]), "asset.created")
     assert [(e.id, e.detail, e.metadata_) for e in again] == [(e.id, e.detail, e.metadata_) for e in first]
+
+
+def test_risk_context_is_admin_managed_validated_and_resettable(client, project, asset, admin_headers, analyst_headers):
+    """Phase 2 completion: criticality/exposure through the existing asset API (admin only), unknown by default."""
+    body = client.get(f"/api/v1/assets/{asset.id}", headers=admin_headers).json()
+    assert (body["criticality"], body["exposure"]) == (None, None)
+    r = client.patch(f"/api/v1/assets/{asset.id}", json={"criticality": "critical", "exposure": "internet_facing"}, headers=admin_headers)
+    assert r.status_code == 200 and (r.json()["criticality"], r.json()["exposure"]) == ("critical", "internet_facing")
+    for bad in ({"criticality": "extreme"}, {"exposure": "dmz"}, {"criticality": 3}):
+        assert client.patch(f"/api/v1/assets/{asset.id}", json=bad, headers=admin_headers).status_code == 422
+    assert client.patch(f"/api/v1/assets/{asset.id}", json={"criticality": "low"}, headers=analyst_headers).status_code == 403
+    r = client.patch(f"/api/v1/assets/{asset.id}", json={"criticality": None}, headers=admin_headers)
+    assert r.status_code == 200 and (r.json()["criticality"], r.json()["exposure"]) == (None, "internet_facing")
+    created = client.post(f"/api/v1/projects/{project.id}/assets", json={"name": "ctx", "asset_type": "domain",
+                          "target": "ctx.example.com", "exposure": "isolated"}, headers=admin_headers)
+    assert created.status_code == 201 and (created.json()["criticality"], created.json()["exposure"]) == (None, "isolated")

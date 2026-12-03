@@ -70,6 +70,8 @@ def create_asset(db: Session, project_id: uuid.UUID, data: AssetCreate, actor=No
         description=data.description,
         attributes=data.attributes,
         is_in_scope=False,
+        criticality=data.criticality,
+        exposure=data.exposure,
     )
     db.add(asset)
     try:
@@ -78,7 +80,8 @@ def create_asset(db: Session, project_id: uuid.UUID, data: AssetCreate, actor=No
         audit_service.record(
             db, "asset.created", outcome="success", detail=f"asset registered ({asset.asset_type.value})",
             actor=actor, project_id=asset.project_id, asset_id=asset.id,
-            metadata={"name": asset.name, "asset_type": asset.asset_type.value, "target": asset.target},
+            metadata={"name": asset.name, "asset_type": asset.asset_type.value, "target": asset.target,
+                      "criticality": asset.criticality, "exposure": asset.exposure},
         )
         db.commit()
     except IntegrityError as exc:
@@ -89,7 +92,7 @@ def create_asset(db: Session, project_id: uuid.UUID, data: AssetCreate, actor=No
 
 
 # Fields whose before/after values are written to the audit trail on update.
-_AUDITED_FIELDS = ("name", "target", "description", "attributes")
+_AUDITED_FIELDS = ("name", "target", "description", "attributes", "criticality", "exposure")
 
 
 def update_asset(db: Session, asset_id: uuid.UUID, data: AssetUpdate, actor=None) -> Asset:

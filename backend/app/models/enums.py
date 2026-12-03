@@ -112,6 +112,10 @@ class ScanModule(str, enum.Enum):
     # Kept only so historical scan_jobs/scan_profiles rows still load.
     PUBLIC_CLOUD = "public_cloud"
     PRIVATE_CLOUD = "private_cloud"
+    # Phase 2 completion (2026-12-03): evidence-only scan jobs that carry SBOM vulnerability findings promoted
+    # into Finding Management. Never selectable, never in a scan profile, never queued or claimed by a worker
+    # (created COMPLETED with profile_id NULL, exactly like report imports).
+    SBOM = "sbom"
 
 
 # The four assessment categories the product offers.

@@ -97,9 +97,19 @@ def test_go_identity_is_the_full_module_path():
 
 
 def test_list_only_ecosystems_are_not_comparable():
-    ident = package_identity(parse_purl("pkg:cargo/serde@1.0.0"))
-    assert (ident.ecosystem, ident.name, ident.comparable) == ("crates.io", "serde", False)
-    assert package_identity(parse_purl("pkg:composer/laravel/framework@10.0.0")).name == "laravel/framework"
+    ident = package_identity(parse_purl("pkg:hex/phoenix@1.7.0"))
+    assert (ident.ecosystem, ident.name, ident.comparable) == ("Hex", "phoenix", False)
+    assert package_identity(parse_purl("pkg:pub/http@1.1.0")).comparable is False
+
+
+@pytest.mark.parametrize("purl, ecosystem, name", [
+    ("pkg:cargo/serde@1.0.0", "crates.io", "serde"), ("pkg:gem/rails@7.0.4", "RubyGems", "rails"),
+    ("pkg:nuget/Newtonsoft.Json@13.0.1", "NuGet", "Newtonsoft.Json"),
+    ("pkg:composer/laravel/framework@10.0.0", "Packagist", "laravel/framework")])
+def test_workstream_g_ecosystems_are_comparable_with_unchanged_names(purl, ecosystem, name):
+    """Phase 2 completion (G): comparators exist; the identity (and its case) is exactly what it was before."""
+    ident = package_identity(parse_purl(purl))
+    assert (ident.ecosystem, ident.name, ident.comparable) == (ecosystem, name, True)
 
 
 @pytest.mark.parametrize("purl", ["pkg:deb/debian/openssl@3.0.11-1~deb12u2?distro=debian-12",

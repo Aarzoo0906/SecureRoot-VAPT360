@@ -14,6 +14,7 @@ import importlib.util
 import io
 import re
 
+from tests import phase2_completion_changes as later
 import pytest
 from alembic.config import Config
 from alembic.operations import Operations
@@ -66,7 +67,9 @@ def test_revision_chain_is_linear_with_this_revision_as_head():
     assert (migration.revision, migration.down_revision) == (REVISION, PREVIOUS)
     assert migration.branch_labels is None and migration.depends_on is None
     script = ScriptDirectory.from_config(Config(str(BACKEND_DIR / "alembic.ini")))
-    assert script.get_heads() == [REVISION]
+    # Phase 2 completion (b6d8f0a2c4e6) follows this revision; the history stays linear.
+    assert len(script.get_heads()) == 1
+    assert [r.revision for r in script.walk_revisions() if r.down_revision == REVISION] == ["b6d8f0a2c4e6"]
 
 
 def test_upgrade_touches_only_vex_objects():
@@ -139,8 +142,9 @@ def _constraints(table):
 
 @pytest.mark.parametrize("name", TABLES)
 def test_migration_tables_match_the_models(name):
-    assert _columns(UP_TABLES[name]) == _columns(Base.metadata.tables[name])
-    assert _constraints(UP_TABLES[name]) == _constraints(Base.metadata.tables[name])
+    # Compared with the model as of this revision: minus exactly what b6d8f0a2c4e6 adds (tests/phase2_completion_changes.py).
+    assert _columns(UP_TABLES[name]) == later.columns_before(name, _columns(Base.metadata.tables[name]))
+    assert _constraints(UP_TABLES[name]) == later.constraints_before(name, _constraints(Base.metadata.tables[name]))
 
 
 def test_migration_indexes_match_the_models():
@@ -150,7 +154,7 @@ def test_migration_indexes_match_the_models():
             where = index.dialect_options["postgresql"]["where"]
             expected[str(index.name)] = (name, [c.name for c in index.columns], bool(index.unique),
                                          None if where is None else str(where))
-    assert UP_INDEXES == expected
+    assert UP_INDEXES == later.indexes_before(expected)
 
 
 def test_downgrade_drops_only_vex_objects_children_first():

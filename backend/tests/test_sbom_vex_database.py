@@ -20,9 +20,12 @@ from datetime import UTC, datetime
 import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
+from app.modules.sbom_vex import executor as vex_executor_module
+from app.modules.sbom_vex.executor import VexImportExecutor
 from app.api.routes import auth as auth_routes
 from app.core import rate_limit
 from app.core.config import get_settings
@@ -53,6 +56,30 @@ NOW = datetime(2026, 12, 2, tzinfo=UTC)
 def _no_rate_limit(monkeypatch):
     monkeypatch.setattr(rate_limit, "enabled", lambda: False)
     rate_limit.limiter.reset()
+
+
+class InlineImportExecutor(VexImportExecutor):
+    """Runs the REAL service.run_import synchronously at submit, on its own Session over the test connection (so it
+    sees the test transaction; the conftest savepoint pattern), with the same RLS tenant preset as production."""
+
+    def __init__(self, db):
+        super().__init__()
+        self.db, self.results = db, []
+
+    def submit(self, reservation, fn, *args):
+        try:
+            *head, _ = args
+            self.results.append(fn(*head, lambda: Session(bind=self.db.connection(), join_transaction_mode="create_savepoint",
+                                                          expire_on_commit=False)))
+        finally:
+            reservation.release()
+
+
+@pytest.fixture(autouse=True)
+def _inline_imports(db, monkeypatch):
+    ex = InlineImportExecutor(db)
+    monkeypatch.setattr(vex_executor_module, "executor", ex)
+    return ex
 
 
 def _privileges(db, role, table):
@@ -117,11 +144,18 @@ def sbom(vex, headers, project, *components):
     return uuid.UUID(r.json()["id"])
 
 
-def upload(vex, headers, project, body: bytes, expect=201):
+def upload(vex, headers, project, body: bytes, expect="completed"):
+    """Phase 2 completion (F): uploads are asynchronous. 409/422 are answered at upload time; otherwise the upload is
+    202 and the document - processed by the inline executor below - must reach the expected final import_status."""
     r = vex.post(f"{V}/documents", params={"project_id": str(project.id), "file_name": "vex.json"}, content=body,
                  headers=headers | {"content-type": "application/json"})
-    assert r.status_code == expect, r.text
-    return r.json()
+    if isinstance(expect, int):
+        assert r.status_code == expect, r.text
+        return r.json()
+    assert r.status_code == 202 and r.json()["import_status"] == "queued", r.text
+    doc = vex.get(f"{V}/documents/{r.json()['id']}", params={"project_id": str(project.id)}, headers=headers).json()
+    assert doc["import_status"] == expect, doc
+    return doc
 
 
 def key_of(db, project, purl):
@@ -209,11 +243,13 @@ def test_duplicate_invalid_and_version_conflicts(db, vex, people, project_a, see
     upload(vex, people["analyst"], project_a, body)
     dup = upload(vex, people["analyst"], project_a, body, expect=409)
     assert dup["detail"]["code"] == "duplicate_document"
-    same_version = upload(vex, people["analyst"], project_a, openvex([st(LODASH, status="fixed")]), expect=409)
-    assert same_version["detail"]["code"] == "document_version_exists"
-    bad = upload(vex, people["analyst"], project_a, b'{"@context": "https://openvex.dev/ns/v0.2.0", "statements": []}', expect=422)
-    failed = db.get(VexDocument, uuid.UUID(bad["detail"]["document_id"]))
-    assert failed.import_status == "failed" and failed.content is None and failed.validation_errors
+    # Asynchronous import: these are found by the background validation and recorded on the document itself.
+    same_version = upload(vex, people["analyst"], project_a, openvex([st(LODASH, status="fixed")]), expect="failed")
+    assert same_version["error_code"] == "document_version_exists" and same_version["statement_count"] == 0
+    bad = upload(vex, people["analyst"], project_a, b'{"@context": "https://openvex.dev/ns/v0.2.0", "statements": []}', expect="failed")
+    failed = db.get(VexDocument, uuid.UUID(bad["id"]))
+    db.refresh(failed)
+    assert failed.import_status == "failed" and failed.content is None and failed.validation_errors and failed.error_code
     assert db.execute(text("SELECT count(*) FROM vex_statements WHERE document_id = :d"), {"d": failed.id}).scalar() == 0
     assert audits(db, project_a).count("sbom.vex_import_rejected") == 3
 

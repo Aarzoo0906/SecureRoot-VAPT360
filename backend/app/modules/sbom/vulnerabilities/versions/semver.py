@@ -95,3 +95,5 @@ class _SemVerScheme:
 
 NPM = _SemVerScheme("npm-semver", "v=")
 SEMVER = _SemVerScheme("semver", "v")
+# crates.io (Cargo): strict SemVer 2.0 as the `semver` crate parses it; no "v" prefix is accepted.
+CARGO = _SemVerScheme("cargo-semver", "")

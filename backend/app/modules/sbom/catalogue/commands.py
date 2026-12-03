@@ -3,6 +3,10 @@
     python -m app.cli import-osv --file PATH --database NAME --expect-system-id ID [--dry-run] [--max-records N]
     python -m app.cli import-nvd --file PATH --database NAME --expect-system-id ID [--dry-run]
     python -m app.cli vulnerability-source-status --database NAME --expect-system-id ID
+    python -m app.cli import-kev  --file known_exploited_vulnerabilities.json --database NAME --expect-system-id ID [--dry-run]
+    python -m app.cli import-epss --file epss_scores-YYYY-MM-DD.csv[.gz]       --database NAME --expect-system-id ID [--dry-run]
+    python -m app.cli rescore-cvss --database NAME --expect-system-id ID [--all]
+      (Phase 2 completion: exploitation intelligence and calculated CVSS; same target safety and import lock)
 
 * The database name is checked first (protected names refused) - also in a
   dry run, so a typo cannot be "validated" now and written later.
@@ -141,6 +145,67 @@ def run_status_command(args: argparse.Namespace, *, engine_factory=_verified_eng
     return EXIT_OK
 
 
+def run_exploit_import_command(args: argparse.Namespace, source: str, *, engine_factory=_verified_engine) -> int:
+    from app.modules.sbom.catalogue.exploit import (
+        EPSS_SUFFIXES, KEV_SUFFIXES, MAX_EPSS_BYTES, MAX_KEV_BYTES, ExploitFileRejected, parse_epss, parse_kev, read_input,
+        store_epss, store_kev,
+    )
+    try:
+        database = check_requested_database(args.database)
+        expected = None if args.dry_run else check_expected_system_id(args.expect_system_id)
+    except TargetRefused as exc:
+        print(f"refused: {exc.code}", file=sys.stderr)
+        return EXIT_REFUSED
+    path = Path(args.file)
+    try:
+        data = read_input(path, KEV_SUFFIXES if source == "kev" else EPSS_SUFFIXES,
+                          MAX_KEV_BYTES if source == "kev" else MAX_EPSS_BYTES)
+        result = parse_kev(data) if source == "kev" else parse_epss(data)
+    except ExploitFileRejected as exc:
+        print(f"refused: {exc.code}", file=sys.stderr)
+        return EXIT_REFUSED
+    print(f"{source} {'DRY RUN (nothing written)' if args.dry_run else 'import'}: valid {len(result.rows)}, "
+          f"rejected {sum(result.rejected.values())}")
+    for code, n in sorted(result.rejected.items()):
+        print(f"  rejected {code}: {n}")
+    if args.dry_run:
+        return EXIT_OK
+    from app.modules.sbom.catalogue.sql_store import ImportBusy, SqlCatalogueStore
+    try:
+        engine = engine_factory(database, expected)
+        with SqlCatalogueStore(engine).lock():
+            store = store_kev if source == "kev" else store_epss
+            counts = store(engine, result, file_label=file_label(path), file_sha256=hashlib.sha256(data).hexdigest(),
+                           file_size=len(data))
+    except TargetRefused as exc:
+        print(f"refused: {exc.code}", file=sys.stderr)
+        return EXIT_REFUSED
+    except ImportBusy:
+        print("refused: import_already_running", file=sys.stderr)
+        return EXIT_REFUSED
+    print("  " + ", ".join(f"{k} {v}" for k, v in counts.items()))
+    return EXIT_OK
+
+
+def run_rescore_command(args: argparse.Namespace, *, engine_factory=_verified_engine) -> int:
+    from app.modules.sbom.catalogue.exploit import rescore
+    from app.modules.sbom.catalogue.sql_store import ImportBusy, SqlCatalogueStore
+    try:
+        database = check_requested_database(args.database)
+        expected = check_expected_system_id(args.expect_system_id)
+        engine = engine_factory(database, expected)
+        with SqlCatalogueStore(engine).lock():
+            counts = rescore(engine, only_missing=not args.all)
+    except TargetRefused as exc:
+        print(f"refused: {exc.code}", file=sys.stderr)
+        return EXIT_REFUSED
+    except ImportBusy:
+        print("refused: import_already_running", file=sys.stderr)
+        return EXIT_REFUSED
+    print("rescore-cvss: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
+    return EXIT_OK
+
+
 def add_parsers(sub) -> None:
     """Register the three commands on app/cli.py's sub-parser."""
     for source, help_text in (("osv", "Import an offline OSV file (.json or .zip) into the vulnerability catalogue"),
@@ -154,6 +219,19 @@ def add_parsers(sub) -> None:
         if source == "osv":
             p.add_argument("--max-records", type=int, default=None)
         p.set_defaults(func=lambda a, s=source: run_import_command(a, s))
+    for source, help_text in (("kev", "Import an offline CISA KEV catalogue JSON file (exploitation intelligence)"),
+                              ("epss", "Import an offline FIRST EPSS scores CSV (.csv or .csv.gz)")):
+        p = sub.add_parser(f"import-{source}", help=help_text)
+        p.add_argument("--file", required=True)
+        p.add_argument("--database", required=True, help="Exact target database name (vapt360 and vapt360_test are refused)")
+        p.add_argument("--expect-system-id", help="PostgreSQL cluster system identifier (required unless --dry-run)")
+        p.add_argument("--dry-run", action="store_true", help="Parse and validate only; no database connection")
+        p.set_defaults(func=lambda a, s=source: run_exploit_import_command(a, s))
+    r = sub.add_parser("rescore-cvss", help="Calculate CVSS base scores from stored vectors (kept apart from source scores)")
+    r.add_argument("--database", required=True)
+    r.add_argument("--expect-system-id", required=True)
+    r.add_argument("--all", action="store_true", help="Recalculate every CVSS row, not only rows never evaluated")
+    r.set_defaults(func=run_rescore_command)
     s = sub.add_parser("vulnerability-source-status", help="Show catalogue record counts and recent import runs")
     s.add_argument("--database", required=True)
     s.add_argument("--expect-system-id", required=True)

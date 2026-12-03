@@ -9,6 +9,7 @@ covered by tests/test_sbom_vex_database.py on a disposable database.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from datetime import UTC, datetime
@@ -24,6 +25,7 @@ from app.core.config import Settings, get_settings
 from app.db.session import get_db
 from app.models.enums import UserRole
 from app.modules import mount_enabled_modules
+from app.modules.sbom_vex.executor import ImportCapacityExceeded
 from app.modules.sbom_vex import repository as repo
 from app.modules.sbom_vex import routes, service
 from app.modules.sbom_vex.reconciliation import MatchView, StatementView, reconcile
@@ -46,7 +48,8 @@ def doc_row(project_id, **kw):
                 source_document_id="https://example.com/vex/1", source_version=1, author="<script>alert(1)</script>", author_role=None,
                 publisher=None, issued_at=NOW, source_updated_at=None, provenance="unverified", lifecycle_status="active",
                 superseded_by_id=None, withdrawn_at=None, withdrawal_reason=None, statement_count=1, correlated_at=NOW,
-                uploaded_by_id=None, created_at=NOW, validation_errors=[], validation_warnings=[])
+                uploaded_by_id=None, created_at=NOW, validation_errors=[], validation_warnings=[],
+                processing_started_at=None, processing_finished_at=None, error_code=None, reimport_of_id=None)
     return SimpleNamespace(**(base | kw))
 
 
@@ -173,11 +176,25 @@ def env(monkeypatch):
         data["imported"].append((project_.id, upload, parsed))
         return data["doc"]
 
+    def requested(db, user, project_, upload, *, reimport=False):
+        """Phase 2 completion (F): the queue contract of service.request_import (the real one runs against PostgreSQL in
+        tests/test_phase2_completion_database.py): duplicates 409, capacity 503, otherwise a queued document."""
+        guard(project_.id)
+        if data["duplicate"] is not None:
+            data["duplicates"].append(data["duplicate"])
+            raise service.VexRefused("duplicate_document", 409, existing_document_id=str(data["duplicate"]))
+        if data.get("busy"):
+            raise ImportCapacityExceeded()
+        data["imported"].append((project_.id, upload, reimport))
+        return doc_row(project_.id, import_status="queued", format=None, statement_count=0, correlated_at=None,
+                       created_at=datetime.now(UTC))
+
     def rejected(db, user, project_, upload, exc):
         data["rejected"].append((project_.id, exc.code))
         return doc_row(project_.id, import_status="failed")
 
     monkeypatch.setattr(service, "import_document", imported)
+    monkeypatch.setattr(service, "request_import", requested)
     monkeypatch.setattr(service, "record_rejected", rejected)
     monkeypatch.setattr(service, "record_duplicate", lambda db, user, p, upload, existing: data["duplicates"].append(existing))
     for name in ("withdraw", "recorrelate", "create_decision", "update_decision", "reopen_decision"):
@@ -309,19 +326,45 @@ def _upload(c, env, body: bytes, content_type="application/json"):
     return c.post(f"{API}/documents", params=pid(env) | {"file_name": "vex.json"}, content=body, headers={"content-type": content_type})
 
 
-def test_a_valid_document_is_parsed_and_imported(env):
+def test_a_valid_document_is_queued_for_asynchronous_import(env):
+    """Phase 2 completion (F): 202 with the queued document (the job record); never reported imported before the
+    background transaction commits."""
+    body = json.dumps(OPENVEX).encode()
+    r = _upload(client(env), env, body)
+    assert r.status_code == 202, r.text
+    (project_id, upload, reimport), = env["data"]["imported"]
+    assert project_id == env["project"].id and upload.content == body and reimport is False
+    assert upload.sha256 == hashlib.sha256(body).hexdigest() and upload.file_name == "vex.json"
+    assert r.json()["import_status"] == "queued" and r.json()["correlation"] == {} and r.json()["stalled"] is False
+
+
+def test_reimport_is_passed_only_when_requested_explicitly(env):
+    c = client(env)
+    assert c.post(f"{API}/documents", params=pid(env) | {"reimport": "true"}, content=json.dumps(OPENVEX).encode(),
+                  headers={"content-type": "application/json"}).status_code == 202
+    assert [x[2] for x in env["data"]["imported"]] == [True]
+    assert c.post(f"{API}/documents", params=pid(env) | {"reimport": "maybe"}, content=b"{}",
+                  headers={"content-type": "application/json"}).status_code == 422
+
+
+def test_import_capacity_busy_is_503_with_retry_after(env):
+    env["data"]["busy"] = True
     r = _upload(client(env), env, json.dumps(OPENVEX).encode())
-    assert r.status_code == 201, r.text
-    (project_id, upload, parsed), = env["data"]["imported"]
-    assert project_id == env["project"].id and parsed.format == "openvex" and parsed.statements[0].status == "not_affected"
-    assert r.json()["provenance"] == "unverified" and r.json()["correlation"] == {"resolved": 1}
-    assert r.json()["author"] == "<script>alert(1)</script>"      # returned as plain text; the UI never renders it as HTML
+    assert r.status_code == 503 and r.json()["detail"] == "import_capacity_busy" and r.headers["retry-after"] == "30"
 
 
-def test_an_invalid_document_is_recorded_as_failed_and_returns_its_errors(env):
+def test_a_structurally_invalid_document_is_validated_in_the_background(env):
+    """JSON that is not valid VEX passes the cheap upload checks; the background import records it as failed
+    (tests/test_phase2_completion_database.py)."""
     r = _upload(client(env), env, b'{"bomFormat": "CycloneDX", "specVersion": "1.2"}')
-    assert r.status_code == 422 and r.json()["detail"]["code"] and r.json()["detail"]["document_id"]
-    assert env["data"]["rejected"] and env["data"]["imported"] == []
+    assert r.status_code == 202 and env["data"]["rejected"] == []
+
+
+@pytest.mark.parametrize("body, code", [(b"", "not_json"), (b"[1, 2]", "not_json"), (b"\xff\xfe\x00", "not_utf8")])
+def test_non_json_objects_are_recorded_as_failed_without_queueing(env, body, code):
+    r = _upload(client(env), env, body)
+    assert r.status_code == 422 and r.json()["detail"]["code"] == code and r.json()["detail"]["document_id"]
+    assert env["data"]["rejected"] == [(env["project"].id, code)] and env["data"]["imported"] == []
 
 
 def test_xml_is_refused_without_parsing(env):
@@ -350,7 +393,7 @@ def test_uploads_are_rate_limited_per_user(env, monkeypatch):
     rate_limit.limiter.reset()
     c = client(env)
     codes = [_upload(c, env, json.dumps(OPENVEX).encode()).status_code for _ in range(11)]
-    assert codes[:10] == [201] * 10 and codes[10] == 429
+    assert codes[:10] == [202] * 10 and codes[10] == 429
     rate_limit.limiter.reset()
 
 

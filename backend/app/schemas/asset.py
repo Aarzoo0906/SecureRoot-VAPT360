@@ -32,7 +32,7 @@ import json
 import re
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -204,6 +204,9 @@ class AssetCreate(BaseModel):
     target: str = Field(min_length=1, max_length=500)
     description: str | None = Field(default=None, max_length=10_000)
     attributes: dict[str, Any] = Field(default_factory=dict)
+    # Contextual risk inputs (Phase 2 completion). Omitted/null = unknown; never assumed.
+    criticality: Literal["critical", "high", "medium", "low"] | None = None
+    exposure: Literal["internet_facing", "internal", "isolated"] | None = None
 
     @field_validator("name")
     @classmethod
@@ -239,6 +242,9 @@ class AssetUpdate(BaseModel):
     target: str | None = Field(default=None, min_length=1, max_length=500)
     description: str | None = Field(default=None, max_length=10_000)
     attributes: dict[str, Any] | None = None
+    # Contextual risk inputs (Phase 2 completion): send null to mark a value unknown again. Audited before/after.
+    criticality: Literal["critical", "high", "medium", "low"] | None = None
+    exposure: Literal["internet_facing", "internal", "isolated"] | None = None
 
     @field_validator("name")
     @classmethod
@@ -277,5 +283,7 @@ class AssetResponse(BaseModel):
     description: str | None
     attributes: dict[str, Any]
     is_in_scope: bool
+    criticality: str | None = None
+    exposure: str | None = None
     created_at: datetime
     updated_at: datetime

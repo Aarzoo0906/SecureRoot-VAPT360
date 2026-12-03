@@ -181,8 +181,9 @@ def _cpe(value: str, path: str, issues: _Issues) -> str | None:
 
 # ---------------------------------------------------------------- entry point
 
-def parse_vex(content: bytes) -> ParsedVex:
-    """Parse and validate one VEX document; raises VexRejected (never returns a partial document)."""
+def precheck(content: bytes) -> str:
+    """The cheap checks that need no JSON parsing (size, UTF-8, XML, JSON object). Run synchronously by the upload route
+    (Phase 2 completion, F) so XML or binary input is refused before any byte is stored; parse_vex repeats them."""
     if len(content) > MAX_DOCUMENT_BYTES:
         raise VexRejected("document_too_large", "the document exceeds the VEX upload limit")
     try:
@@ -194,6 +195,12 @@ def parse_vex(content: bytes) -> ParsedVex:
         raise VexRejected("unsupported_format", "XML VEX documents are not supported (JSON only)", status="unsupported")
     if not stripped.startswith("{"):
         raise VexRejected("not_json", "the document is not a JSON object")
+    return text
+
+
+def parse_vex(content: bytes) -> ParsedVex:
+    """Parse and validate one VEX document; raises VexRejected (never returns a partial document)."""
+    text = precheck(content)
     try:
         data = load_json(text, LIMITS)
     except SbomParseError as exc:

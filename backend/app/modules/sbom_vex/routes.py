@@ -2,7 +2,8 @@
 FEATURE_SBOM_ENABLED are all true (module.py). Every route authenticates, checks project access through the SBOM
 module's ProjectAccess BEFORE reading anything (write access for changes), and every query names the project.
 
-    POST  /sbom/vex/documents?project_id=&file_name=          upload (raw JSON body, <= 5 MiB)     analyst/admin
+    POST  /sbom/vex/documents?project_id=&file_name=&reimport=  upload (raw JSON body, <= 5 MiB) -> 202 queued; poll the
+                                                                document until completed/failed (Phase 2 completion)
     GET   /sbom/vex/documents?project_id=&import_status=&lifecycle=&format=&q=&limit=&offset=
     GET   /sbom/vex/documents/{document_id}?project_id=
     POST  /sbom/vex/documents/{document_id}/withdraw?project_id=                                   analyst/admin
@@ -19,11 +20,12 @@ module's ProjectAccess BEFORE reading anything (write access for changes), and e
     POST  /sbom/vex/decisions/{decision_id}/reopen?project_id=  (expected_version)                 analyst/admin
     GET   /sbom/vex/decisions/{decision_id}/history?project_id=
 
-Status codes: 201 imported / created; 409 duplicate document, document version exists, decision exists or
-changed meanwhile (optimistic concurrency), document not withdrawable; 413 too large; 415 multipart; 422
-recorded as a failed import (with the document id and errors) or invalid input; 429 rate limit; 503 parser
-capacity busy; 404 anything the caller cannot see; 403 role too low; 401 unauthenticated. Error details are
-fixed codes or parser codes, never exception text.
+Status codes: 202 upload queued (asynchronous import, Phase 2 completion: validation errors and the final
+status are on the document, import_status queued -> processing -> completed | failed with error_code); 201 created
+(decisions); 409 duplicate document, withdrawn document without reimport=true, decision exists or changed meanwhile
+(optimistic concurrency), document not withdrawable; 413 too large; 415 multipart; 422 invalid input; 429 rate limit;
+503 import capacity busy (Retry-After); 404 anything the caller cannot see; 403 role too low; 401 unauthenticated.
+Error details are fixed codes or parser codes, never exception text.
 """
 from __future__ import annotations
 
@@ -44,11 +46,11 @@ from app.models.sbom_vex import VexDecision
 from app.models.user import User
 from app.modules.sbom import service as sbom_service
 from app.modules.sbom.access import ProjectAccess
-from app.modules.sbom.execution import ParserBusy, executor
+from app.modules.sbom_vex.executor import ImportCapacityExceeded
 from app.modules.sbom_vex import repository as repo
 from app.modules.sbom_vex import schemas as s
 from app.modules.sbom_vex import service
-from app.modules.sbom_vex.parsing import MAX_DOCUMENT_BYTES, VexRejected, parse_vex
+from app.modules.sbom_vex.parsing import MAX_DOCUMENT_BYTES, VexRejected, precheck
 from app.modules.sbom_vex.reconciliation import PairResult, reconcile
 from app.modules.sbom_vulnerabilities import repository as analysis_repo
 from app.services.access_service import Need
@@ -115,13 +117,16 @@ def _reconcile(db: Session, project_id: uuid.UUID, **narrow):
 
 # ---------------------------------------------------------------- documents
 
-@router.post("/documents", response_model=s.DocumentDetail, status_code=status.HTTP_201_CREATED,
-             responses={409: {"description": "Duplicate document or document version"}, 413: {"description": "Larger than 5 MiB"},
-                        422: {"description": "Recorded as a failed import (invalid or unsupported VEX)"}, 503: {"description": "Parser busy"}})
+@router.post("/documents", response_model=s.DocumentDetail, status_code=status.HTTP_202_ACCEPTED,
+             responses={409: {"description": "Duplicate document, or withdrawn document without reimport=true"},
+                        413: {"description": "Larger than 5 MiB"}, 503: {"description": "Import capacity busy"}})
 async def upload_document(request: Request, project_id: uuid.UUID = Query(),
                           file_name: str | None = Query(default=None, max_length=255),
+                          reimport: bool = Query(default=False, description="Explicitly re-import the bytes of a withdrawn document"),
                           current_user: User = Depends(require_analyst_or_admin), db: Session = Depends(get_db),
                           access: ProjectAccess = Depends(get_access)):
+    """Asynchronous import (Phase 2 completion, F): size, type and duplicate checks here; validation, storage and
+    correlation in the bounded background executor. The document is the job record: poll GET /documents/{id}."""
     project = await run_in_threadpool(access.project, current_user, project_id, Need.WRITE)
     rate_limit.enforce(rate_limit.SBOM_VEX_UPLOAD, str(current_user.id))
     content_type = request.headers.get("content-type")
@@ -130,34 +135,40 @@ async def upload_document(request: Request, project_id: uuid.UUID = Query(),
     content = await _read_capped(request, MAX_DOCUMENT_BYTES)
     upload = service.Upload(file_name=sbom_service.clean_file_name(file_name), media_type=sbom_service.clean_media_type(content_type),
                             content=content, sha256=hashlib.sha256(content).hexdigest())
-    existing = await run_in_threadpool(repo.active_duplicate, db, project.id, upload.sha256)
-    if existing is not None:
-        await run_in_threadpool(service.record_duplicate, db, current_user, project, upload, existing)
-        raise HTTPException(status.HTTP_409_CONFLICT, {"code": "duplicate_document", "existing_document_id": str(existing)})
     try:
-        parsed = await executor.run(parse_vex, content)
-    except ParserBusy:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "parser_busy", headers={"Retry-After": "30"}) from None
+        precheck(content)                      # XML / binary / non-object refused before anything is stored
     except VexRejected as exc:
         doc = await run_in_threadpool(service.record_rejected, db, current_user, project, upload, exc)
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, {
             "code": exc.code, "document_id": str(doc.id), "validation_status": exc.status, "errors": exc.issues[:50]}) from None
     try:
-        doc = await run_in_threadpool(service.import_document, db, current_user, project, upload, parsed)
+        doc = await run_in_threadpool(service.request_import, db, current_user, project, upload, reimport=reimport)
+    except ImportCapacityExceeded:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "import_capacity_busy", headers={"Retry-After": "30"}) from None
     except service.VexRefused as exc:
         raise _refused(exc) from None
     return await run_in_threadpool(_detail, db, project.id, doc)
 
 
+def _stalled(doc) -> bool:
+    from datetime import UTC, datetime, timedelta
+    if doc.import_status not in service.PENDING:
+        return False
+    started = doc.processing_started_at or doc.created_at
+    return started is not None and started < datetime.now(UTC) - timedelta(minutes=service.ABANDON_AFTER_MINUTES)
+
+
 def _detail(db: Session, project_id: uuid.UUID, doc) -> s.DocumentDetail:
     out = s.DocumentDetail.model_validate(doc)
+    out.stalled = _stalled(doc)
     if doc.import_status == "completed":
         out.correlation = repo.document_correlation(db, project_id, doc.id)
     return out
 
 
 @router.get("/documents", response_model=s.DocumentPage)
-def list_documents(project_id: uuid.UUID = Query(), import_status: Literal["completed", "failed"] | None = Query(default=None),
+def list_documents(project_id: uuid.UUID = Query(),
+                   import_status: Literal["queued", "processing", "completed", "failed"] | None = Query(default=None),
                    lifecycle: Literal["active", "superseded", "withdrawn"] | None = Query(default=None),
                    format: Literal["cyclonedx", "openvex"] | None = Query(default=None),
                    q: str | None = Query(default=None, min_length=1, max_length=200),
@@ -167,7 +178,8 @@ def list_documents(project_id: uuid.UUID = Query(), import_status: Literal["comp
     project = access.project(current_user, project_id, Need.READ)
     rows, total = repo.list_documents(db, project.id, import_status=import_status, lifecycle=lifecycle, fmt=format, q=q,
                                       limit=limit, offset=offset)
-    return s.DocumentPage(items=[s.DocumentOut.model_validate(d) for d in rows], total=total, limit=limit, offset=offset)
+    return s.DocumentPage(items=[s.DocumentOut.model_validate(d).model_copy(update={"stalled": _stalled(d)}) for d in rows],
+                          total=total, limit=limit, offset=offset)
 
 
 @router.get("/documents/{document_id}", response_model=s.DocumentDetail)

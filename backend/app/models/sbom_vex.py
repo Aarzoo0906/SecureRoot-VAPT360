@@ -34,7 +34,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 VEX_FORMATS = ("cyclonedx", "openvex")
-IMPORT_STATUSES = ("completed", "failed")
+# queued/processing: asynchronous import (Phase 2 completion, workstream F) - the uploaded bytes are held in
+# `content` until the background parse finishes; a failed import keeps no content.
+IMPORT_STATUSES = ("queued", "processing", "completed", "failed")
+PENDING_IMPORT_STATUSES = ("queued", "processing")
 LIFECYCLE_STATUSES = ("active", "superseded", "withdrawn")
 VEX_STATUSES = ("affected", "not_affected", "fixed", "under_investigation")
 JUSTIFICATIONS = (
@@ -76,12 +79,17 @@ class VexDocument(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(_in("lifecycle_status", LIFECYCLE_STATUSES), name="lifecycle_values"),
         CheckConstraint("provenance = 'unverified'", name="provenance_values"),
         CheckConstraint("import_status <> 'completed' OR (format IS NOT NULL AND content IS NOT NULL)", name="completed_has_content"),
-        CheckConstraint("import_status = 'completed' OR content IS NULL", name="failed_keeps_no_content"),
+        CheckConstraint("import_status IN ('queued', 'processing', 'completed') OR content IS NULL", name="failed_keeps_no_content"),
+        CheckConstraint("error_code IS NULL OR error_code ~ '^[a-z0-9_]{1,60}$'", name="error_code_format"),
+        ForeignKeyConstraint(["reimport_of_id", "project_id"], ["vex_documents.id", "vex_documents.project_id"],
+                             name="fk_vex_documents_reimport_of_project", ondelete="SET NULL (reimport_of_id)"),
         CheckConstraint("(lifecycle_status = 'withdrawn') = (withdrawn_at IS NOT NULL)", name="withdrawn_at_matches"),
         CheckConstraint(f"file_size >= 0 AND file_size <= {MAX_CONTENT_BYTES} AND statement_count >= 0", name="sizes_bounded"),
         CheckConstraint("jsonb_typeof(validation_errors) = 'array' AND jsonb_typeof(validation_warnings) = 'array'", name="issues_are_arrays"),
-        Index("uq_vex_documents_project_sha256_completed", "project_id", "document_sha256", unique=True,
-              postgresql_where=text("import_status = 'completed'")),
+        # One live copy of the same bytes per project: queued, processing or completed, unless withdrawn. A withdrawn
+        # document's bytes may be imported again as a NEW document (explicit re-import, workstream H).
+        Index("uq_vex_documents_project_sha256_live", "project_id", "document_sha256", unique=True,
+              postgresql_where=text("import_status IN ('queued', 'processing', 'completed') AND lifecycle_status <> 'withdrawn'")),
         Index("ix_vex_documents_project_imported", "project_id", "created_at"),
         Index("ix_vex_documents_project_source_id", "project_id", "source_document_id"),
         Index("ix_vex_documents_organization_id", "organization_id"),
@@ -115,6 +123,11 @@ class VexDocument(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     correlated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     validation_errors: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=_EMPTY_ARRAY)
     validation_warnings: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=_EMPTY_ARRAY)
+    # Asynchronous import (workstream F) and explicit re-import of withdrawn bytes (workstream H).
+    processing_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    processing_finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(60))
+    reimport_of_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     # Deferred: never loaded with the row. Statement queries join documents, and loading up to 5 MiB per joined row
     # exhausted memory at 5,000 statements (found by the Phase 2B performance run, 2026-12-02).
     content: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
@@ -203,6 +216,7 @@ class VexDecision(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(f"identity_key ~ {_SHA256} AND canonical_id ~ {_VULN_ID}", name="key_formats"),
         CheckConstraint("version >= 1", name="version_positive"),
         CheckConstraint("jsonb_typeof(evidence_refs) = 'array'", name="evidence_is_array"),
+        CheckConstraint("evidence_digest IS NULL OR evidence_digest ~ '^[0-9a-f]{32}$'", name="evidence_digest_format"),
         Index("ix_vex_decisions_organization_id", "organization_id"),
     )
 
@@ -221,6 +235,10 @@ class VexDecision(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     statement_verdict: Mapped[str | None] = mapped_column(String(10))
     decided_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    # Stale-decision accuracy (workstream E): digest of the pair's automated match evidence when the analyst decided
+    # (reconciliation.evidence_digest). NULL for decisions recorded before migration b6d8f0a2c4e6: those keep the
+    # earlier, broader rule (any later completed analysis makes them stale).
+    evidence_digest: Mapped[str | None] = mapped_column(String(32))
 
 
 class VexDecisionEvent(UUIDPrimaryKeyMixin, Base):
@@ -252,5 +270,6 @@ class VexDecisionEvent(UUIDPrimaryKeyMixin, Base):
     remediation: Mapped[str | None] = mapped_column(Text)
     statement_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))       # snapshot, no FK (history survives)
     statement_verdict: Mapped[str | None] = mapped_column(String(10))
+    evidence_digest: Mapped[str | None] = mapped_column(String(32))                    # snapshot (workstream E)
     actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

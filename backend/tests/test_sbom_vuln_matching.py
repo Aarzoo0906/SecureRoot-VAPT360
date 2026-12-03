@@ -148,12 +148,22 @@ def test_truncated_version_lists_and_records_without_applicability_are_insuffici
 
 
 def test_list_only_ecosystems_are_never_confirmed():
-    hit = match_osv(comp(purl="pkg:gem/rails@7.0.4"), osv("RubyGems", "rails", versions=["7.0.4"]))
+    hit = match_osv(comp(purl="pkg:hex/phoenix@1.7.0"), osv("Hex", "phoenix", versions=["1.7.0"]))
     assert hit.match_class is MatchClass.PROBABLE and Reason.LIST_ONLY_ECOSYSTEM in hit.reasons
-    miss = match_osv(comp(purl="pkg:gem/rails@7.0.5"), osv("RubyGems", "rails", versions=["7.0.4"]))
+    miss = match_osv(comp(purl="pkg:hex/phoenix@1.7.1"), osv("Hex", "phoenix", versions=["1.7.0"]))
     assert miss.match_class is MatchClass.INSUFFICIENT_INFORMATION
+    pub = match_osv(comp(purl="pkg:pub/http@1.0.0"), osv("Pub", "http", ranges=[sem(fixed="1.0.1")]))
+    assert pub.match_class is MatchClass.PROBABLE and Reason.UNSUPPORTED_ECOSYSTEM_SEMANTICS in pub.reasons
+
+
+def test_workstream_g_ecosystems_confirm_in_range_and_never_outside():
+    """Phase 2 completion (G): cargo, gem, nuget and composer range hits are CONFIRMED; outside the range is NO_MATCH."""
     crates = match_osv(comp(purl="pkg:cargo/serde@1.0.0"), osv("crates.io", "serde", ranges=[sem(fixed="1.0.1")]))
-    assert crates.match_class is MatchClass.PROBABLE and Reason.UNSUPPORTED_ECOSYSTEM_SEMANTICS in crates.reasons
+    assert crates.match_class is MatchClass.CONFIRMED
+    assert match_osv(comp(purl="pkg:cargo/serde@1.0.1"), osv("crates.io", "serde", ranges=[sem(fixed="1.0.1")])).match_class is MatchClass.NO_MATCH
+    gem_list = match_osv(comp(purl="pkg:gem/rails@7.0.4"), osv("RubyGems", "rails", versions=["7.0.4"]))
+    assert gem_list.match_class is MatchClass.CONFIRMED and Reason.LIST_ONLY_ECOSYSTEM not in gem_list.reasons
+    assert match_osv(comp(purl="pkg:gem/rails@7.0.5"), osv("RubyGems", "rails", versions=["7.0.4"])).match_class is MatchClass.NO_MATCH
 
 
 def test_records_for_other_packages_or_ecosystems_do_not_apply_and_names_are_never_fuzzy_matched():

@@ -35,6 +35,15 @@ R, RUN = VulnSourceRecord.__table__, VulnSyncRun.__table__
 CHILDREN = (VulnAlias.__table__, VulnAffectedPackage.__table__, VulnSeverity.__table__, VulnReference.__table__)
 
 
+def calculated_columns(kind: str, vector: str | None, cvss_version: str | None) -> dict[str, Any]:
+    """Phase 2 completion: the score calculated from the stored vector, never written into base_score."""
+    if kind != "cvss":
+        return {"calculated_base_score": None, "calculation_code": None}
+    from app.modules.sbom.vulnerabilities.cvss import calculate
+    result = calculate(vector, cvss_version)
+    return {"calculated_base_score": result.score, "calculation_code": "calculated" if result.calculated else result.reason}
+
+
 class ImportBusy(RuntimeError):
     pass
 
@@ -63,7 +72,8 @@ def _children(record_id: Any, rec: CatalogueRecord) -> dict[Any, list[dict[str, 
         VulnSeverity.__table__: [{
             "record_id": record_id, "ordinal": s.ordinal, "affected_ordinal": s.affected_ordinal, "kind": s.kind,
             "cvss_version": s.cvss_version, "vector": s.vector, "base_score": s.base_score, "base_severity": s.base_severity,
-            "source_label": s.source_label, "metric_type": s.metric_type} for s in rec.severities],
+            "source_label": s.source_label, "metric_type": s.metric_type, **calculated_columns(s.kind, s.vector, s.cvss_version)}
+            for s in rec.severities],
         VulnReference.__table__: [{
             "record_id": record_id, "ordinal": r.ordinal, "url": r.url, "ref_type": r.ref_type,
             "source_label": r.source_label, "tags": r.tags} for r in rec.references],

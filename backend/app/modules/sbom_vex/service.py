@@ -9,9 +9,23 @@ Import: duplicate bytes in the project -> 409 (audited, nothing stored); a diffe
 source id and version as an active one -> 409 `document_version_exists`; otherwise the document and its
 statements are stored and correlated, and documents with the same source id are superseded by version /
 update time (the older one becomes "superseded", never deleted).
+
+Asynchronous import (Phase 2 completion, workstream F): the API records the upload as a `queued` document (bytes held
+in `content`), hands it to the bounded VEX import executor and answers 202; the worker thread claims it
+(`processing`), parses, stores and correlates in ONE transaction and marks it `completed`, or `failed` with a fixed
+`error_code` (validation code, document_version_exists, import_failed, abandoned) and no bytes kept. A document is
+never reported as imported before that transaction commits. `import_document` remains the synchronous path (same
+storage code) for internal use and tests.
+
+Re-import of withdrawn bytes (workstream H): uploading exactly the bytes of a withdrawn document is refused (409
+`withdrawn_document`) unless the caller explicitly asks to re-import; then a NEW document is created with
+`reimport_of_id` pointing at the withdrawn one, which stays withdrawn with its history. Its statements are new rows,
+unreviewed: nothing is reactivated, and decisions that accepted a withdrawn statement stay stale until an analyst
+decides again (M1 trust policy unchanged).
 """
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -31,6 +45,8 @@ from app.modules.sbom_vex.correlation import Inventory, resolve_vulnerability
 from app.modules.sbom_vex.parsing import ParsedVex, VexRejected
 from app.modules.sbom_vulnerabilities import repository as analysis_repo
 from app.services import audit_service
+
+log = logging.getLogger("vapt360.sbom.vex")
 
 
 class VexRefused(Exception):
@@ -77,21 +93,27 @@ def record_rejected(db: Session, user: User, project: Project, upload: Upload, e
     return doc
 
 
-def import_document(db: Session, user: User, project: Project, upload: Upload, parsed: ParsedVex) -> VexDocument:
+def _version_conflict(db: Session, project: Project, parsed: ParsedVex, sha256: str) -> VexDocument | None:
     if parsed.source_document_id:
         for other in repo.same_source(db, project.id, parsed.format, parsed.source_document_id):
-            if other.source_version == parsed.source_version and other.document_sha256 != upload.sha256:
-                _audit(db, "sbom.vex_import_rejected", user, project, "VEX document version already imported", outcome="failure",
-                       reason="document_version_exists", existing_document_id=str(other.id))
-                db.commit()
-                raise VexRefused("document_version_exists", 409, existing_document_id=str(other.id))
+            if other.source_version == parsed.source_version and other.document_sha256 != sha256:
+                return other
+    return None
+
+
+def import_document(db: Session, user: User, project: Project, upload: Upload, parsed: ParsedVex) -> VexDocument:
+    """Synchronous import (internal use and tests; the API uses request_import)."""
+    other = _version_conflict(db, project, parsed, upload.sha256)
+    if other is not None:
+        _audit(db, "sbom.vex_import_rejected", user, project, "VEX document version already imported", outcome="failure",
+               reason="document_version_exists", existing_document_id=str(other.id))
+        db.commit()
+        raise VexRefused("document_version_exists", 409, existing_document_id=str(other.id))
     doc = VexDocument(
         organization_id=project.organization_id, project_id=project.id, uploaded_by_id=user.id, file_name=upload.file_name,
         media_type=upload.media_type, file_size=len(upload.content), document_sha256=upload.sha256, import_status="completed",
-        format=parsed.format, spec_version=parsed.spec_version, source_document_id=parsed.source_document_id,
-        source_version=parsed.source_version, author=parsed.author, author_role=parsed.author_role, publisher=parsed.publisher,
-        issued_at=parsed.issued_at, source_updated_at=parsed.updated_at, statement_count=len(parsed.statements),
-        validation_warnings=parsed.warnings[:50], content=upload.content)
+        content=upload.content)
+    _apply_parsed(doc, parsed)
     db.add(doc)
     try:
         db.flush()
@@ -100,6 +122,22 @@ def import_document(db: Session, user: User, project: Project, upload: Upload, p
         raise VexRefused("duplicate_document", 409) from None
     _audit(db, "sbom.vex_upload_requested", user, project, "VEX document uploaded", document_id=str(doc.id), sha256=upload.sha256,
            file_size=len(upload.content))
+    _store_parsed(db, user, project, doc, parsed)
+    db.commit()
+    db.refresh(doc)
+    return doc
+
+
+def _apply_parsed(doc: VexDocument, parsed: ParsedVex) -> None:
+    doc.format, doc.spec_version, doc.source_document_id = parsed.format, parsed.spec_version, parsed.source_document_id
+    doc.source_version, doc.author, doc.author_role, doc.publisher = (parsed.source_version, parsed.author, parsed.author_role,
+                                                                      parsed.publisher)
+    doc.issued_at, doc.source_updated_at, doc.statement_count = parsed.issued_at, parsed.updated_at, len(parsed.statements)
+    doc.validation_warnings = parsed.warnings[:50]
+
+
+def _store_parsed(db: Session, user: User | None, project: Project, doc: VexDocument, parsed: ParsedVex) -> None:
+    """Statements, supersession, correlation and conflict events of a parsed document (the caller commits)."""
     _audit(db, "sbom.vex_validation_completed", user, project, "VEX document validated", document_id=str(doc.id), format=parsed.format,
            spec_version=parsed.spec_version, statements=len(parsed.statements), warnings=len(parsed.warnings))
     catalogue = repo.catalogue_ids(db, {i for s in parsed.statements for i in (s.vulnerability_id, *s.aliases)})
@@ -117,15 +155,176 @@ def import_document(db: Session, user: User, project: Project, upload: Upload, p
     _audit(db, "sbom.vex_import_completed", user, project, "VEX document imported", document_id=str(doc.id),
            statements=len(parsed.statements), **counts)
     _conflicts(db, user, project, doc)
-    db.commit()
-    db.refresh(doc)
+
+
+# ---------------------------------------------------------------- asynchronous import (workstream F) and re-import (H)
+
+ABANDON_AFTER_MINUTES = 30
+PENDING = ("queued", "processing")
+
+
+def mark_abandoned_imports(db: Session, project: Project) -> int:
+    """Queued/processing documents older than ABANDON_AFTER_MINUTES (the API process restarted) -> failed 'abandoned'.
+    Age counts from processing_started_at when processing, else from created_at. The caller commits."""
+    from datetime import timedelta
+
+    from sqlalchemy import bindparam
+    age_from = func.coalesce(VexDocument.processing_started_at, VexDocument.created_at)
+    ids = db.execute(update(VexDocument).where(
+        VexDocument.project_id == project.id, VexDocument.import_status.in_(PENDING),
+        age_from < func.now() - bindparam("abandon_after", timedelta(minutes=ABANDON_AFTER_MINUTES)))
+        .values(import_status="failed", content=None, error_code="abandoned", processing_finished_at=func.clock_timestamp(),
+                updated_at=func.now()).returning(VexDocument.id)).scalars().all()
+    for doc_id in ids:
+        _audit(db, "sbom.vex_import_failed", None, project, "VEX import abandoned", outcome="failure", document_id=str(doc_id),
+               reason="abandoned")
+    return len(ids)
+
+
+def request_import(db: Session, user: User, project: Project, upload: Upload, *, reimport: bool = False,
+                   executor=None, session_factory=None) -> VexDocument:
+    """Record the upload as a queued document and hand it to the bounded executor (202). Raises VexRefused
+    (duplicate_document, withdrawn_document) or ImportCapacityExceeded (503) - in which case nothing is stored."""
+    from app.modules.sbom_vex import executor as executor_module
+    executor = executor or executor_module.executor
+    reservation = executor.reserve()
+    try:
+        mark_abandoned_imports(db, project)
+        existing = repo.active_duplicate(db, project.id, upload.sha256)
+        if existing is not None:
+            record_duplicate(db, user, project, upload, existing)
+            raise VexRefused("duplicate_document", 409, existing_document_id=str(existing))
+        withdrawn = repo.withdrawn_duplicate(db, project.id, upload.sha256)
+        if withdrawn is not None and not reimport:
+            _audit(db, "sbom.vex_import_rejected", user, project, "VEX document was withdrawn; explicit re-import required",
+                   outcome="failure", reason="withdrawn_document", existing_document_id=str(withdrawn.id))
+            db.commit()
+            raise VexRefused("withdrawn_document", 409, existing_document_id=str(withdrawn.id))
+        doc = VexDocument(organization_id=project.organization_id, project_id=project.id, uploaded_by_id=user.id,
+                          file_name=upload.file_name, media_type=upload.media_type, file_size=len(upload.content),
+                          document_sha256=upload.sha256, import_status="queued", content=upload.content,
+                          reimport_of_id=withdrawn.id if withdrawn is not None else None)
+        db.add(doc)
+        try:
+            db.flush()
+        except IntegrityError:                 # a concurrent upload of the same bytes won the race
+            db.rollback()
+            raise VexRefused("duplicate_document", 409) from None
+        _audit(db, "sbom.vex_upload_requested", user, project, "VEX document uploaded (queued)", document_id=str(doc.id),
+               sha256=upload.sha256, file_size=len(upload.content))
+        if withdrawn is not None:
+            _audit(db, "sbom.vex_document_reimported", user, project, "Withdrawn VEX document re-imported as a new document",
+                   document_id=str(doc.id), reimport_of=str(withdrawn.id))
+        doc_id = doc.id
+        db.commit()
+    except BaseException:
+        db.rollback()
+        reservation.release()
+        raise
+    try:
+        db.refresh(doc)
+        executor.submit(reservation, run_import, doc_id, project.organization_id, project.id, session_factory)
+    except BaseException as exc:
+        reservation.release()
+        _fail_pending(db, doc_id, project, "submission_failed", original=exc)
+        raise
     return doc
+
+
+def _project_ref(organization_id: uuid.UUID, project_id: uuid.UUID):
+    from types import SimpleNamespace
+    return SimpleNamespace(id=project_id, organization_id=organization_id)
+
+
+def _fail_pending(db: Session, doc_id: uuid.UUID, project, code: str, *, issues: list | None = None,
+                  original: BaseException | None = None) -> bool:
+    """Fail a queued/processing document (bytes dropped, one failure event). Never raises."""
+    try:
+        db.rollback()
+        values: dict[str, Any] = {"import_status": "failed", "content": None, "error_code": code[:60],
+                                  "processing_finished_at": func.clock_timestamp(), "updated_at": func.now()}
+        if issues is not None:
+            values["validation_errors"] = issues[:50]
+        done = db.execute(update(VexDocument).where(VexDocument.id == doc_id, VexDocument.project_id == project.id,
+                                                    VexDocument.import_status.in_(PENDING)).values(**values)).rowcount
+        if done != 1:
+            db.rollback()
+            return False
+        _audit(db, "sbom.vex_import_failed" if issues is None else "sbom.vex_import_rejected", None, project,
+               "VEX import failed" if issues is None else "VEX document rejected", outcome="failure",
+               document_id=str(doc_id), reason=code[:60], error_count=len(issues or []))
+        db.commit()
+        return True
+    except Exception as exc:                   # noqa: BLE001 - abandoned after ABANDON_AFTER_MINUTES
+        try:
+            db.rollback()
+        except Exception:                      # noqa: BLE001
+            pass
+        log.error("could not fail VEX import %s (%s; original %s)", doc_id, type(exc).__name__,
+                  type(original).__name__ if original else "-")
+        return False
+
+
+def run_import(doc_id: uuid.UUID, organization_id: uuid.UUID, project_id: uuid.UUID, session_factory=None) -> str:
+    """Executor thread: claim, parse, store, correlate; one transaction. Returns the final status; never raises."""
+    from app.modules.sbom_vex.parsing import parse_vex
+    from app.modules.sbom_vulnerabilities.service import _session
+    project = _project_ref(organization_id, project_id)
+    db = _session(session_factory, organization_id)
+    try:
+        try:
+            claimed = db.execute(update(VexDocument).where(VexDocument.id == doc_id, VexDocument.project_id == project_id,
+                                                           VexDocument.import_status == "queued")
+                                 .values(import_status="processing", processing_started_at=func.clock_timestamp(),
+                                         updated_at=func.now())).rowcount
+            db.commit()
+        except Exception as exc:               # noqa: BLE001
+            log.warning("VEX import %s could not be claimed: %s", doc_id, type(exc).__name__)
+            return "failed" if _fail_pending(db, doc_id, project, "claim_failed", original=exc) else "error"
+        if claimed != 1:
+            return "skipped"
+        try:
+            doc = db.execute(select(VexDocument).where(VexDocument.id == doc_id, VexDocument.project_id == project_id)
+                             .execution_options(populate_existing=True)).scalar_one()
+            content = bytes(doc.content or b"")
+            try:
+                parsed = parse_vex(content)
+            except VexRejected as exc:
+                return "failed" if _fail_pending(db, doc_id, project, exc.code, issues=exc.issues) else "abandoned"
+            other = _version_conflict(db, project, parsed, doc.document_sha256)
+            if other is not None:
+                issue = [{"code": "document_version_exists", "message": f"another document has this source id and version ({other.id})"}]
+                return "failed" if _fail_pending(db, doc_id, project, "document_version_exists", issues=issue) else "abandoned"
+            # Parsed fields first (the completed CHECK needs the format), then completed - INSIDE this transaction, invisible
+            # until the commit - because supersession and the conflict check read completed documents only. If the row
+            # was abandoned meanwhile nothing of this run is kept.
+            _apply_parsed(doc, parsed)
+            db.flush()
+            done = db.execute(update(VexDocument).where(VexDocument.id == doc_id, VexDocument.project_id == project_id,
+                                                        VexDocument.import_status == "processing")
+                              .values(import_status="completed", processing_finished_at=func.clock_timestamp(),
+                                      updated_at=func.now())).rowcount
+            if done != 1:
+                db.rollback()
+                return "abandoned"
+            db.refresh(doc)
+            _store_parsed(db, None, project, doc, parsed)
+            db.commit()
+            return "completed"
+        except Exception as exc:               # noqa: BLE001 - roll back this run, then record the failure
+            log.warning("VEX import %s failed: %s", doc_id, type(exc).__name__)
+            code = exc.code if isinstance(exc, VexRefused) else "import_failed"
+            return "failed" if _fail_pending(db, doc_id, project, code, original=exc) else "abandoned"
+    finally:
+        db.close()
 
 
 def _supersede(db: Session, user: User, project: Project, doc: VexDocument) -> None:
     if not doc.source_document_id:
         return
-    group = [d for d in repo.same_source(db, project.id, doc.format, doc.source_document_id)]
+    members = {d.id: d for d in repo.same_source(db, project.id, doc.format, doc.source_document_id)}
+    members[doc.id] = doc                      # the document being imported counts even before it is visible as completed
+    group = list(members.values())
     if len(group) < 2:
         return
     order = lambda d: (d.source_version or 0, d.source_updated_at or d.issued_at or d.created_at, d.created_at)  # noqa: E731
@@ -224,7 +423,13 @@ def _event(db: Session, d: VexDecision, action: str, user: User) -> None:
     db.add(VexDecisionEvent(organization_id=d.organization_id, project_id=d.project_id, decision_id=d.id, version=d.version,
                             action=action, status=d.status, justification=d.justification, state=d.state, comment=d.comment,
                             evidence_refs=list(d.evidence_refs or []), remediation=d.remediation, statement_id=d.statement_id,
-                            statement_verdict=d.statement_verdict, actor_id=user.id))
+                            statement_verdict=d.statement_verdict, evidence_digest=d.evidence_digest, actor_id=user.id))
+
+
+def _current_digest(db: Session, project: Project, canonical_id: str, identity_key: str) -> str:
+    """The pair's match evidence as the analyst sees it now (workstream E)."""
+    analysis = analysis_repo.latest_analysis(db, project.id, completed=True)
+    return repo.pair_evidence_digest(db, project.id, analysis, canonical_id, identity_key)
 
 
 def _check_statement(db: Session, project: Project, canonical_id: str, identity_key: str, statement_id: uuid.UUID | None,
@@ -250,6 +455,7 @@ def create_decision(db: Session, user: User, project: Project, values: dict[str,
                      values.get("statement_verdict"), values.get("status"))
     d = VexDecision(organization_id=project.organization_id, project_id=project.id, canonical_id=values["canonical_id"],
                     identity_key=values["identity_key"], state="decided", decided_by_id=user.id, version=1,
+                    evidence_digest=_current_digest(db, project, values["canonical_id"], values["identity_key"]),
                     **{k: values.get(k) for k in DECISION_FIELDS if k != "evidence_refs"}, evidence_refs=values.get("evidence_refs") or [])
     db.add(d)
     try:
@@ -273,6 +479,7 @@ def update_decision(db: Session, user: User, project: Project, d: VexDecision, e
                                                    VexDecision.version == expected_version)
                          .values(**{k: values.get(k) for k in DECISION_FIELDS if k != "evidence_refs"},
                                  evidence_refs=values.get("evidence_refs") or [], state="decided", decided_by_id=user.id,
+                                 evidence_digest=_current_digest(db, project, d.canonical_id, d.identity_key),
                                  version=VexDecision.version + 1, updated_at=func.now())).rowcount
     if changed != 1:
         db.rollback()

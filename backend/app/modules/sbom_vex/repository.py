@@ -20,7 +20,7 @@ from app.models.sbom_vulnerability import SbomComponentVulnerabilityMatch as M
 from app.models.vulnerability import VulnAlias, VulnSeverity, VulnSourceRecord, VulnSyncRun
 from app.modules.sbom.vulnerabilities.identifiers import normalise_identifier
 from app.modules.sbom_vex.correlation import InventoryRow
-from app.modules.sbom_vex.reconciliation import DecisionView, MatchView, StatementView
+from app.modules.sbom_vex.reconciliation import DecisionView, MatchView, StatementView, evidence_digest, evidence_line
 from app.modules.sbom_vulnerabilities import repository as analysis_repo
 
 INVENTORY_LIMIT = 200_000
@@ -74,8 +74,17 @@ def catalogue_ids(db: Session, ids: set[str]) -> dict[str, str]:
 # ---------------------------------------------------------------- documents
 
 def active_duplicate(db: Session, project_id: uuid.UUID, sha256: str) -> uuid.UUID | None:
+    """A live copy of the same bytes: queued, processing or completed and not withdrawn (= uq_vex_documents_project_sha256_live)."""
     return db.execute(select(VexDocument.id).where(VexDocument.project_id == project_id, VexDocument.document_sha256 == sha256,
-                                                   VexDocument.import_status == "completed")).scalar()
+                                                   VexDocument.import_status.in_(("queued", "processing", "completed")),
+                                                   VexDocument.lifecycle_status != "withdrawn")).scalar()
+
+
+def withdrawn_duplicate(db: Session, project_id: uuid.UUID, sha256: str) -> VexDocument | None:
+    """The most recently withdrawn completed document with exactly these bytes (re-import policy, workstream H)."""
+    return db.execute(select(VexDocument).where(VexDocument.project_id == project_id, VexDocument.document_sha256 == sha256,
+                                                VexDocument.import_status == "completed", VexDocument.lifecycle_status == "withdrawn")
+                      .order_by(VexDocument.withdrawn_at.desc(), VexDocument.id).limit(1)).scalar_one_or_none()
 
 
 def same_source(db: Session, project_id: uuid.UUID, fmt: str, source_document_id: str) -> list[VexDocument]:
@@ -85,7 +94,9 @@ def same_source(db: Session, project_id: uuid.UUID, fmt: str, source_document_id
 
 
 def document(db: Session, project_id: uuid.UUID, document_id: uuid.UUID) -> VexDocument | None:
-    return db.execute(select(VexDocument).where(VexDocument.project_id == project_id, VexDocument.id == document_id)).scalar_one_or_none()
+    # populate_existing: always the row as committed now (asynchronous imports change it from another session).
+    return db.execute(select(VexDocument).where(VexDocument.project_id == project_id, VexDocument.id == document_id)
+                      .execution_options(populate_existing=True)).scalar_one_or_none()
 
 
 def list_documents(db: Session, project_id: uuid.UUID, *, import_status: str | None, lifecycle: str | None, fmt: str | None,
@@ -183,12 +194,14 @@ def reconciliation_inputs(db: Session, project_id: uuid.UUID, *, canonical_id: s
             cond.append(M.identity_key == identity_key)
         if pairs:
             cond.append(tuple_(M.canonical_id, M.identity_key).in_(pairs))
-        agg: dict[tuple[str, str], tuple[int, set[str]]] = {}
-        for c, k, cls, src in db.execute(select(M.canonical_id, M.identity_key, M.match_class, M.source).where(*cond)):
-            rank, sources = agg.get((c, k), (9, set()))
-            agg[(c, k)] = (min(rank, RANK[cls]), sources | {src})
+        agg: dict[tuple[str, str], tuple[int, set[str], list[str]]] = {}
+        for c, k, cls, src, sid, ver, raw in db.execute(
+                select(M.canonical_id, M.identity_key, M.match_class, M.source, M.source_id, M.evaluated_version,
+                       VulnSourceRecord.raw_sha256).join(VulnSourceRecord, VulnSourceRecord.id == M.source_record_id).where(*cond)):
+            rank, sources, lines = agg.get((c, k), (9, set(), []))
+            agg[(c, k)] = (min(rank, RANK[cls]), sources | {src}, lines + [evidence_line(src, sid, cls, ver, raw)])
         inverse = {v: k for k, v in RANK.items()}
-        matches = [MatchView(c, k, inverse[r], tuple(sorted(s))) for (c, k), (r, s) in agg.items()]
+        matches = [MatchView(c, k, inverse[r], tuple(sorted(s)), tuple(lines)) for (c, k), (r, s, lines) in agg.items()]
     scond = [VexStatement.project_id == project_id, VexStatementComponent.project_id == project_id,
              VexStatement.correlation_status == "resolved", VexStatement.vulnerability_resolution != "ambiguous",
              VexDocument.import_status == "completed", VexDocument.lifecycle_status == "active"]
@@ -215,7 +228,8 @@ def reconciliation_inputs(db: Session, project_id: uuid.UUID, *, canonical_id: s
     if pairs:
         dcond.append(tuple_(VexDecision.canonical_id, VexDecision.identity_key).in_(pairs))
     decisions = [DecisionView(str(d.id), d.canonical_id, d.identity_key, d.status, d.justification, d.state,
-                              str(d.statement_id) if d.statement_id else None, d.statement_verdict, d.updated_at, d.version)
+                              str(d.statement_id) if d.statement_id else None, d.statement_verdict, d.updated_at, d.version,
+                              d.evidence_digest)
                  for d in db.scalars(select(VexDecision).where(*dcond))]
     return analysis, matches, statements, decisions
 
@@ -257,19 +271,24 @@ newest AS (
 sources AS (
   SELECT canonical_id, identity_key, 'n' AS src, status, justified, CAST(NULL AS timestamptz) AS imported, CAST(NULL AS uuid) AS sid,
          CAST(NULL AS int) AS best, CAST(NULL AS uuid) AS did, CAST(NULL AS text) AS d_status, CAST(NULL AS text) AS d_state,
-         CAST(NULL AS uuid) AS d_sid, CAST(NULL AS text) AS d_verdict, CAST(NULL AS timestamptz) AS d_updated
+         CAST(NULL AS uuid) AS d_sid, CAST(NULL AS text) AS d_verdict, CAST(NULL AS timestamptz) AS d_updated,
+         CAST(NULL AS text) AS ev, CAST(NULL AS text) AS d_digest
   FROM newest
   UNION ALL
-  SELECT canonical_id, identity_key, 'a', NULL, NULL, imported, id, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM applicable
+  SELECT canonical_id, identity_key, 'a', NULL, NULL, imported, id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM applicable
   UNION ALL
-  SELECT canonical_id, identity_key, 'm', NULL, NULL, NULL, NULL,
-         CASE match_class WHEN 'confirmed' THEN 0 WHEN 'probable' THEN 1 ELSE 2 END, NULL, NULL, NULL, NULL, NULL, NULL
-  FROM sbom_component_vulnerability_matches
-  WHERE project_id = :p AND analysis_id = CAST(:aid AS uuid)
-    AND (CAST(:cid AS text) IS NULL OR canonical_id = :cid) AND (CAST(:key AS text) IS NULL OR identity_key = :key)
-    AND (CAST(:cids AS text[]) IS NULL OR canonical_id = ANY(CAST(:cids AS text[])))
+  -- ev = reconciliation.evidence_line() (workstream E: pair-specific stale detection)
+  SELECT mm.canonical_id, mm.identity_key, 'm', NULL, NULL, NULL, NULL,
+         CASE mm.match_class WHEN 'confirmed' THEN 0 WHEN 'probable' THEN 1 ELSE 2 END, NULL, NULL, NULL, NULL, NULL, NULL,
+         mm.source || '|' || mm.source_id || '|' || mm.match_class || '|' || coalesce(mm.evaluated_version, '') || '|' || vr.raw_sha256,
+         NULL
+  FROM sbom_component_vulnerability_matches mm JOIN vuln_source_records vr ON vr.id = mm.source_record_id
+  WHERE mm.project_id = :p AND mm.analysis_id = CAST(:aid AS uuid)
+    AND (CAST(:cid AS text) IS NULL OR mm.canonical_id = :cid) AND (CAST(:key AS text) IS NULL OR mm.identity_key = :key)
+    AND (CAST(:cids AS text[]) IS NULL OR mm.canonical_id = ANY(CAST(:cids AS text[])))
   UNION ALL
-  SELECT canonical_id, identity_key, 'd', NULL, NULL, NULL, NULL, NULL, id, status, state, statement_id, statement_verdict, updated_at
+  SELECT canonical_id, identity_key, 'd', NULL, NULL, NULL, NULL, NULL, id, status, state, statement_id, statement_verdict, updated_at,
+         NULL, evidence_digest
   FROM vex_decisions
   WHERE project_id = :p
     AND (CAST(:cid AS text) IS NULL OR canonical_id = :cid) AND (CAST(:key AS text) IS NULL OR identity_key = :key)
@@ -289,19 +308,23 @@ per_pair AS (
          (array_agg(d_state) FILTER (WHERE src = 'd'))[1] AS d_state,
          (array_agg(d_sid) FILTER (WHERE src = 'd'))[1] AS d_sid,
          (array_agg(d_verdict) FILTER (WHERE src = 'd'))[1] AS statement_verdict,
-         (array_agg(d_updated) FILTER (WHERE src = 'd'))[1] AS d_updated
+         (array_agg(d_updated) FILTER (WHERE src = 'd'))[1] AS d_updated,
+         (array_agg(d_digest) FILTER (WHERE src = 'd'))[1] AS d_digest,
+         md5(coalesce(string_agg(ev, chr(10) ORDER BY ev COLLATE "C") FILTER (WHERE src = 'm'), '')) AS pair_digest
   FROM sources GROUP BY canonical_id, identity_key
 ),
 joined AS (
   SELECT canonical_id, identity_key, best, n_status, one_status, any_justified, n_statements, decision_id, d_status, d_state,
-         statement_verdict,
+         statement_verdict, pair_digest,
          (decision_id IS NOT NULL AND (coalesce(max_imported > d_updated, false)
-                                       OR coalesce(CAST(:acat AS timestamptz) > d_updated, false)
+                                       -- legacy decisions (no digest): any later analysis; otherwise only THIS pair's evidence
+                                       OR CASE WHEN d_digest IS NULL THEN coalesce(CAST(:acat AS timestamptz) > d_updated, false)
+                                               ELSE d_digest <> pair_digest END
                                        OR (d_sid IS NOT NULL AND statement_verdict = 'accepted' AND NOT (d_sid = ANY(stmt_ids))))) AS stale
   FROM per_pair
 ),
 summary AS (
-  SELECT canonical_id, identity_key, best, n_statements,
+  SELECT canonical_id, identity_key, best, n_statements, pair_digest,
          n_status > 1 AS conflict,
          CASE WHEN n_status = 1 THEN one_status END AS vex_status,
          CASE WHEN decision_id IS NOT NULL AND d_state = 'decided' AND NOT stale THEN d_status END AS effective_status,
@@ -380,6 +403,18 @@ def pair_summaries(db: Session, project_id: uuid.UUID, analysis, **narrow) -> di
     """Full SQL summary rows keyed by pair (tests and bounded internal use: narrow it, e.g. canonical_ids=...)."""
     rows = db.execute(text(_SUMMARY_SQL + "SELECT * FROM summary"), _summary_params(project_id, analysis, **narrow)).mappings().all()
     return {(r["canonical_id"], r["identity_key"]): dict(r) for r in rows}
+
+
+def pair_evidence_digest(db: Session, project_id: uuid.UUID, analysis, canonical_id: str, identity_key: str) -> str:
+    """Digest of the pair's automated match evidence in the latest completed analysis (workstream E); stored on a
+    decision when the analyst decides so a later analysis stales it only if THIS pair's evidence changed."""
+    if analysis is None:
+        return evidence_digest(())
+    rows = db.execute(select(M.source, M.source_id, M.match_class, M.evaluated_version, VulnSourceRecord.raw_sha256)
+                      .join(VulnSourceRecord, VulnSourceRecord.id == M.source_record_id)
+                      .where(M.analysis_id == analysis.id, M.project_id == project_id, M.canonical_id == canonical_id,
+                             M.identity_key == identity_key)).all()
+    return evidence_digest(evidence_line(*r) for r in rows)
 
 
 def correlation_stale(db: Session, project_id: uuid.UUID, latest_inventory) -> bool:

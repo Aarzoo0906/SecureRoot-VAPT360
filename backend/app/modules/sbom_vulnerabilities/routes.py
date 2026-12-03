@@ -5,9 +5,15 @@ are both true (module.py). Every route authenticates, then calls
 ensure_project (through the SBOM module's ProjectAccess) BEFORE reading
 anything, and every query names that project explicitly.
 
-    GET  /sbom/vulnerabilities?project_id=&q=&match_class=&ecosystem=&severity=&source=&sort=&limit=&offset=
-    GET  /sbom/vulnerabilities/{vuln_id}?project_id=
+    GET  /sbom/vulnerabilities?project_id=&q=&match_class=&ecosystem=&severity=&source=&risk_level=&exploited=
+                              &vex_state=&sort=&limit=&offset=      prioritised list (risk, exploitation, VEX, findings)
+    GET  /sbom/vulnerabilities/{vuln_id}?project_id=                 records, matches, per-component contextual risk
     GET  /sbom/vulnerabilities/{vuln_id}/findings?project_id=      related existing findings (read-only, <= 50)
+    GET  /sbom/vulnerabilities/{vuln_id}/promotion?project_id=&identity_key=   promotion eligibility (Phase 2 completion)
+    POST /sbom/vulnerabilities/{vuln_id}/promote?project_id=        promote a pair to Finding Management (analyst/admin)
+    POST /sbom/vulnerabilities/{vuln_id}/links?project_id=          link a pair to an existing finding (analyst/admin)
+    DELETE /sbom/finding-links/{link_id}?project_id=                remove a manual link (analyst/admin)
+    GET  /sbom/findings/{finding_id}/sbom-links                     SBOM evidence of a finding (Finding detail)
     GET  /sbom/components/{identity_key}/vulnerabilities?project_id=
     POST /sbom/vulnerability-analyses?project_id=                  analyst/admin with project write
     GET  /sbom/vulnerability-analyses/latest?project_id=
@@ -25,14 +31,19 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_analyst_or_admin, require_tenant_member
+from app.core import rate_limit
 from app.db.session import get_db
+from app.models.finding import Finding
 from app.models.user import User
 from app.modules.sbom.access import ProjectAccess
+from app.modules.sbom_vulnerabilities import finding_link as fl
+from app.modules.sbom_vulnerabilities import prioritisation as prio
 from app.modules.sbom_vulnerabilities import repository as repo
+from app.modules.sbom_vulnerabilities import risk as risk_model
 from app.modules.sbom_vulnerabilities import schemas as s
 from app.modules.sbom_vulnerabilities.evaluation import freshness
 from app.modules.sbom_vulnerabilities.executor import AnalysisCapacityExceeded
@@ -123,27 +134,80 @@ def list_vulnerabilities(
     ecosystem: str | None = Query(default=None, min_length=1, max_length=100),
     severity: Literal["critical", "high", "medium", "low", "unscored"] | None = Query(default=None),
     source: Literal["osv", "nvd"] | None = Query(default=None),
-    sort: Literal["severity", "match", "components", "id"] = Query(default="severity"),
+    risk_level: s.RiskLevel | None = Query(default=None),
+    exploited: Literal["kev", "epss", "any", "none"] | None = Query(default=None),
+    vex_state: Literal["affected", "not_affected", "fixed", "under_investigation", "no_decision", "stale", "conflicting",
+                       "awaiting_review", "reopened"] | None = Query(default=None),
+    sort: Literal["risk", "severity", "exploited", "match", "components", "criticality", "id"] = Query(default="severity"),
     limit: int = Query(default=50, ge=1, le=MAX_PAGE),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     current_user: User = Depends(require_tenant_member), db: Session = Depends(get_db),
     access: ProjectAccess = Depends(get_access),
 ):
+    """Prioritised list (Phase 2 completion). `severity` bands use the source score, else the calculated one; `sort=risk`
+    ranks by contextual risk (risk.py). The VEX filter and columns use ANALYST decisions only and are ignored while the
+    VEX module is disabled."""
     project = access.project(current_user, project_id, Need.READ)
     analysis = _completed(db, project.id)
     if analysis is None:
         return s.VulnerabilityPage(analysis=None, items=[], total=0, limit=limit, offset=offset, summary=None)
-    rows, total = repo.list_vulnerabilities(db, analysis, q=q, match_class=match_class, ecosystem=ecosystem, source=source,
-                                            severity=severity, sort=sort, limit=limit, offset=offset)
-    rank_name = {0: "confirmed", 1: "probable", 2: "insufficient_information"}
-    items = [s.VulnerabilityListItem(
-        canonical_id=r["canonical_id"], best_match_class=rank_name[r["best_rank"]], component_count=r["component_count"],
-        confirmed=r["confirmed"], probable=r["probable"], insufficient=r["insufficient"], sources=sorted(r["sources"] or []),
-        max_cvss_score=float(r["max_score"]) if r["max_score"] is not None else None,
-        severity=_severity_band(float(r["max_score"]) if r["max_score"] is not None else None), summary=r["summary"])
-        for r in rows]
+    vex = fl.vex_enabled()
+    rows, total = prio.list_vulnerabilities(db, analysis, vex=vex, q=q, match_class=match_class, ecosystem=ecosystem,
+                                            source=source, severity=severity, risk_level=risk_level, exploited=exploited,
+                                            vex_state=vex_state if vex else None, sort=sort, limit=limit, offset=offset)
+    items = [_list_item(r, vex) for r in rows]
+    kev_ok, epss_ok = prio.exploit_data_available(db)
+    summary = s.VulnerabilitySummary(**repo.vulnerability_summary(db, analysis),
+                                     risk=s.RiskSummary(**prio.risk_summary(db, analysis, vex=vex), kev_data_available=kev_ok,
+                                                        epss_data_available=epss_ok))
     return s.VulnerabilityPage(analysis=s.AnalysisOut.model_validate(analysis), items=items, total=total, limit=limit,
-                               offset=offset, summary=s.VulnerabilitySummary(**repo.vulnerability_summary(db, analysis)))
+                               offset=offset, summary=summary)
+
+
+_RANK_NAME = {0: "confirmed", 1: "probable", 2: "insufficient_information"}
+
+
+def _f(value) -> float | None:
+    return float(value) if value is not None else None
+
+
+def _list_item(r: dict, vex: bool) -> s.VulnerabilityListItem:
+    if not vex:
+        vex_out = None
+    else:
+        effective = "none" if r["decided"] == 0 else (r["one_effective"] if r["n_effective"] == 1 and r["decided"] == r["component_count"]
+                                                      else "mixed")
+        vex_out = s.VexListOut(effective=effective, decided=r["decided"], stale=r["stale"], conflicting=r["conflicting"],
+                               awaiting_review=r["awaiting_review"], reopened=r["reopened"])
+    return s.VulnerabilityListItem(
+        canonical_id=r["canonical_id"], best_match_class=_RANK_NAME[r["best_rank"]], component_count=r["component_count"],
+        confirmed=r["confirmed"], probable=r["probable"], insufficient=r["insufficient"], sources=sorted(r["sources"] or []),
+        max_cvss_score=_f(r["max_score"]), severity_score=_f(r["severity_score"]), severity_origin=r["severity_origin"],
+        max_calculated_score=_f(r["max_calculated"]), severity=_severity_band(_f(r["severity_score"])), summary=r["summary"],
+        risk=s.RiskOut(level=r["risk_level"], score=r["risk_score"], provisional=r["risk_score"] is None
+                       and r["risk_level"] not in ("not_affected", "fixed")),
+        exploit=s.ExploitOut(kev=bool(r["kev"]), epss=_f(r["epss"])), vex=vex_out,
+        findings=s.LinkedFindingsOut(linked=r["linked"], open=r["linked_open"]))
+
+
+def _pair_risk(db: Session, analysis, *, canonical_id: str | None = None, identity_key: str | None = None) -> list[s.PairRiskOut]:
+    """Per-component contextual risk with explanations: SQL facts, assessed by risk.assess() (bounded)."""
+    rows = prio.pair_rows(db, analysis, vex=fl.vex_enabled(), canonical_id=canonical_id, identity_key=identity_key, limit=200)
+    kev_ok, epss_ok = prio.exploit_data_available(db)
+    out = []
+    for row in rows:
+        inputs = prio.inputs_from_row(row, kev_available=kev_ok, epss_available=epss_ok)
+        result = risk_model.assess(inputs)
+        out.append(s.PairRiskOut(
+            canonical_id=row["canonical_id"], identity_key=row["identity_key"], package_name=row["package_name"],
+            version=row["version"], ecosystem=row["ecosystem"], match_class=inputs.match_class, level=result.level,
+            score=result.score, provisional=result.provisional, complete=result.complete, severity_score=result.severity_score,
+            severity_origin=result.severity_origin, source_score=inputs.source_score, calculated_score=inputs.calculated_score,
+            exploit=result.exploit, kev=inputs.kev_listed, epss=inputs.epss, criticality=inputs.criticality,
+            exposure=inputs.exposure, criticality_known_worst=inputs.criticality_known_worst,
+            exposure_known_worst=inputs.exposure_known_worst, effective_vex_status=inputs.effective_vex_status,
+            vex_review_state=inputs.vex_review_state, unknowns=result.unknowns, explanation=result.explanation))
+    return out
 
 
 @router.get("/vulnerabilities/{vuln_id}", response_model=s.VulnerabilityDetail)
@@ -155,8 +219,12 @@ def vulnerability_detail(vuln_id: VulnId, project_id: uuid.UUID = Query(), curre
     if not matches:                              # only vulnerabilities matched in THIS project are visible
         raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
     records = repo.records_detail(db, list(dict.fromkeys(m["source_record_id"] for m in matches)))
+    cves = repo.cve_aliases(db, analysis, vuln_id)
+    kev_ok, epss_ok = prio.exploit_data_available(db)
+    exploitation = s.ExploitationOut(**repo.exploitation_for(db, cves), kev_data_available=kev_ok, epss_data_available=epss_ok)
     return s.VulnerabilityDetail(canonical_id=vuln_id, analysis=s.AnalysisOut.model_validate(analysis),
-                                 records=[s.SourceRecordOut(**r) for r in records], matches=[s.MatchOut(**m) for m in matches])
+                                 records=[s.SourceRecordOut(**r) for r in records], matches=[s.MatchOut(**m) for m in matches],
+                                 risk=_pair_risk(db, analysis, canonical_id=vuln_id), exploitation=exploitation)
 
 
 @router.get("/vulnerabilities/{vuln_id}/findings", response_model=s.RelatedFindings)
@@ -189,7 +257,8 @@ def component_vulnerabilities(identity_key: IdentityKey, project_id: uuid.UUID =
                                       analysis=s.AnalysisOut.model_validate(analysis) if analysis else None,
                                       freshness=_freshness(db, project.id, analysis),
                                       result=s.ComponentResultOut.model_validate(result) if result else None,
-                                      matches=[s.MatchOut(**m) for m in matches])
+                                      matches=[s.MatchOut(**m) for m in matches],
+                                      risk=_pair_risk(db, analysis, identity_key=identity_key) if analysis and matches else [])
 
 
 @router.get("/vulnerability-intelligence/status", response_model=s.IntelligenceStatus)
@@ -199,3 +268,121 @@ def intelligence_status(current_user: User = Depends(require_tenant_member), db:
     total = st["osv"]["active"] + st["nvd"]["active"]
     return s.IntelligenceStatus(osv=s.SourceStatus(**st["osv"]), nvd=s.SourceStatus(**st["nvd"]), total_active=total,
                                 sufficient_for_analysis=total > 0)
+
+
+# ---------------------------------------------------------------- Finding Management integration (Phase 2 completion, C)
+
+def _refused(exc: fl.PromotionRefused) -> HTTPException:
+    if exc.extra:
+        return HTTPException(exc.status, {"code": exc.code, **exc.extra})
+    return HTTPException(exc.status, exc.code)
+
+
+def _link_out(link, finding: Finding | None = None) -> s.FindingLinkOut:
+    ref = None
+    if finding is not None:
+        ref = s.FindingRef(id=finding.id, title=finding.title, severity=getattr(finding.severity, "value", str(finding.severity)),
+                           status=getattr(finding.status, "value", str(finding.status)), asset_id=finding.asset_id,
+                           scanner=finding.scanner)
+    return s.FindingLinkOut(id=link.id, finding_id=link.finding_id, asset_id=link.asset_id, canonical_id=link.canonical_id,
+                            identity_key=link.identity_key, link_kind=link.link_kind, match_class=link.match_class,
+                            purl=link.purl, component_version=link.component_version, reason=link.reason,
+                            analysis_id=link.analysis_id, sbom_document_id=link.sbom_document_id,
+                            created_by_id=link.created_by_id, created_at=link.created_at, finding=ref)
+
+
+def _finding_ref(f: Finding) -> s.FindingRef:
+    return s.FindingRef(id=f.id, title=f.title, severity=getattr(f.severity, "value", str(f.severity)),
+                        status=getattr(f.status, "value", str(f.status)), asset_id=f.asset_id, scanner=f.scanner)
+
+
+def _vex_out(vex: dict | None) -> s.VexPairOut | None:
+    if vex is None:
+        return None
+    return s.VexPairOut(**{k: vex[k] for k in ("effective_status", "effective_source", "review_state", "decision_id",
+                                                "decision_version", "decision_state")})
+
+
+@router.get("/vulnerabilities/{vuln_id}/promotion", response_model=s.PromotionEligibility)
+def promotion_eligibility(vuln_id: VulnId, project_id: uuid.UUID = Query(),
+                          identity_key: str = Query(pattern=r"^[0-9a-f]{64}$"),
+                          current_user: User = Depends(require_tenant_member), db: Session = Depends(get_db),
+                          access: ProjectAccess = Depends(get_access)):
+    project = access.project(current_user, project_id, Need.READ)
+    try:
+        e = fl.eligibility(db, project, _completed(db, project.id), vuln_id, identity_key)
+    except fl.PromotionRefused as exc:
+        raise _refused(exc) from None
+    return s.PromotionEligibility(
+        canonical_id=e["canonical_id"], identity_key=e["identity_key"], match_class=e["match_class"], promotable=e["promotable"],
+        requires_confirmation=e["requires_confirmation"], blocked_by_vex=e["blocked_by_vex"],
+        candidate_assets=[s.AssetRef.model_validate(a) for a in e["candidate_assets"]],
+        links=[_link_out(link, f) for link, f in e["links"]], related_findings=[_finding_ref(f) for f in e["related_findings"]],
+        vex=_vex_out(e["vex"]), cve_ids=e["cve_ids"])
+
+
+@router.post("/vulnerabilities/{vuln_id}/promote", response_model=s.PromotionResult,
+             responses={200: {"description": "Already promoted (idempotent)"}, 201: {"description": "Finding linked"},
+                        404: {"description": "Pair, asset or project not found"},
+                        409: {"description": "Analyst VEX decision, related finding exists"},
+                        422: {"description": "Match not confirmed, reason or asset required"}, 429: {"description": "Rate limit"}})
+def promote(vuln_id: VulnId, body: s.PromoteRequest, response: Response, project_id: uuid.UUID = Query(),
+            current_user: User = Depends(require_analyst_or_admin), db: Session = Depends(get_db),
+            access: ProjectAccess = Depends(get_access)):
+    project = access.project(current_user, project_id, Need.WRITE)
+    rate_limit.enforce(rate_limit.SBOM_FINDING_LINK, str(current_user.id))
+    try:
+        link, finding, created = fl.promote(db, current_user, project, canonical_id=vuln_id, identity_key=body.identity_key,
+                                            asset_id=body.asset_id, reason=body.reason, confirm_uncertain=body.confirm_uncertain,
+                                            allow_related=body.allow_related)
+    except fl.PromotionRefused as exc:
+        db.rollback()
+        raise _refused(exc) from None
+    db.commit()
+    response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
+    return s.PromotionResult(created=created, link=_link_out(link, finding))
+
+
+@router.post("/vulnerabilities/{vuln_id}/links", response_model=s.FindingLinkOut, status_code=status.HTTP_201_CREATED)
+def link_finding(vuln_id: VulnId, body: s.LinkRequest, project_id: uuid.UUID = Query(),
+                 current_user: User = Depends(require_analyst_or_admin), db: Session = Depends(get_db),
+                 access: ProjectAccess = Depends(get_access)):
+    project = access.project(current_user, project_id, Need.WRITE)
+    rate_limit.enforce(rate_limit.SBOM_FINDING_LINK, str(current_user.id))
+    try:
+        link = fl.link_existing(db, current_user, project, canonical_id=vuln_id, identity_key=body.identity_key,
+                                finding_id=body.finding_id, reason=body.reason)
+    except fl.PromotionRefused as exc:
+        db.rollback()
+        raise _refused(exc) from None
+    db.commit()
+    return _link_out(link, db.get(Finding, link.finding_id))
+
+
+@router.delete("/finding-links/{link_id}", status_code=status.HTTP_204_NO_CONTENT)
+def unlink_finding(link_id: uuid.UUID, project_id: uuid.UUID = Query(), current_user: User = Depends(require_analyst_or_admin),
+                   db: Session = Depends(get_db), access: ProjectAccess = Depends(get_access)):
+    project = access.project(current_user, project_id, Need.WRITE)
+    rate_limit.enforce(rate_limit.SBOM_FINDING_LINK, str(current_user.id))
+    try:
+        fl.unlink(db, current_user, project, link_id)
+    except fl.PromotionRefused as exc:
+        db.rollback()
+        raise _refused(exc) from None
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/findings/{finding_id}/sbom-links", response_model=s.FindingSbomLinks)
+def finding_sbom_links(finding_id: uuid.UUID, current_user: User = Depends(require_tenant_member), db: Session = Depends(get_db),
+                       access: ProjectAccess = Depends(get_access)):
+    """SBOM evidence of a finding. The finding's project is authorised exactly like the project routes (404 when invisible)."""
+    finding = db.get(Finding, finding_id)
+    if finding is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Finding not found")
+    access.project(current_user, finding.project_id, Need.READ, not_found="Finding not found")
+    items = [s.FindingSbomLink(link=_link_out(i["link"]), current_match_class=i["current_match_class"],
+                               still_matched=i["still_matched"], vex=_vex_out(i["vex"]),
+                               suggestion=s.FindingSuggestion(**i["suggestion"]) if i["suggestion"] else None)
+             for i in fl.finding_links(db, finding)]
+    return s.FindingSbomLinks(finding_id=finding.id, items=items)

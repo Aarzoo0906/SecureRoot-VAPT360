@@ -17,6 +17,7 @@ import importlib.util
 import io
 import re
 
+from tests import phase2_completion_changes as later
 import pytest
 from alembic.config import Config
 from alembic.operations import Operations
@@ -142,12 +143,13 @@ def _constraint_spec(table):
 
 @pytest.mark.parametrize("name", TABLES)
 def test_migration_columns_match_the_model(name):
-    assert _column_spec(UP_TABLES[name]) == _column_spec(Base.metadata.tables[name])
+    # As of this revision: minus exactly what b6d8f0a2c4e6 adds (tests/phase2_completion_changes.py).
+    assert _column_spec(UP_TABLES[name]) == later.columns_before(name, _column_spec(Base.metadata.tables[name]))
 
 
 @pytest.mark.parametrize("name", TABLES)
 def test_migration_constraints_match_the_model(name):
-    assert _constraint_spec(UP_TABLES[name]) == _constraint_spec(Base.metadata.tables[name])
+    assert _constraint_spec(UP_TABLES[name]) == later.constraints_before(name, _constraint_spec(Base.metadata.tables[name]))
 
 
 def test_migration_indexes_match_the_models():

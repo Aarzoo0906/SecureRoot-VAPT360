@@ -63,6 +63,8 @@ def test_models_are_registered_for_alembic():
     # Nothing else was added by the SBOM module: exactly three tables. Phase 2A (2A.4, migration e3b5d7f9a1c4)
     # adds three vulnerability-analysis tables of its own module, listed explicitly so any other addition still fails.
     phase2a = {"sbom_vulnerability_analyses", "sbom_vulnerability_component_results", "sbom_component_vulnerability_matches"}
+    # Phase 2 completion (migration b6d8f0a2c4e6) adds exactly one: the SBOM -> Finding Management link table.
+    phase2a |= {"sbom_finding_links"}
     assert phase2a <= set(T)
     assert sorted(t for t in T if t.startswith("sbom_") and t not in phase2a) == sorted(SBOM_TABLES)
 

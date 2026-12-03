@@ -28,6 +28,7 @@ from app.models.project import Project
 from app.models.report import Report
 from app.models.project_member import ProjectMember
 from app.models.sbom import SbomComponent, SbomDependency, SbomDocument   # Phase 1 SBOM (2026-11-27)
+from app.models.sbom_finding_link import SbomFindingLink   # Phase 2 completion: SBOM -> Finding Management (2026-12-03)
 from app.models.sbom_vulnerability import (   # Phase 2A project-level analysis (2026-12-01)
     SbomComponentVulnerabilityMatch, SbomVulnerabilityAnalysis, SbomVulnerabilityComponentResult,
 )
@@ -39,7 +40,7 @@ from app.models.scan_profile import ScanProfile
 from app.models.scope import ScopeApproval, ScopeEntry
 from app.models.user import User
 from app.models.vulnerability import (   # Phase 2A vulnerability catalogue (2026-12-01)
-    VulnAffectedPackage, VulnAlias, VulnReference, VulnSeverity, VulnSourceRecord, VulnSyncRun,
+    VulnAffectedPackage, VulnAlias, VulnEpssScore, VulnKevEntry, VulnReference, VulnSeverity, VulnSourceRecord, VulnSyncRun,
 )
 from app.models.worker_instance import WorkerInstance
 
@@ -51,6 +52,9 @@ __all__ = [
     "VexDecision",
     "VexDecisionEvent",
     "VulnSyncRun",
+    "VulnKevEntry",
+    "VulnEpssScore",
+    "SbomFindingLink",
     "VulnSourceRecord",
     "VulnAlias",
     "VulnAffectedPackage",

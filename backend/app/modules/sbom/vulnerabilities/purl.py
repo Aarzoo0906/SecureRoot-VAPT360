@@ -14,10 +14,15 @@ ecosystem itself defines; nothing is guessed:
   pypi    PEP 503 normalised name: lower-case, runs of "-", "_" and "." -> "-"
   maven   "groupId:artifactId" (exactly one namespace segment), case kept
   golang  full module path "namespace/name", case kept
+  cargo, gem, nuget, composer   name as stated ("namespace/name" for composer), case kept; these four
+          gained version comparators in the Phase 2 completion (workstream G), so their range matches
+          can be CONFIRMED. Names are NOT case-folded (catalogue rows store the same form), which can
+          miss a match whose casing differs (a false negative, never a false positive).
 
 Other known types map to their OSV ecosystem for explicit-version-list
 lookups only (never CONFIRMED). Distribution types (deb, rpm, apk) need a
-distribution release to choose an OSV ecosystem and are not supported.
+distribution release to choose an OSV ecosystem and are not supported
+(a Phase 3 prerequisite: container images consist mostly of such packages).
 """
 from __future__ import annotations
 
@@ -139,8 +144,9 @@ def parse_purl(text: object) -> PackageURL:
 
 # purl type -> OSV ecosystem. The four with comparators, then list-only ones.
 COMPARABLE_TYPES = {"npm": "npm", "pypi": "PyPI", "maven": "Maven", "golang": "Go"}
-LIST_ONLY_TYPES = {"cargo": "crates.io", "gem": "RubyGems", "nuget": "NuGet", "composer": "Packagist",
-                   "hex": "Hex", "pub": "Pub", "hackage": "Hackage", "cran": "CRAN", "swift": "SwiftURL"}
+# Comparable since the Phase 2 completion (workstream G); identity rule unchanged ("/".join(namespace, name)).
+COMPARABLE_NAMED_TYPES = {"cargo": "crates.io", "gem": "RubyGems", "nuget": "NuGet", "composer": "Packagist"}
+LIST_ONLY_TYPES = {"hex": "Hex", "pub": "Pub", "hackage": "Hackage", "cran": "CRAN", "swift": "SwiftURL"}
 UNSUPPORTED_DISTRIBUTION_TYPES = frozenset({"deb", "rpm", "apk", "alpm", "qpkg", "oci", "docker"})
 
 
@@ -183,6 +189,9 @@ def package_identity(purl: PackageURL) -> PackageIdentity:
             raise IdentityError("invalid_purl", "golang purls need a module path namespace")
         name = "/".join((*purl.namespace, purl.name))
         return PackageIdentity("Go", name, True, name)
+    if t in COMPARABLE_NAMED_TYPES:
+        name = "/".join((*purl.namespace, purl.name))
+        return PackageIdentity(COMPARABLE_NAMED_TYPES[t], name, True, name)
     if t in LIST_ONLY_TYPES:
         name = "/".join((*purl.namespace, purl.name))
         return PackageIdentity(LIST_ONLY_TYPES[t], name, False, name)

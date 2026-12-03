@@ -301,17 +301,26 @@ def test_failure_records_clock_timestamp_and_leaves_completed_at_unset(run_env):
 
 
 def test_abandoned_analyses_record_clock_timestamp_but_keep_the_cutoff_on_now():
+    from datetime import timedelta
+
     from sqlalchemy.dialects import postgresql
-    captured, marked = [], uuid.uuid4()
-    db = SimpleNamespace(execute=lambda stmt: captured.append(str(stmt.compile(dialect=postgresql.dialect())))
-                         or SimpleNamespace(all=lambda: [(marked,)]))
+    captured, params, marked = [], [], uuid.uuid4()
+
+    def execute(stmt):
+        compiled = stmt.compile(dialect=postgresql.dialect())
+        captured.append(str(compiled))
+        params.append(compiled.params)
+        return SimpleNamespace(all=lambda: [(marked,)])
+    db = SimpleNamespace(execute=execute)
     assert repo.mark_abandoned(db, uuid.uuid4()) == [marked]
     sql = captured[0]
     assert "failed_at=clock_timestamp()" in _set_clause(sql)
     where = sql.split(" WHERE ", 1)[1]
-    # age: a running analysis from started_at, a queued one (started_at NULL) from requested_at; cutoff on now()
+    # age: a running analysis from started_at, a queued one (started_at NULL) from requested_at; cutoff on now().
+    # Hardening I1 (Phase 2 completion): the 30 minutes are a BOUND interval parameter, not SQL text.
     assert ("coalesce(sbom_vulnerability_analyses.started_at, sbom_vulnerability_analyses.requested_at) "
-            "< now() - interval '30 minutes'") in where
+            "< now() - %(abandon_after)s") in where
+    assert params[0]["abandon_after"] == timedelta(minutes=30) and "interval '" not in sql
     assert "sbom_vulnerability_analyses.project_id = %(project_id_1)s" in where and "RETURNING sbom_vulnerability_analyses.id" in sql
 
 

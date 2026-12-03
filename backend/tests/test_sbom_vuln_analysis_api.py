@@ -26,6 +26,7 @@ from app.models.enums import UserRole
 from app.modules import ModuleRegistry, build_default_registry, mount_enabled_modules
 from app.modules.sbom.module import MODULE as SBOM
 from app.modules.sbom_vulnerabilities import executor as executor_module
+from app.modules.sbom_vulnerabilities import prioritisation as prio
 from app.modules.sbom_vulnerabilities import repository as repo
 from app.modules.sbom_vulnerabilities import routes, service
 from app.modules.sbom_vulnerabilities.executor import AnalysisExecutor
@@ -78,8 +79,12 @@ def env(monkeypatch):
 
     def list_v(db, analysis, **kw):
         data["calls"].append(("list", analysis.project_id, kw))
+        # Phase 2 completion: the prioritised SQL row (prioritisation.list_vulnerabilities)
         return ([{"canonical_id": "CVE-2021-23337", "best_rank": 0, "component_count": 2, "confirmed": 1, "probable": 1,
-                  "insufficient": 0, "sources": ["nvd", "osv"], "max_score": 7.2, "summary": "prototype pollution"}], 1)
+                  "insufficient": 0, "sources": ["nvd", "osv"], "max_score": 7.2, "max_calculated": 7.5, "severity_score": 7.2,
+                  "severity_origin": "source", "summary": "prototype pollution", "risk_level": "high", "risk_score": None,
+                  "kev": False, "epss": None, "decided": 0, "n_effective": 0, "one_effective": None, "stale": 0,
+                  "conflicting": 0, "awaiting_review": 0, "reopened": 0, "linked": 1, "linked_open": 1}], 1)
 
     def matches_for(db, analysis, canonical_id=None, identity_key=None):
         data["calls"].append(("matches", analysis.project_id, canonical_id, identity_key))
@@ -90,7 +95,13 @@ def env(monkeypatch):
     monkeypatch.setattr(repo, "inventory_state", lambda db, pid: (2, NOW, data["identities"]))
     monkeypatch.setattr(repo, "catalogue_state", lambda db: (NOW, data["catalogue"]))
     monkeypatch.setattr(repo, "mark_abandoned", lambda db, pid: [])
-    monkeypatch.setattr(repo, "list_vulnerabilities", list_v)
+    monkeypatch.setattr(prio, "list_vulnerabilities", list_v)
+    monkeypatch.setattr(prio, "risk_summary", lambda db, a, vex: {"by_level": {"high": 1}, "kev": 0, "epss_elevated": 0,
+                                                                  "calculated_only": 0, "unscored": 0, "with_stale_decisions": 0,
+                                                                  "linked_to_findings": 1})
+    monkeypatch.setattr(prio, "exploit_data_available", lambda db: (False, False))
+    monkeypatch.setattr(prio, "pair_rows", lambda db, a, **kw: (data["calls"].append(("pairs", a.project_id, kw)), [])[1])
+    monkeypatch.setattr(repo, "exploitation_for", lambda db, cves: {"kev": [], "epss": []})
     monkeypatch.setattr(repo, "vulnerability_summary", lambda db, a: {"vulnerabilities": 1, "with_confirmed": 1, "probable_only": 0,
                                                                        "insufficient_only": 0, "affected_components": 2})
     monkeypatch.setattr(repo, "matches_for", matches_for)
@@ -160,8 +171,15 @@ def test_routes_exist_only_when_both_flags_are_on():
     assert vuln_paths(_openapi(True, True)) == [
         "/api/v1/sbom/components/{identity_key}/vulnerabilities", "/api/v1/sbom/vulnerabilities",
         "/api/v1/sbom/vulnerabilities/{vuln_id}", "/api/v1/sbom/vulnerabilities/{vuln_id}/findings",
+        "/api/v1/sbom/vulnerabilities/{vuln_id}/links", "/api/v1/sbom/vulnerabilities/{vuln_id}/promote",
+        "/api/v1/sbom/vulnerabilities/{vuln_id}/promotion",
         "/api/v1/sbom/vulnerability-analyses", "/api/v1/sbom/vulnerability-analyses/latest",
         "/api/v1/sbom/vulnerability-intelligence/status"]
+    # Phase 2 completion: the Finding Management link routes exist only with both flags on as well
+    links = lambda spec: sorted(p for p in spec["paths"] if "finding" in p)              # noqa: E731
+    assert links(_openapi(True, False)) == [] and links(_openapi(False, False)) == []
+    assert links(_openapi(True, True)) == ["/api/v1/sbom/finding-links/{link_id}", "/api/v1/sbom/findings/{finding_id}/sbom-links",
+                                           "/api/v1/sbom/vulnerabilities/{vuln_id}/findings"]
 
 
 def test_openapi_is_unchanged_when_the_vulnerability_flag_is_off():
@@ -272,10 +290,15 @@ def test_list_passes_validated_filters_and_returns_summary(env):
     body = r.json()
     assert body["items"][0] | {} == body["items"][0] and body["items"][0]["best_match_class"] == "confirmed"
     assert body["items"][0]["severity"] == "high" and body["items"][0]["max_cvss_score"] == 7.2
+    assert body["items"][0]["severity_score"] == 7.2 and body["items"][0]["severity_origin"] == "source"
+    assert body["items"][0]["risk"] == {"level": "high", "score": None, "provisional": True}
+    assert body["items"][0]["vex"] is None and body["items"][0]["findings"] == {"linked": 1, "open": 1}   # VEX module off
     assert body["summary"]["vulnerabilities"] == 1 and (body["limit"], body["offset"]) == (25, 50)
+    assert body["summary"]["risk"]["by_level"] == {"high": 1} and body["summary"]["risk"]["kev_data_available"] is False
     (_, project_id, kw), = [c for c in env["data"]["calls"] if c[0] == "list"]
-    assert project_id == env["project"].id and kw == {"q": "lodash", "match_class": "confirmed", "ecosystem": "npm", "source": "osv",
-                                                      "severity": "high", "sort": "components", "limit": 25, "offset": 50}
+    assert project_id == env["project"].id and kw == {"vex": False, "q": "lodash", "match_class": "confirmed", "ecosystem": "npm",
+                                                      "source": "osv", "severity": "high", "risk_level": None, "exploited": None,
+                                                      "vex_state": None, "sort": "components", "limit": 25, "offset": 50}
 
 
 @pytest.mark.parametrize("params", [{"limit": 201}, {"limit": 0}, {"offset": -1}, {"offset": 100_001}, {"severity": "urgent"},

@@ -24,7 +24,8 @@ class DocumentOut(_Out):
     media_type: str | None
     file_size: int
     document_sha256: str
-    import_status: Literal["completed", "failed"]
+    # queued/processing: asynchronous import in progress (Phase 2 completion, F); poll GET /documents/{id}.
+    import_status: Literal["queued", "processing", "completed", "failed"]
     format: str | None
     spec_version: str | None
     source_document_id: str | None
@@ -43,6 +44,11 @@ class DocumentOut(_Out):
     correlated_at: datetime | None
     uploaded_by_id: uuid.UUID | None
     created_at: datetime
+    processing_started_at: datetime | None = None
+    processing_finished_at: datetime | None = None
+    error_code: str | None = None            # fixed code of a failed import (validation code, abandoned, import_failed)
+    reimport_of_id: uuid.UUID | None = None  # the withdrawn document whose bytes this document re-imports (H)
+    stalled: bool = False                    # queued/processing for longer than the abandonment limit (process restarted)
 
 
 class DocumentDetail(DocumentOut):

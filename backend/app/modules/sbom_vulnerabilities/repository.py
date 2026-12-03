@@ -14,10 +14,10 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Select, and_, case, distinct, func, insert, literal, or_, select, text, tuple_, update
+from sqlalchemy import Select, and_, bindparam, case, distinct, func, insert, literal, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
@@ -32,6 +32,7 @@ from app.models.vulnerability import (
     VulnSyncRun as RUN,
 )
 from app.modules.sbom_vulnerabilities.evaluation import ComponentRow, nvd_record, osv_record
+from app.modules.sbom_vulnerabilities.references import is_trusted
 
 CHUNK = 500
 MAX_RELATED_FINDINGS = 50
@@ -167,7 +168,8 @@ def mark_abandoned(db: Session, project_id: uuid.UUID) -> list[uuid.UUID]:
     the queue never abandons an analysis that started recently. Returns the ids that were marked."""
     age_from = func.coalesce(A.started_at, A.requested_at)
     rows = db.execute(update(A).where(A.project_id == project_id, A.status.in_(ACTIVE_STATUSES),
-                                      age_from < func.now() - text(f"interval '{ABANDON_AFTER_MINUTES} minutes'"))
+                                      # hardening I1: a bound interval parameter, no SQL text built from values
+                                      age_from < func.now() - bindparam("abandon_after", timedelta(minutes=ABANDON_AFTER_MINUTES)))
                       .values(status="failed", failed_at=func.clock_timestamp(), error_code="abandoned", updated_at=func.now())
                       .returning(A.id)).all()
     return [row[0] for row in rows]
@@ -301,9 +303,11 @@ def records_detail(db: Session, record_ids: list[uuid.UUID]) -> list[dict[str, A
                     "severities": [{"kind": s.kind, "cvss_version": s.cvss_version, "vector": s.vector,
                                     "base_score": float(s.base_score) if s.base_score is not None else None,
                                     "base_severity": s.base_severity, "source_label": s.source_label,
-                                    "metric_type": s.metric_type} for s in sevs[r.id]],
-                    "references": [{"url": x.url, "ref_type": x.ref_type, "source_label": x.source_label, "tags": x.tags}
-                                   for x in refs[r.id]],
+                                    "metric_type": s.metric_type,
+                                    "calculated_base_score": float(s.calculated_base_score) if s.calculated_base_score is not None else None,
+                                    "calculation_code": s.calculation_code} for s in sevs[r.id]],
+                    "references": [{"url": x.url, "ref_type": x.ref_type, "source_label": x.source_label, "tags": x.tags,
+                                    "trusted": is_trusted(x.url)} for x in refs[r.id]],
                     "affected": [{"ecosystem": a.ecosystem, "package_name": a.package_name_original or a.package_name,
                                   "purl": a.purl, "cpe_criteria": a.cpe_criteria, "ranges": a.ranges,
                                   "versions": (a.versions or [])[:50], "versions_truncated": a.versions_truncated or len(a.versions or []) > 50,
@@ -350,3 +354,19 @@ def intelligence_status(db: Session) -> dict[str, Any]:
     for source, finished in runs:
         out[source]["last_import_at"] = finished
     return out
+
+
+def exploitation_for(db: Session, cve_ids: list[str]) -> dict[str, Any]:
+    """KEV entries (not removed) and EPSS scores of the given CVE ids (Phase 2 completion; imported files only)."""
+    from app.models.vulnerability import VulnEpssScore, VulnKevEntry
+    cves = sorted({c.upper() for c in cve_ids})[:50]
+    if not cves:
+        return {"kev": [], "epss": []}
+    kev = db.scalars(select(VulnKevEntry).where(VulnKevEntry.cve_id.in_(cves), VulnKevEntry.removed_at.is_(None))
+                     .order_by(VulnKevEntry.cve_id)).all()
+    epss = db.scalars(select(VulnEpssScore).where(VulnEpssScore.cve_id.in_(cves)).order_by(VulnEpssScore.cve_id)).all()
+    return {"kev": [{"cve_id": k.cve_id, "vendor_project": k.vendor_project, "product": k.product,
+                     "vulnerability_name": k.vulnerability_name, "date_added": k.date_added, "due_date": k.due_date,
+                     "known_ransomware": k.known_ransomware} for k in kev],
+            "epss": [{"cve_id": e.cve_id, "epss": float(e.epss), "percentile": float(e.percentile), "score_date": e.score_date}
+                     for e in epss]}
