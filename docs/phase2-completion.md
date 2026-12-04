@@ -112,6 +112,13 @@ module is off; `effective` is `none`, `mixed` or the single analyst status), `fi
 adds `risk` (counts per level, KEV, EPSS, calculated-only, unscored, stale decisions, linked to findings, and whether
 KEV/EPSS data exist). Every order ends with the canonical id, so paging is deterministic.
 
+`severity_score` follows "source score first": the highest source-supplied CVSS score of the vulnerability's pairs
+when any pair has one, otherwise the highest calculated score; `severity_origin` says which, and the severity band and
+`sort=severity` use the same value. (Corrected 2026-12-04: the score was the maximum over per-pair scores, so a higher
+calculated score of one pair could be shown and banded while `severity_origin` said `source`. Pair-level risk always
+used each pair's own score and is unchanged. Regression test:
+`test_vulnerability_severity_prefers_a_source_score_over_a_higher_calculated_one`.)
+
 The vulnerability and component detail add `risk` (per pair, with explanation). The vulnerability detail adds
 `exploitation` (KEV entries and EPSS scores with their dates).
 
@@ -256,9 +263,83 @@ CONFIRMED.
 * Promotion needs an asset; SBOM documents without an asset need one chosen by the analyst.
 * Executors and rate limits are per API process (see [known-limitations.md](known-limitations.md)): run ONE API
   process per deployment, or put a shared limiter in front, before scaling out.
-* The prioritised list is evaluated per request by PostgreSQL. On 5,000 pairs without planner statistics, the list
-  endpoint took 0.7-1.0 s, and 3.1 s with 5,000 VEX statements (verification report, section 22). It was not measured
-  at production scale. The SQL avoids joins between intermediate results (LATERAL index lookups, UNION ALL + GROUP BY)
-  because the planner, without statistics, otherwise chose per-row nested loops: the first version did not finish.
+* The prioritised list is evaluated per request by PostgreSQL and is sensitive to planner statistics. Controlled
+  measurements (2026-12-04, disposable database, section 13): with fresh statistics the list and the risk summary take
+  about 0.4-0.6 s for a 5,000-component project in ~100,000-row shared tables; a new project's 5,000-row import into
+  those tables does NOT trigger PostgreSQL's auto-analyse and, without statistics maintenance, the list took ~12 s
+  until statistics were refreshed. Section 13 describes the maintenance that closes this gap (off by default).
+  An earlier note attributing a ~18 s regression to PostgreSQL JIT was wrong (its two runs used different planner
+  statistics); JIT costs about 1 s only in the VEX-heavy list on analysed data. Not measured at production scale. The
+  SQL avoids joins between intermediate results (LATERAL index lookups, UNION ALL + GROUP BY) because the planner,
+  without statistics, otherwise chose per-row nested loops: the first version did not finish.
+* An unexplained ~1,400 s SBOM import was observed once on 2026-12-04 in a test harness. Four faithful reproductions
+  (fresh, vacuumed-while-empty, the exact original state, and SBOMs with 5,000 dependencies) took 5-13 s; the cause is
+  NOT established (host disk contention is a hypothesis). See [known-limitations.md](known-limitations.md), F15.
 * Name case is not folded for NuGet/RubyGems/crates.io matching.
 * Distribution packages and container images are Phase 3.
+
+## 13. Statistics maintenance (migration `d3f5b7c9e1a2`, 2026-12-04)
+
+**Problem.** PostgreSQL re-analyses a table only after 50 + 10 % of its rows changed. Every tenant writes to the same
+shared tables, so a new project's import into large tables (e.g. 5,000 rows into ~100,000) never reaches that
+threshold. The planner then treats the new analysis as nearly empty and chooses per-row lookups: in a controlled
+benchmark the project's prioritised list took ~12 s (risk summary ~11.8 s) and stayed slow until statistics were
+refreshed, after which both took ~0.4-0.6 s. The application role cannot refresh them: `ANALYZE` as `vapt360_app`
+is skipped with only a WARNING (PostgreSQL 16 allows it only for the table owner, the database owner or a superuser).
+
+**Design.** Off by default: `FEATURE_SBOM_STATISTICS_MAINTENANCE_ENABLED=false`.
+
+* After a vulnerability analysis or a VEX import has **committed**, its executor calls
+  `app/db/maintenance.refresh_after_commit` with the scope (`analysis` or `vex`) and the row counts it just wrote.
+  The call opens its own session (tenant context, so the usual `SET LOCAL ROLE vapt360_app` applies), runs one short
+  transaction and never raises: a failure is logged (type and SQLSTATE) and the committed data is untouched. It refuses
+  to run while the caller's transaction is still open. It never runs in the request path.
+* The session calls `public.sbom_refresh_planner_statistics(scope, primary_rows, secondary_rows)`, a SECURITY DEFINER
+  function owned by `vapt360_stats_maint`, with `search_path = pg_catalog, pg_temp`. Two fixed scopes map to fixed,
+  schema-qualified tables (`analysis`: `sbom_components`, `sbom_vulnerability_component_results`,
+  `sbom_component_vulnerability_matches`; `vex`: `vex_statements`, `vex_statement_components`). There is no table name,
+  schema or SQL input; unknown scopes and invalid counts raise SQLSTATE 22023.
+* For each table it applies the threshold rule; when needed it takes the table's ANALYZE lock with `LOCK ... NOWAIT`
+  and runs `ANALYZE (SKIP_LOCKED)`. A table locked by a concurrent ANALYZE/VACUUM is reported `skipped_locked`
+  (never waited for, never reported as analysed). Outcomes per table: `analysed`, `not_needed`, `skipped_locked`,
+  `denied`; the application logs them.
+* Rows written by the calling operation are passed in because PostgreSQL's per-backend table counters reach
+  `pg_stat_user_tables` with a delay (up to ~10 s); `sbom_components` (written by the earlier upload) uses those counters
+  only. Measured: refreshing only the result and match tables already restores the fast plan (0.50 s), so a lagging
+  `sbom_components` counter does not matter for prioritisation.
+
+**Threshold rule** (`public.sbom_statistics_maintenance_decision`): analyse when at least **1,000** rows changed AND
+(the table was never analysed OR the change is at least **1 %** of its rows). Below 1,000 rows PostgreSQL's own
+auto-analyse is left to act. Chosen from a sweep (maintenance off, imports into ~100,000-row shared tables, warm
+medians, stale -> analysed list): 300 rows (0.3 %) 99 -> 63 ms; 600 (0.6 %) 289 -> 68 ms; 1,200 (1.2 %) 939 -> 107 ms;
+2,500 (2.5 %) 2,922 -> 310 ms. The penalty grows about quadratically with the import's share; 1 % catches everything
+above ~0.3 s of penalty, while a 2 % rule would have missed 1-2 % imports costing up to ~2.6 s.
+
+**Least privilege.** `vapt360_stats_maint` is NOLOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOBYPASSRLS,
+NOREPLICATION, NOINHERIT and a member of no role. The migration moves the ownership of exactly the five tables above to
+it (PostgreSQL rewrites each table's ACL for the new owner, so `vapt360_app`'s grants are preserved and
+`vapt360_worker` still has none; RLS stays enabled, not forced, with the same `tenant_isolation` policy; constraints and
+indexes are unchanged). It owns nothing else: not the database, not the schema, no other table. It is needed because
+on PostgreSQL 16 only an owner may ANALYZE; the existing owner (`vapt360`) is a superuser and must not own the function.
+EXECUTE on the function: `vapt360_app` only (not PUBLIC, not `vapt360_worker`). `pg_stats` remains hidden from
+`vapt360_app` for these RLS tables, so the maintenance adds no cross-tenant visibility. Superuser migrations can still
+alter the tables. On PostgreSQL 17+ a `MAINTAIN` grant could replace the ownership transfer.
+
+**Measured with the implementation** (disposable database, ~100,000 shared rows, 5,000-component tenant import, warm
+median of 7, JIT at server default and never used):
+
+| Scenario | Prioritised list | Risk summary |
+| --- | --- | --- |
+| Maintenance disabled (stale statistics) | 12.07 s (11.28-13.04) | 11.79 s (11.26-13.64) |
+| Function called as `vapt360_app` (5.32 s, all three tables `analysed`) | 0.44 s (0.39-0.53) | 0.56 s (0.46-0.76) |
+| Flag on: the `run_analysis` hook after the commit (analysis + maintenance 13.6 s vs 9.3 s without) | 0.51 s (0.47-0.59) | 0.50 s (0.46-0.59) |
+| Two concurrent maintenance calls (each table analysed exactly once, others `skipped_locked`, no blocking) | 0.46 s (0.39-0.52) | 0.45 s (0.42-0.68) |
+| Small import, flag on (300 components: all `not_needed`) | 0.12 s | 0.10 s |
+
+**Operations.** Apply the migration only with an approved procedure (it creates a cluster-wide role and briefly takes
+an ACCESS EXCLUSIVE lock on each of the five tables while changing their owner). Note that `pytest` upgrades
+`TEST_DATABASE_URL` to head automatically (tests/conftest.py), so a developer's next test run against `vapt360_test`
+would apply this migration there. **Rollback:** set the flag to false and restart the API (settings are read at
+start-up); or `alembic downgrade b6d8f0a2c4e6`, which drops both functions and returns the five tables to the migration
+owner (verified: the schema digest returns exactly to the previous value). The role is kept on downgrade, like
+`vapt360_app`/`vapt360_worker`, because other databases of the cluster may use it; drop it manually when unused.
