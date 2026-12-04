@@ -434,6 +434,22 @@ def test_list_ranks_filters_and_reports_vex_status(db, api, people, project_a, a
     assert rows[key]["risk_level"] == "not_affected" and rows[world["keys"][NOASSET]]["risk_level"] == "critical"
 
 
+def test_vulnerability_severity_prefers_a_source_score_over_a_higher_calculated_one(db, api, people, project_a, world):
+    """Regression (2026-12-04 audit): CVE1 matched through an OSV record with only a vector (calculated 9.8) AND through
+    an NVD record with a source score (7.5). The documented rule is "source score first": the vulnerability shows 7.5
+    labelled 'source', in the 'high' band - not 9.8 labelled 'source' (the old max over per-pair scores)."""
+    nvd = _vuln(db, CVE1, CVE1, source="nvd", base=7.5, vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N")
+    db.add(_match(world["analysis"], world["keys"][LEFTPAD], nvd, match_class="probable", source="nvd"))
+    db.commit()
+    item = next(i for i in _list(api, people["viewer"], project_a)["items"] if i["canonical_id"] == CVE1)
+    assert (item["severity_origin"], float(item["severity_score"]), item["severity"]) == ("source", 7.5, "high")
+    assert [i["canonical_id"] for i in _list(api, people["viewer"], project_a, severity="critical")["items"]] == []
+    assert CVE1 in [i["canonical_id"] for i in _list(api, people["viewer"], project_a, severity="high")["items"]]
+    # pair-level risk is unchanged: the lodash pair is still assessed on its own (calculated) score
+    rows = {r["identity_key"]: r for r in prio.pair_rows(db, world["analysis"], vex=True, canonical_id=CVE1)}
+    assert (rows[world["keys"][LODASH]]["sev_origin"], float(rows[world["keys"][LODASH]]["sev_score"])) == ("calculated", 9.8)
+
+
 def test_the_list_never_shows_an_imported_statement_as_a_decision(db, api, people, project_a, world):
     p = {"project_id": str(project_a.id)}
     r = api.post(f"{V}/documents", params=p | {"file_name": "vex.json"}, content=openvex([st(LODASH, vuln=CVE1)], doc_id="https://e.x/a"),

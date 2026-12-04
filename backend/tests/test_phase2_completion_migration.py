@@ -45,7 +45,9 @@ UP, DOWN = _render(migration.upgrade), _render(migration.downgrade)
 def test_single_linear_head():
     assert (migration.revision, migration.down_revision) == ("b6d8f0a2c4e6", "a4c6e8f0b2d1")
     script = ScriptDirectory.from_config(Config(str(BACKEND_DIR / "alembic.ini")))
-    assert script.get_heads() == ["b6d8f0a2c4e6"]
+    # Statistics maintenance (d3f5b7c9e1a2, 2026-12-04) follows this revision; the history stays linear.
+    assert len(script.get_heads()) == 1
+    assert [r.revision for r in script.walk_revisions() if r.down_revision == "b6d8f0a2c4e6"] == ["d3f5b7c9e1a2"]
 
 
 def test_upgrade_creates_only_the_three_tables_and_drops_nothing_but_replaced_rules():

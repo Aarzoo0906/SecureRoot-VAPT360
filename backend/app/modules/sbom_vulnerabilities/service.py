@@ -27,6 +27,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import rate_limit
+from app.db import maintenance
 from app.models.project import Project
 from app.models.sbom_vulnerability import ACTIVE_STATUSES, SbomVulnerabilityAnalysis as A
 from app.models.user import User
@@ -168,6 +169,11 @@ def run_analysis(analysis_id: uuid.UUID, organization_id: uuid.UUID, project_id:
                                  metadata={"analysis_id": str(analysis_id), **{k: v for k, v in summary.items()
                                                                                if k.endswith("_count")}})
             db.commit()
+            # After the commit, in its own transaction; never raises (app/db/maintenance.py).
+            maintenance.refresh_after_commit(
+                "analysis", organization_id=organization_id, primary_rows=summary["component_count"],
+                secondary_rows=summary["confirmed_match_count"] + summary["probable_match_count"]
+                + summary["insufficient_match_count"], committed_session=db, session_factory=session_factory)
             return "completed"
         except Exception as exc:                # roll back every result of this run, then record the failure
             db.rollback()

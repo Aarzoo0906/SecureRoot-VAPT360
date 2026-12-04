@@ -35,6 +35,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import rate_limit
+from app.db import maintenance
 from app.models.project import Project
 from app.models.sbom_vex import (
     VexDecision, VexDecisionEvent, VexDocument, VexStatement, VexStatementComponent,
@@ -310,6 +311,10 @@ def run_import(doc_id: uuid.UUID, organization_id: uuid.UUID, project_id: uuid.U
             db.refresh(doc)
             _store_parsed(db, None, project, doc, parsed)
             db.commit()
+            # After the commit, in its own transaction; never raises (app/db/maintenance.py).
+            maintenance.refresh_after_commit(
+                "vex", organization_id=organization_id, primary_rows=len(parsed.statements),
+                secondary_rows=len(parsed.statements), committed_session=db, session_factory=session_factory)
             return "completed"
         except Exception as exc:               # noqa: BLE001 - roll back this run, then record the failure
             log.warning("VEX import %s failed: %s", doc_id, type(exc).__name__)

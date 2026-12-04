@@ -125,6 +125,11 @@ class Settings(BaseSettings):
     # Phase 2B VEX documents, reconciliation and analyst decisions (2026-12-02). Effective only together with
     # FEATURE_SBOM_ENABLED and FEATURE_SBOM_VULNERABILITIES_ENABLED; needs migration a4c6e8f0b2d1. Keep false.
     feature_sbom_vex_enabled: bool = False
+    # FEATURE_SBOM_STATISTICS_MAINTENANCE_ENABLED (2026-12-04): after a committed vulnerability analysis or VEX
+    # import, refresh PostgreSQL planner statistics of the large shared SBOM/VEX tables when the threshold rule says
+    # so (app/db/maintenance.py; separate short transaction, never fails the import). Needs migration d3f5b7c9e1a2
+    # (restricted SECURITY DEFINER function owned by the NOLOGIN, non-superuser role vapt360_stats_maint). Keep false.
+    feature_sbom_statistics_maintenance_enabled: bool = False
     # SBOM upload cap (bytes): 20 MiB by default, never more than 50 MiB. The
     # body is streamed against this cap; it is also the parser's document limit.
     sbom_upload_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)

@@ -13,7 +13,8 @@ and then aggregates per vulnerability (the riskiest pair represents it). Filteri
 all happen in PostgreSQL; the API never loads the project's pairs into memory. Every user value is a bound
 parameter; the SQL text only varies by fixed, internal fragments.
 
-tests/test_sbom_risk_database.py proves the SQL ranking agrees with risk.assess() pair by pair.
+tests/test_phase2_completion_database.py (test_sql_risk_agrees_with_the_python_model_pair_by_pair) proves the SQL ranking
+agrees with risk.assess() pair by pair.
 """
 from __future__ import annotations
 
@@ -206,7 +207,10 @@ _GROUP_SQL = """
          count(*) FILTER (WHERE match_rank = 0) AS confirmed, count(*) FILTER (WHERE match_rank = 1) AS probable,
          count(*) FILTER (WHERE match_rank = 2) AS insufficient,
          bool_or(has_osv) AS has_osv, bool_or(has_nvd) AS has_nvd,
-         max(src) AS max_score, max(calc) AS max_calculated, max(sev_score) AS severity_score,
+         -- Source first (module docstring): the highest SOURCE score whenever any pair has one, else the highest
+         -- calculated score. max(sev_score) let a higher calculated score of another pair win while the origin still
+         -- said 'source' (2026-12-04 audit finding; regression test in test_phase2_completion_database.py).
+         max(src) AS max_score, max(calc) AS max_calculated, coalesce(max(src), max(calc)) AS severity_score,
          CASE WHEN max(src) IS NOT NULL THEN 'source' WHEN max(calc) IS NOT NULL THEN 'calculated' END AS severity_origin,
          bool_or(kev) AS kev, max(epss) AS epss, max(summary) AS summary,
          max(crit_rank) AS crit_rank, bool_or(crit_unknown) AS crit_unknown,
