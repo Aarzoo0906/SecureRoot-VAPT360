@@ -123,12 +123,13 @@ The full index is [docs/README.md](docs/README.md).
 | SBOM vulnerability intelligence (optional module) | [docs/vulnerability-intelligence.md](docs/vulnerability-intelligence.md) |
 | VEX and analyst review (optional module) | [docs/vex.md](docs/vex.md) |
 | Prioritisation, contextual risk, Finding Management integration | [docs/phase2-completion.md](docs/phase2-completion.md) |
+| Container image scanning (optional module, Phase 3) | [docs/phase3-container-scanning.md](docs/phase3-container-scanning.md) |
 | Phase 1 report | [docs/phase1-completion-report.md](docs/phase1-completion-report.md) |
 | Backend reference | [backend/README.md](backend/README.md) |
 
 ## Optional modules (off by default)
 
-Three feature modules extend the platform. Each is disabled unless its flag is set to `true`, and a disabled module
+Four feature modules extend the platform. Each is disabled unless its flag is set to `true`, and a disabled module
 adds no route, no navigation entry and nothing to the OpenAPI document.
 
 | Module | Flag | Needs |
@@ -136,6 +137,7 @@ adds no route, no navigation entry and nothing to the OpenAPI document.
 | SBOM Management (SPDX / CycloneDX ingestion, component inventory) | `FEATURE_SBOM_ENABLED` | migration `a7c9e2f4b6d8` |
 | SBOM vulnerability intelligence (OSV/NVD/KEV/EPSS, analysis, contextual risk, promotion to findings) | `FEATURE_SBOM_VULNERABILITIES_ENABLED` | SBOM; migrations up to `b6d8f0a2c4e6` |
 | VEX and analyst review (CycloneDX VEX, OpenVEX) | `FEATURE_SBOM_VEX_ENABLED` | both above |
+| Container image scanning (registries, digest-verified pulls, Syft image SBOMs, Debian/Ubuntu/Alpine/Rocky/Alma package matching) | `FEATURE_CONTAINER_SCANNING_ENABLED` | SBOM and SBOM vulnerabilities; migration `e5a7c9b1d3f4`; operator worker configuration |
 
 None of their migrations is applied to an existing database without a separate decision; see each module's document.
 
