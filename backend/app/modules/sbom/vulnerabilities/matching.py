@@ -151,6 +151,11 @@ def identify_component(component: ComponentInput) -> Identification:
             ident.reasons.append(Reason.INVALID_CPE)
 
     purl_version = ident.purl.version if ident.purl else None
+    if ident.purl is not None and ident.purl.type == "rpm" and purl_version and ":" not in purl_version:
+        # Phase 3: an RPM purl carries the epoch as a qualifier; the comparator needs "epoch:version-release".
+        epoch = (ident.purl.qualifier("epoch") or "").strip()
+        if epoch.isdigit() and epoch != "0":
+            purl_version = f"{epoch}:{purl_version}"
     field_version = _clean(component.version)
     if purl_version and field_version and not _same_version(ident.package, purl_version, field_version):
         ident.version_conflict = True
@@ -208,8 +213,9 @@ def match_osv(ident: Identification, record: OsvRecord) -> MatchResult | None:
     pkg = ident.package
     if record.withdrawn or pkg is None:
         return None
+    names = {pkg.name, *pkg.alt_names}           # Phase 3: distribution advisories name the source package
     entries = [a for a in record.affected
-               if a.ecosystem == pkg.ecosystem and normalise_name(a.ecosystem, a.name) == pkg.name]
+               if a.ecosystem == pkg.ecosystem and normalise_name(a.ecosystem, a.name) in names]
     if not entries:
         return None
     canonical = _canonical(record.id, record.aliases)

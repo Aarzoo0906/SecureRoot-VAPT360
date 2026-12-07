@@ -43,7 +43,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db import rls
 from app.models.asset import Asset
-from app.models.enums import ScanStatus
+from app.models.enums import AssetType, ScanStatus
 from app.models.scan_job import ScanJob
 from app.scanners.registry import AdapterRegistry, UnknownAdapter, registry as default_registry
 from app.scanners.schemas import AdapterResult, ExecutionStatus, ScanTarget
@@ -482,6 +482,21 @@ class ScanWorker:
                        job_outcome="adapter_unavailable", reason="adapter_unavailable")
             return None, None
 
+        registry_attributes: dict[str, str] = {}
+        if asset.asset_type is AssetType.CONTAINER_IMAGE:
+            # Phase 3: the organisation must have registered (and kept enabled) the image's registry; the adapter
+            # additionally requires the operator allowlist. Only the auth MODE and the credential reference NAME are
+            # passed on; the credential itself is read from the operator's secret file by the adapter.
+            from app.services import container_registry_lookup
+            registry_record = container_registry_lookup.registry_for_asset(db, asset)
+            if registry_record is None:
+                self._fail(db, job, "authorization.revalidation",
+                           "the image's registry is not registered and enabled for this organisation", "denied",
+                           job_outcome="scope_rejected", reason="registry_not_allowed")
+                return None, None
+            registry_attributes = {"registry_auth": registry_record.auth_mode,
+                                   "registry_auth_ref": registry_record.credential_ref or ""}
+
         audit_service.record(
             db, "authorization.revalidated", outcome="success",
             detail=f"authorization {decision.authorization_reference} approval v{decision.approval_version} still valid",
@@ -493,6 +508,7 @@ class ScanWorker:
         if job.artifact_id is not None:
             # Day 2 mobile: the job's own uploaded binary, never chosen by the adapter.
             attributes["artifact_id"] = str(job.artifact_id)
+        attributes.update(registry_attributes)
         if pinned_addresses:
             # Day 2: the addresses validated against the exclusions above; the
             # Nmap adapter scans exactly these instead of resolving again.
@@ -567,6 +583,11 @@ class ScanWorker:
             # failure rolls back findings, occurrences and status together.
             try:
                 stats = finding_service.ingest_result(db, job, result)
+                if result.container_image is not None:
+                    # Phase 3: the image SBOM and its verified digests, in the same transaction as the completion.
+                    from app.services import container_result_service
+                    image_meta = container_result_service.record(db, job, result, worker_id=self.worker_id)
+                    meta.update(image_meta)
             except Exception as exc:
                 log.exception("finding ingestion failed for job %s", job_id)
                 keeper.stop()   # we are about to fail the job ourselves; no "renewal refused" noise

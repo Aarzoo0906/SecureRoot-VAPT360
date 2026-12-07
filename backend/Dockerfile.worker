@@ -11,6 +11,11 @@
 #     release's checksums file. No template download: only the vetted files in
 #     scanner-templates/nuclei are copied in, verified against their manifest
 #     and made read-only. See backend/README.md "Nuclei".
+#   * syft (Anchore, Apache-2.0) for the Phase 3 syft-image adapter: one pinned
+#     release archive verified against the SHA-256 in the release's checksums
+#     file; only the `syft` binary is extracted. It reads an already pulled and
+#     digest-verified OCI layout offline (no registry access, no credentials).
+#     See docs/phase3-container-scanning.md.
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -33,6 +38,17 @@ RUN python -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1
     && install -o root -g root -m 0755 /tmp/nuclei-unpacked/nuclei /usr/local/bin/nuclei \
     && rm -rf /tmp/nuclei.zip /tmp/nuclei-unpacked
 
+# Pinned Syft release (Phase 3). The adapter refuses any other version at run time.
+ARG SYFT_VERSION=1.57.2
+ARG SYFT_SHA256=ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+RUN python -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], '/tmp/syft.tar.gz')" \
+        "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" \
+    && echo "${SYFT_SHA256}  /tmp/syft.tar.gz" | sha256sum -c - \
+    && mkdir /tmp/syft-unpacked \
+    && tar -xzf /tmp/syft.tar.gz -C /tmp/syft-unpacked --no-same-owner syft \
+    && install -o root -g root -m 0755 /tmp/syft-unpacked/syft /usr/local/bin/syft \
+    && rm -rf /tmp/syft.tar.gz /tmp/syft-unpacked
+
 # Vetted templates only (nuclei-templates v10.5.1). Verified, then read-only.
 COPY scanner-templates/nuclei /opt/nuclei-templates
 RUN cd /opt/nuclei-templates \
@@ -43,6 +59,9 @@ RUN cd /opt/nuclei-templates \
 
 # Non-root user with no shell and no home writable outside /tmp.
 RUN groupadd --system vapt && useradd --system --gid vapt --no-create-home --shell /usr/sbin/nologin vapt
+# Phase 3: mount point of the worker's scratch volume (image pulls and Syft's temporary files; every job removes its
+# own directory). Owned by the worker user so a new named volume inherits it; nothing else is writable.
+RUN mkdir -p /scratch && chown vapt:vapt /scratch && chmod 0700 /scratch
 
 WORKDIR /srv/vapt360
 COPY requirements.txt ./

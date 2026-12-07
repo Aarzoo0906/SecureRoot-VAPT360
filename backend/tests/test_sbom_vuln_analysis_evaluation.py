@@ -117,7 +117,8 @@ def test_withdrawn_records_never_match():
 
 def test_unidentifiable_components_still_get_a_result_row():
     for r, reason in ((row(version="1.0"), "no_package_identifier"), (row("not a purl"), "invalid_purl"),
-                      (row("pkg:deb/debian/curl@7.88.1-10"), "unsupported_ecosystem")):
+                      (row("pkg:deb/debian/curl@7.88.1-10"), "distribution_release_unknown"),
+                      (row("pkg:generic/curl@7.88.1"), "unsupported_ecosystem")):
         out = run(r)
         assert out.result["identification_status"] == "unidentified" and out.result["reason_code"] == reason
         assert out.result["identifier_kind"] == "none" and out.matches == []

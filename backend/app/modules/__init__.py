@@ -123,11 +123,13 @@ def build_default_registry() -> ModuleRegistry:
     from app.modules.sbom.module import MODULE as SBOM
     from app.modules.sbom_vulnerabilities.module import MODULE as SBOM_VULNERABILITIES
     from app.modules.sbom_vex.module import MODULE as SBOM_VEX
+    from app.modules.container.module import MODULE as CONTAINER
 
     reg = ModuleRegistry()
     reg.register(SBOM)
     reg.register(SBOM_VULNERABILITIES)   # Phase 2A (2026-12-01); enabled only together with SBOM
     reg.register(SBOM_VEX)               # Phase 2B (2026-12-02); enabled only together with SBOM and vulnerabilities
+    reg.register(CONTAINER)              # Phase 3 (2026-12-04); enabled only together with SBOM and vulnerabilities
     return reg
 
 

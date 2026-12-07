@@ -183,6 +183,15 @@ def validate_target_and_attributes(
         )
         _optional_pattern(attributes, "version", _VERSION, "attributes.version contains invalid characters")
         return _mobile_id(target), attributes
+    if asset_type is AssetType.CONTAINER_IMAGE:
+        # Phase 3: a canonical registry reference; never a URL, a path or a command.
+        from app.modules.container.reference import InvalidReference, parse_reference
+        if attributes:
+            raise ValueError("container_image assets take no attributes (the platform is chosen by the scan profile)")
+        try:
+            return parse_reference(target).canonical, attributes
+        except InvalidReference as exc:
+            raise ValueError(f"invalid container image reference: {exc}") from None
     raise ValueError(
         f"asset_type '{asset_type.value}' cannot be registered; allowed: "
         + ", ".join(sorted(t.value for t in REGISTRABLE_ASSET_TYPES))

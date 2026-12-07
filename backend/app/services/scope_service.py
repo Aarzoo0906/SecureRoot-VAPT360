@@ -57,6 +57,7 @@ MODULE_ASSET_TYPES: dict[ScanModule, frozenset[AssetType]] = {
     ),
     # Public/private cloud removed 2026-11-23: no asset type is assessable
     # under those (deprecated) modules.
+    ScanModule.CONTAINER: frozenset({AssetType.CONTAINER_IMAGE}),          # Phase 3
     ScanModule.PUBLIC_CLOUD: frozenset(),
     ScanModule.PRIVATE_CLOUD: frozenset(),
 }

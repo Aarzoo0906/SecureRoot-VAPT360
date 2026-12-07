@@ -174,8 +174,14 @@ ranked AS (SELECT l.*, {_LEVEL_ORDER_SQL} AS level_order FROM leveled l)
 
 
 def _match_where(params: dict[str, Any], *, q: str | None, match_class: str | None, ecosystem: str | None,
-                 source: str | None, canonical_id: str | None = None, identity_key: str | None = None) -> str:
+                 source: str | None, canonical_id: str | None = None, identity_key: str | None = None,
+                 document_id: uuid.UUID | None = None) -> str:
     where: list[str] = []
+    if document_id:
+        # Phase 3: only components of one SBOM document (one container image), within this project.
+        where.append("AND mm.identity_key IN (SELECT c.identity_key FROM sbom_components c WHERE c.project_id = :p "
+                     "AND c.sbom_document_id = CAST(:f_doc AS uuid))")
+        params["f_doc"] = str(document_id)
     if match_class:
         where.append("AND mm.match_class = :f_match"); params["f_match"] = match_class
     if source:
@@ -293,10 +299,11 @@ def _with_sources(row: dict[str, Any]) -> dict[str, Any]:
 def list_vulnerabilities(db: Session, analysis, *, vex: bool, q: str | None = None, match_class: str | None = None,
                          ecosystem: str | None = None, source: str | None = None, severity: str | None = None,
                          risk_level: str | None = None, exploited: str | None = None, vex_state: str | None = None,
-                         sort: str = "risk", limit: int = 50, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
+                         sort: str = "risk", limit: int = 50, offset: int = 0,
+                         document_id: uuid.UUID | None = None) -> tuple[list[dict[str, Any]], int]:
     params = _params(analysis.project_id, analysis, vex)
     sql = _pairs_sql(vex=vex, match_where=_match_where(params, q=q, match_class=match_class, ecosystem=ecosystem,
-                                                       source=source)) + _GROUP_SQL
+                                                       source=source, document_id=document_id)) + _GROUP_SQL
     where = _vuln_where(params, severity=severity, risk_level=risk_level, exploited=exploited, vex_state=vex_state)
     params.update(lim=limit, off=offset)
     order = f"{_ORDER[sort]}, canonical_id"
@@ -312,10 +319,13 @@ def list_vulnerabilities(db: Session, analysis, *, vex: bool, q: str | None = No
     return [], 0
 
 
-def risk_summary(db: Session, analysis, *, vex: bool) -> dict[str, Any]:
-    """Project-wide counts per risk level and exploitation, one statement (grouped is materialised once)."""
+def risk_summary(db: Session, analysis, *, vex: bool, document_id: uuid.UUID | None = None) -> dict[str, Any]:
+    """Project-wide (or, Phase 3, one document's) counts per risk level and exploitation, one statement (grouped is
+    materialised once)."""
     params = _params(analysis.project_id, analysis, vex)
-    sql = _pairs_sql(vex=vex, match_where="") + _GROUP_SQL
+    match_where = (_match_where(params, q=None, match_class=None, ecosystem=None, source=None, document_id=document_id)
+                   if document_id else "")
+    sql = _pairs_sql(vex=vex, match_where=match_where) + _GROUP_SQL
     row = db.execute(text(sql + """
         SELECT (SELECT coalesce(json_object_agg(risk_level, n), '{}') FROM (
                   SELECT risk_level, count(*) AS n FROM grouped GROUP BY risk_level) x) AS by_level,

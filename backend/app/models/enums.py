@@ -64,6 +64,9 @@ class AssetType(str, enum.Enum):
     NETWORK_RANGE = "network_range"    # CIDR
     API = "api"                        # API
     MOBILE_APPLICATION = "mobile_application"  # MOBILE
+    # Phase 3 (2026-12-04): a container image named by its registry reference (target = canonical reference,
+    # e.g. "ghcr.io/org/app:1.2" or "...@sha256:<digest>"). Registrable only while container scanning is enabled.
+    CONTAINER_IMAGE = "container_image"
     CLOUD_ACCOUNT = "cloud_account"    # DEPRECATED 2026-11-23 (cloud removed); historical rows only
     # Reserved for later modules; not creatable via the API yet:
     WEB_APPLICATION = "web_application"
@@ -81,6 +84,7 @@ REGISTRABLE_ASSET_TYPES: frozenset[AssetType] = frozenset(
         AssetType.API,
         AssetType.MOBILE_APPLICATION,
         AssetType.WEB_APPLICATION,
+        AssetType.CONTAINER_IMAGE,   # Phase 3; refused by the asset service while the feature flag is off
     }
 )
 
@@ -116,10 +120,23 @@ class ScanModule(str, enum.Enum):
     # into Finding Management. Never selectable, never in a scan profile, never queued or claimed by a worker
     # (created COMPLETED with profile_id NULL, exactly like report imports).
     SBOM = "sbom"
+    # Phase 3 (2026-12-04): container image scanning. A job pulls the image (digest-verified), generates its SBOM
+    # in the isolated worker and hands it to SBOM import and vulnerability analysis; it creates no findings itself.
+    CONTAINER = "container"
 
 
-# The four assessment categories the product offers.
+# The four assessment categories the product always offers.
 ACTIVE_SCAN_MODULES: tuple[ScanModule, ...] = (ScanModule.WEB, ScanModule.API, ScanModule.MOBILE, ScanModule.NETWORK)
+
+
+def active_scan_modules() -> tuple[ScanModule, ...]:
+    """ACTIVE_SCAN_MODULES plus Phase 3 container scanning while it is enabled (FEATURE_CONTAINER_SCANNING_ENABLED with
+    SBOM and SBOM vulnerabilities). With the flag off, nothing that lists modules changes."""
+    from app.core.config import get_settings
+    s = get_settings()
+    if s.feature_sbom_enabled and s.feature_sbom_vulnerabilities_enabled and s.feature_container_scanning_enabled:
+        return ACTIVE_SCAN_MODULES + (ScanModule.CONTAINER,)
+    return ACTIVE_SCAN_MODULES
 
 
 class ScanStatus(str, enum.Enum):

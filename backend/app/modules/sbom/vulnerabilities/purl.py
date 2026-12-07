@@ -20,9 +20,21 @@ ecosystem itself defines; nothing is guessed:
           miss a match whose casing differs (a false negative, never a false positive).
 
 Other known types map to their OSV ecosystem for explicit-version-list
-lookups only (never CONFIRMED). Distribution types (deb, rpm, apk) need a
-distribution release to choose an OSV ecosystem and are not supported
-(a Phase 3 prerequisite: container images consist mostly of such packages).
+lookups only (never CONFIRMED).
+
+Distribution types (Phase 3, container images): the OSV ecosystem is the distribution AND its release, taken from
+the purl's `distro` qualifier; without a recognisable release no identity is formed (reason
+`distribution_release_unknown`), so such a package can never be matched against the wrong release.
+
+  deb  namespace debian -> "Debian:<major>"       (distro=debian-12 / debian-12.4)
+       namespace ubuntu -> "Ubuntu:<YY.MM>[:LTS]" (distro=ubuntu-22.04; even-year .04 releases are LTS)
+  apk  namespace alpine -> "Alpine:v<major>.<minor>" (distro=alpine-3.19.1)
+  rpm  namespace rocky -> "Rocky Linux:<major>", almalinux -> "AlmaLinux:<major>" (distro=rocky-9.3)
+  Other distributions (Red Hat, Fedora, SUSE, Wolfi, ...) -> `unsupported_distribution`.
+
+Distribution advisories name SOURCE packages (Debian source, Alpine origin, RPM source RPM); the binary name stays the
+primary identity and the source name from the `upstream` qualifier is an alternative name (`alt_names`).
+The RPM `epoch` qualifier is applied to the version by the matcher (matching.identify_component).
 """
 from __future__ import annotations
 
@@ -61,6 +73,7 @@ class PackageIdentity:
     name: str
     comparable: bool                     # the ecosystem has a version comparator
     original_name: str
+    alt_names: tuple[str, ...] = ()      # Phase 3: distribution source package names (purl `upstream`)
 
 
 def _decode(segment: str, what: str) -> str:
@@ -147,7 +160,10 @@ COMPARABLE_TYPES = {"npm": "npm", "pypi": "PyPI", "maven": "Maven", "golang": "G
 # Comparable since the Phase 2 completion (workstream G); identity rule unchanged ("/".join(namespace, name)).
 COMPARABLE_NAMED_TYPES = {"cargo": "crates.io", "gem": "RubyGems", "nuget": "NuGet", "composer": "Packagist"}
 LIST_ONLY_TYPES = {"hex": "Hex", "pub": "Pub", "hackage": "Hackage", "cran": "CRAN", "swift": "SwiftURL"}
-UNSUPPORTED_DISTRIBUTION_TYPES = frozenset({"deb", "rpm", "apk", "alpm", "qpkg", "oci", "docker"})
+UNSUPPORTED_DISTRIBUTION_TYPES = frozenset({"alpm", "qpkg", "oci", "docker"})
+DISTRIBUTION_TYPES = frozenset({"deb", "rpm", "apk"})            # Phase 3
+_DISTRO = re.compile(r"^(?P<id>[a-z][a-z0-9_]*)-(?P<release>[0-9]+(?:\.[0-9]+)*)$")
+_PACKAGE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+._~-]{0,199}$")
 
 
 class IdentityError(ValueError):
@@ -195,4 +211,57 @@ def package_identity(purl: PackageURL) -> PackageIdentity:
     if t in LIST_ONLY_TYPES:
         name = "/".join((*purl.namespace, purl.name))
         return PackageIdentity(LIST_ONLY_TYPES[t], name, False, name)
+    if t in DISTRIBUTION_TYPES:
+        return distribution_identity(purl)
     raise IdentityError("unsupported_ecosystem", f"purl type {t!r} is not supported for vulnerability matching")
+
+
+def distribution_ecosystem(purl: PackageURL) -> str:
+    """The release-qualified OSV ecosystem of a deb/rpm/apk purl (raises IdentityError)."""
+    namespace = purl.namespace[0].lower() if len(purl.namespace) == 1 else None
+    supported = {("deb", "debian"), ("deb", "ubuntu"), ("apk", "alpine"), ("rpm", "rocky"), ("rpm", "almalinux")}
+    if (purl.type, namespace) not in supported:
+        raise IdentityError("unsupported_distribution",
+                            f"{purl.type} packages of {namespace or 'an unnamed distribution'} are not supported")
+    m = _DISTRO.match((purl.qualifier("distro") or "").lower())
+    if not m or m.group("id") != namespace:
+        raise IdentityError("distribution_release_unknown", "the purl has no recognisable distro=<name>-<release> qualifier")
+    parts = m.group("release").split(".")
+    if namespace == "debian":
+        return f"Debian:{parts[0]}"
+    if namespace == "ubuntu":
+        if len(parts) < 2:
+            raise IdentityError("distribution_release_unknown", "an Ubuntu release needs YY.MM")
+        release = f"{parts[0]}.{parts[1].zfill(2)}"
+        lts = parts[1] == "04" and parts[0].isdigit() and int(parts[0]) % 2 == 0
+        return f"Ubuntu:{release}:LTS" if lts else f"Ubuntu:{release}"
+    if namespace == "alpine":
+        if len(parts) < 2:
+            raise IdentityError("distribution_release_unknown", "an Alpine release needs major.minor")
+        return f"Alpine:v{parts[0]}.{parts[1]}"
+    return f"{'Rocky Linux' if namespace == 'rocky' else 'AlmaLinux'}:{parts[0]}"
+
+
+def _source_name(purl: PackageURL) -> str | None:
+    """The source package named by the `upstream` qualifier, or None."""
+    upstream = (purl.qualifier("upstream") or "").strip()
+    if not upstream:
+        return None
+    if purl.type == "rpm":                       # "openssl-3.0.7-25.el9_3.src.rpm" -> "openssl"
+        base = upstream[:-len(".src.rpm")] if upstream.endswith(".src.rpm") else upstream
+        pieces = base.rsplit("-", 2)
+        name = pieces[0] if len(pieces) == 3 else None
+    else:                                        # deb "openssl" or "openssl@3.0.11-1"; apk origin "openssl"
+        name = upstream.split("@", 1)[0]
+    return name if name and _PACKAGE_NAME.match(name) else None
+
+
+def distribution_identity(purl: PackageURL) -> PackageIdentity:
+    if len(purl.namespace) != 1:
+        raise IdentityError("invalid_purl", f"{purl.type} purls need exactly one namespace (the distribution)")
+    ecosystem = distribution_ecosystem(purl)
+    if not _PACKAGE_NAME.match(purl.name):
+        raise IdentityError("invalid_purl", "invalid distribution package name")
+    source = _source_name(purl)
+    alt = (source,) if source and source != purl.name else ()
+    return PackageIdentity(ecosystem, purl.name, True, purl.name, alt)

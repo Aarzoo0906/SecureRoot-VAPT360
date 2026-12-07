@@ -12,7 +12,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.enums import ACTIVE_SCAN_MODULES, AssetType, ScanModule
+from app.models.enums import AssetType, ScanModule, active_scan_modules
 from app.models.scan_profile import ScanProfile
 from app.scanners.base import AdapterCapabilities
 from app.scanners.errors import AdapterError
@@ -52,7 +52,7 @@ def list_profiles(
 ) -> list[ScanProfile]:
     # Only the four active categories are offered; rows of retired modules
     # (public/private cloud) are never listed, even if one were re-inserted.
-    stmt = (select(ScanProfile).where(ScanProfile.module.in_(ACTIVE_SCAN_MODULES))
+    stmt = (select(ScanProfile).where(ScanProfile.module.in_(active_scan_modules()))
             .order_by(ScanProfile.module, ScanProfile.key))
     if module is not None:
         stmt = stmt.where(ScanProfile.module == module)

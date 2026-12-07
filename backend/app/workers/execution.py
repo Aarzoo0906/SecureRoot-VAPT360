@@ -189,6 +189,9 @@ def validate_arguments(args: list[str]) -> list[str]:
 # (AWS_SECRET_ACCESS_KEY, tokens, passwords, ...) is refused.
 EXTRA_ENV_ALLOWLIST = frozenset({
     "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
+    # Phase 3 (Syft): non-secret switches only. No registry credential variable is ever allowed: Syft scans an
+    # already verified local OCI layout and never talks to a registry.
+    "SYFT_CHECK_FOR_APP_UPDATE", "SYFT_PARALLELISM", "GOMEMLIMIT",
 })
 # Backslash is allowed for Windows development paths; no shell ever sees these values.
 _ENV_VALUE = re.compile(r"^[A-Za-z0-9_./\\:@,=+-]{1,512}$")
@@ -233,13 +236,15 @@ class ProcessRunner:
         self.limits = limits or ExecutionLimits()
 
     def run(self, executable: str, args: list[str], *, limits: ExecutionLimits | None = None,
-            extra_env: dict[str, str] | None = None) -> ProcessResult:
+            extra_env: dict[str, str] | None = None, workdir_parent: str | None = None) -> ProcessResult:
         limits = limits or self.limits
         path = self.allowlist.resolve(executable)
         argv = [str(path), *validate_arguments(args)]
         additions = validate_extra_env(extra_env)
 
-        workdir = tempfile.mkdtemp(prefix="vapt360-exec-")
+        # `workdir_parent` (Phase 3): a server-configured scratch volume for tools that need more temporary space
+        # than the worker's small /tmp; never a path from a request. The directory is still private and removed.
+        workdir = tempfile.mkdtemp(prefix="vapt360-exec-", dir=workdir_parent)
         env = {
             "PATH": os.environ.get("PATH", ""),
             "LANG": "C.UTF-8",

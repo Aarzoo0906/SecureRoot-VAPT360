@@ -130,6 +130,33 @@ class Settings(BaseSettings):
     # so (app/db/maintenance.py; separate short transaction, never fails the import). Needs migration d3f5b7c9e1a2
     # (restricted SECURITY DEFINER function owned by the NOLOGIN, non-superuser role vapt360_stats_maint). Keep false.
     feature_sbom_statistics_maintenance_enabled: bool = False
+    # FEATURE_CONTAINER_SCANNING_ENABLED (Phase 3, 2026-12-04): container image scanning (image assets, registry
+    # records, image SBOM import into the Phase 1/2 pipeline). Effective only together with FEATURE_SBOM_ENABLED and
+    # FEATURE_SBOM_VULNERABILITIES_ENABLED; needs migration e5a7c9b1d3f4. The scan profile it uses is seeded
+    # DISABLED. Keep false.
+    feature_container_scanning_enabled: bool = False
+    # --- Container image pulls (Phase 3; worker side, operator-only) ---------------------------------------
+    # Registry names an organisation may register and the worker may pull from, e.g. "docker.io,ghcr.io".
+    # Empty (default): no registry is allowed, so no image can be pulled (fail closed).
+    container_registry_allowlist: str = ""
+    # Additional hosts a registry may send the worker to: its token service (Docker Hub: auth.docker.io) and
+    # blob CDNs (Docker Hub: production.cloudfront.docker.com, verified live 2026-12-07; GHCR: pkg-containers.githubusercontent.com).
+    # Credentials are never sent to a CDN host. Empty by default.
+    container_registry_auxiliary_hosts: str = ""
+    # Directory of operator-mounted registry credential files (<ref>.json) in the worker only; see
+    # app/modules/container/credentials.py. Unset: only anonymous registries work.
+    container_registry_secrets_dir: str | None = None
+    # Scratch directory for one pull + scan (removed after every job). Must be outside the image's read-only
+    # file system: the worker compose service mounts a dedicated volume here.
+    container_scan_work_dir: str = "/scratch"
+    container_scan_max_layers: int = Field(default=128, ge=1, le=512)
+    container_scan_max_compressed_bytes: int = Field(default=512 * 1024 * 1024, ge=1024 * 1024, le=8 * 1024 ** 3)
+    container_scan_max_uncompressed_bytes: int = Field(default=2 * 1024 ** 3, ge=1024 * 1024, le=16 * 1024 ** 3)
+    # Hard ceiling for the pull and for the scanner run (each), whatever the profile says.
+    container_scan_pull_timeout_seconds: int = Field(default=900, ge=30, le=3600)
+    container_scan_scanner_timeout_seconds: int = Field(default=900, ge=30, le=3600)
+    # The SBOM the scanner may produce (also stored for import; never above the SBOM upload cap).
+    container_scan_max_sbom_bytes: int = Field(default=20 * 1024 * 1024, ge=1024 * 1024, le=50 * 1024 * 1024)
     # SBOM upload cap (bytes): 20 MiB by default, never more than 50 MiB. The
     # body is streamed against this cap; it is also the parser's document limit.
     sbom_upload_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)

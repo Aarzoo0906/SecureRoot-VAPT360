@@ -112,10 +112,13 @@ def test_workstream_g_ecosystems_are_comparable_with_unchanged_names(purl, ecosy
     assert (ident.ecosystem, ident.name, ident.comparable) == (ecosystem, name, True)
 
 
-@pytest.mark.parametrize("purl", ["pkg:deb/debian/openssl@3.0.11-1~deb12u2?distro=debian-12",
-                                  "pkg:rpm/fedora/curl@7.50.3-1.fc25", "pkg:apk/alpine/musl@1.2.4-r2",
-                                  "pkg:generic/openssl@3.0.0", "pkg:github/package-url/purl-spec@244fd47e"])
-def test_distribution_and_unknown_types_are_unsupported(purl):
+@pytest.mark.parametrize("purl,code", [
+    # Phase 3: deb/rpm/apk are identified only for a supported distribution with a release (test_container_distro_matching)
+    ("pkg:rpm/fedora/curl@7.50.3-1.fc25", "unsupported_distribution"),
+    ("pkg:deb/debian/openssl@3.0.11-1~deb12u2", "distribution_release_unknown"),
+    ("pkg:apk/alpine/musl@1.2.4-r2", "distribution_release_unknown"),
+    ("pkg:generic/openssl@3.0.0", "unsupported_ecosystem"), ("pkg:github/package-url/purl-spec@244fd47e", "unsupported_ecosystem")])
+def test_distribution_and_unknown_types_are_unsupported(purl, code):
     with pytest.raises(IdentityError) as exc:
         package_identity(parse_purl(purl))
-    assert exc.value.code == "unsupported_ecosystem"
+    assert exc.value.code == code

@@ -69,8 +69,11 @@ def _stylesheet() -> Markup:
     return Markup((TEMPLATE_DIR / "report.css").read_text(encoding="utf-8"))
 
 
-def render_html(context: dict[str, Any]) -> str:
-    return _env().get_template("report.html.j2").render(**context, stylesheet=_stylesheet())
+def render_html(context: dict[str, Any], template: str = "report.html.j2") -> str:
+    """`template` is one of this package's own files (Phase 3 adds image_report.html.j2); never a caller value."""
+    if template not in ("report.html.j2", "image_report.html.j2"):
+        raise ValueError("unknown report template")
+    return _env().get_template(template).render(**context, stylesheet=_stylesheet())
 
 
 def _weasyprint():

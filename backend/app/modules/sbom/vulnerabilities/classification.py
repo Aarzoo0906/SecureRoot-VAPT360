@@ -40,6 +40,8 @@ class Reason(str, enum.Enum):
     INVALID_PURL = "invalid_purl"
     INVALID_CPE = "invalid_cpe"
     UNSUPPORTED_ECOSYSTEM = "unsupported_ecosystem"
+    UNSUPPORTED_DISTRIBUTION = "unsupported_distribution"         # Phase 3: deb/rpm/apk of an unsupported distro
+    DISTRIBUTION_RELEASE_UNKNOWN = "distribution_release_unknown" # Phase 3: no usable distro=<name>-<release>
     CPE_IDENTITY_UNSPECIFIED = "cpe_identity_unspecified"
     MISSING_VERSION = "missing_version"
     WILDCARD_VERSION = "wildcard_version"

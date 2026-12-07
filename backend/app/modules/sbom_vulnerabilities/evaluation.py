@@ -176,6 +176,7 @@ def identities_for_lookup(rows: list[ComponentRow]) -> tuple[set[tuple[str, str]
         idents[row.identity_key] = ident
         if ident.package is not None:
             packages.add((ident.package.ecosystem, ident.package.name))
+            packages.update((ident.package.ecosystem, alt) for alt in ident.package.alt_names)   # Phase 3: source names
         if ident.cpe_usable and ident.cpe is not None:
             cpes.add((ident.cpe.vendor.folded()[:500], ident.cpe.product.folded()[:500]))
     return packages, cpes, idents

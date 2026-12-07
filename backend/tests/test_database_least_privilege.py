@@ -20,8 +20,12 @@ def _tables(db):
     return [r[0] for r in db.execute(text("SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1"))]
 
 
+# Phase 3 (migration e5a7c9b1d3f4): the only later worker grants, each in its own feature migration.
+LATER_WORKER_GRANTS = {"container_registries": {"SELECT"}, "container_image_scan_results": {"SELECT", "INSERT"}}
+
+
 def test_worker_has_exactly_the_minimum_table_privileges(db):
-    expected = {t: {p.strip() for p in v.split(",")} for t, v in least_priv.WORKER_GRANTS.items()}
+    expected = {t: {p.strip() for p in v.split(",")} for t, v in least_priv.WORKER_GRANTS.items()} | LATER_WORKER_GRANTS
     for table in _tables(db):
         actual = {p for p in PRIVS if db.execute(text("SELECT has_table_privilege('vapt360_worker', :t, :p)"),
                                                  {"t": f"public.{table}", "p": p}).scalar()}

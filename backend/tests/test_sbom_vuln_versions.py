@@ -136,5 +136,7 @@ def test_only_the_eight_supported_ecosystems_have_comparators():
     assert {e: scheme_for_ecosystem(e).name for e in supported} == {
         "npm": "npm-semver", "PyPI": "pep440", "Maven": "maven", "Go": "go-semver", "crates.io": "cargo-semver",
         "RubyGems": "rubygems", "NuGet": "nuget", "Packagist": "composer"}
-    for unsupported in ("Hex", "Pub", "Debian", "Debian:12", "Alpine", "pypi", "maven", "nuget", "crates", None, ""):
+    # Phase 3: release-qualified distribution ecosystems ("Debian:12", ...) have comparators too
+    # (test_container_distro_matching); a bare distribution name never does.
+    for unsupported in ("Hex", "Pub", "Debian", "Alpine", "Red Hat:9", "pypi", "maven", "nuget", "crates", None, ""):
         assert scheme_for_ecosystem(unsupported) is None

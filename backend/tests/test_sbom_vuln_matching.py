@@ -58,7 +58,9 @@ def test_component_without_identifiers_is_insufficient():
 
 @pytest.mark.parametrize("purl,reason", [("not a purl", Reason.INVALID_PURL), ("pkg:npm/%zz@1.0.0", Reason.INVALID_PURL),
                                          ("pkg:npm/scope/x@1.0.0", Reason.INVALID_PURL),
-                                         ("pkg:deb/debian/curl@7.88.1-10", Reason.UNSUPPORTED_ECOSYSTEM)])
+                                         ("pkg:deb/debian/curl@7.88.1-10", Reason.DISTRIBUTION_RELEASE_UNKNOWN),   # Phase 3: no distro qualifier
+                                         ("pkg:rpm/fedora/curl@7.50.3-1.fc25?distro=fedora-25", Reason.UNSUPPORTED_DISTRIBUTION),
+                                         ("pkg:generic/openssl@3.0.0", Reason.UNSUPPORTED_ECOSYSTEM)])
 def test_invalid_or_unsupported_purls_are_reported(purl, reason):
     ident = comp(purl=purl)
     assert ident.package is None and reason in ident.reasons

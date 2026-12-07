@@ -48,11 +48,20 @@ class NetworkScanConfig(_BaseConfig):
     service_detection: bool = False
 
 
+class ContainerScanConfig(_BaseConfig):
+    """Phase 3. The registry, credentials, limits and scanner are operator settings; a profile can only choose
+    the platform and shorten the run. There is no field for a scanner flag, a path or a credential."""
+
+    max_duration_minutes: int = Field(default=30, ge=5, le=60)
+    platform: Literal["linux/amd64", "linux/arm64"] = "linux/amd64"
+
+
 CONFIG_SCHEMAS: dict[ScanModule, type[_BaseConfig]] = {
     ScanModule.WEB: WebScanConfig,
     ScanModule.API: ApiScanConfig,
     ScanModule.MOBILE: MobileScanConfig,
     ScanModule.NETWORK: NetworkScanConfig,
+    ScanModule.CONTAINER: ContainerScanConfig,
 }
 
 _IDENTIFIER_FIELDS: set[str] = set()  # cloud regions/namespaces retired 2026-11-23

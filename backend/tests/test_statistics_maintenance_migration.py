@@ -39,7 +39,9 @@ UP, DOWN = _render(migration.upgrade), _render(migration.downgrade)
 def test_revision_is_the_single_linear_head_after_phase2_completion():
     assert (migration.revision, migration.down_revision) == ("d3f5b7c9e1a2", "b6d8f0a2c4e6")
     assert migration.branch_labels is None and migration.depends_on is None
-    assert ScriptDirectory.from_config(Config(str(BACKEND_DIR / "alembic.ini"))).get_heads() == ["d3f5b7c9e1a2"]
+    script = ScriptDirectory.from_config(Config(str(BACKEND_DIR / "alembic.ini")))
+    # Phase 3 (e5a7c9b1d3f4) is the only revision after this one; the history stays a single line.
+    assert script.get_heads() == ["e5a7c9b1d3f4"] and script.get_revision("e5a7c9b1d3f4").down_revision == "d3f5b7c9e1a2"
 
 
 def test_the_role_is_created_unprivileged_and_an_existing_privileged_role_is_refused():

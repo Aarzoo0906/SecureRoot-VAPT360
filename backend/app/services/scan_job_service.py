@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.asset import Asset
-from app.models.enums import ScanStatus, UserRole
+from app.models.enums import ScanModule, ScanStatus, UserRole
 from app.models.scan_job import JOB_OUTCOMES, ScanJob
 from app.models.user import User
 from app.schemas.scan_job import ScanJobCreate
@@ -123,6 +123,10 @@ def create_scan_job(
         artifact_id = mobile_artifact_service.require_for_job(db, data.artifact_id, asset).id
     elif data.artifact_id is not None:
         raise ValidationFailed("artifact_id is only accepted for mobile static analysis")
+    if profile.module is ScanModule.CONTAINER:
+        # Phase 3: feature flag, registered + enabled registry, operator allowlist (re-checked by the worker).
+        from app.services import container_registry_lookup
+        container_registry_lookup.assert_scannable(db, asset)
 
     # 7-8. Authorization and scope approval, evaluated now, under the lock.
     # Raises ScanNotAuthorized; nothing is created in that case.

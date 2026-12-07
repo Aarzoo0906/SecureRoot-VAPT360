@@ -165,10 +165,13 @@ def test_default_registry_capabilities():
     caps = {c.scanner_id: c for c in registry.list_capabilities()}
     assert set(caps) == {
         "zap-baseline", "nuclei-api", "openapi-checks", "mobsf-static", "nmap-discovery",
-        "greenbone-import", "mock",
+        "greenbone-import", "mock", "syft-image",
     }
-    # Exactly the four product categories (cloud adapters removed 2026-11-23).
-    assert registry.supported_modules() == {ScanModule.WEB, ScanModule.API, ScanModule.MOBILE, ScanModule.NETWORK}
+    # The four product categories (cloud adapters removed 2026-11-23) plus Phase 3 container scanning, which is
+    # only offered while FEATURE_CONTAINER_SCANNING_ENABLED is on (active_scan_modules()).
+    assert registry.supported_modules() == {ScanModule.WEB, ScanModule.API, ScanModule.MOBILE, ScanModule.NETWORK,
+                                            ScanModule.CONTAINER}
+    assert caps["syft-image"].asset_types == {AssetType.CONTAINER_IMAGE} and caps["syft-image"].version_constraint == "1.57.2"
     assert not any(registry.is_registered(s) for s in ("prowler", "kubescape", "private-cloud-import"))
     assert registry.list_capabilities(implemented=False) == []
     assert len(registry.list_capabilities(implemented=True)) == len(caps)

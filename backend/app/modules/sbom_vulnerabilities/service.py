@@ -200,10 +200,11 @@ def _analyse(db: Session, analysis_id: uuid.UUID, organization_id: uuid.UUID, pr
         results, matches = [], []
         for row in rows:
             ident = idents[row.identity_key]
-            pkg_key = (ident.package.ecosystem, ident.package.name) if ident.package else None
+            pkg_keys = ([(ident.package.ecosystem, n) for n in (ident.package.name, *ident.package.alt_names)]
+                        if ident.package else [])
             cpe_key = ((ident.cpe.vendor.folded()[:500], ident.cpe.product.folded()[:500])
                        if ident.cpe_usable and ident.cpe is not None else None)
-            outcome = evaluate_component(row, osv.for_key(pkg_key), nvd.for_key(cpe_key), analysis_id=analysis_id,
+            outcome = evaluate_component(row, osv.for_keys(pkg_keys), nvd.for_key(cpe_key), analysis_id=analysis_id,
                                          organization_id=organization_id, project_id=project_id,
                                          canonical_ids=osv.canonical | nvd.canonical, ident=ident)
             summary.add(outcome)

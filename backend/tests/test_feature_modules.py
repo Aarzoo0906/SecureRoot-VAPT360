@@ -99,7 +99,8 @@ def test_registry_lists_only_enabled_modules_in_key_order():
 def test_default_registry_contains_exactly_the_sbom_module():
     # Phase 2A (2026-12-01): the vulnerability analysis module is registered after SBOM and needs it to be enabled.
     # Phase 2B (2026-12-02): the VEX module needs both of them; the registry lists modules in key order.
-    assert [m.key for m in build_default_registry()] == ["sbom", "sbom-vex", "sbom-vulnerabilities"]
+    # Phase 3 (2026-12-04): container scanning needs SBOM and SBOM vulnerabilities enabled.
+    assert [m.key for m in build_default_registry()] == ["container-scanning", "sbom", "sbom-vex", "sbom-vulnerabilities"]
     assert registry.get("sbom") is SBOM
     assert SBOM.public_info() == SBOM_INFO
 

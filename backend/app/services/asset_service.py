@@ -16,11 +16,19 @@ from sqlalchemy.orm import Session
 from app.models.asset import Asset
 from app.models.finding import Finding
 from app.models.scan_job import ScanJob
+from app.models.enums import AssetType
 from app.schemas.asset import AssetCreate, AssetUpdate, validate_target_and_attributes
 from app.services.exceptions import ConflictError, NotFoundError, ValidationFailed
 from app.services.project_service import get_project
 
 _DUPLICATE = "An asset with this target already exists in this project"
+
+
+def container_scanning_enabled() -> bool:
+    """Phase 3: FEATURE_CONTAINER_SCANNING_ENABLED, effective only with SBOM and SBOM vulnerabilities enabled."""
+    from app.core.config import get_settings
+    s = get_settings()
+    return bool(s.feature_sbom_enabled and s.feature_sbom_vulnerabilities_enabled and s.feature_container_scanning_enabled)
 
 
 def _target_taken(
@@ -58,6 +66,8 @@ def list_assets_for_project(
 def create_asset(db: Session, project_id: uuid.UUID, data: AssetCreate, actor=None) -> Asset:
     from app.services import audit_service  # local: avoids an import cycle
 
+    if data.asset_type is AssetType.CONTAINER_IMAGE and not container_scanning_enabled():
+        raise ValidationFailed("container_image assets require container scanning to be enabled")
     project = get_project(db, project_id)
     if _target_taken(db, project.id, data.target):
         raise ConflictError(_DUPLICATE)

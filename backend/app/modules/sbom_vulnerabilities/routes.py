@@ -141,10 +141,12 @@ def list_vulnerabilities(
     sort: Literal["risk", "severity", "exploited", "match", "components", "criticality", "id"] = Query(default="severity"),
     limit: int = Query(default=50, ge=1, le=MAX_PAGE),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
+    document_id: uuid.UUID | None = Query(default=None),
     current_user: User = Depends(require_tenant_member), db: Session = Depends(get_db),
     access: ProjectAccess = Depends(get_access),
 ):
-    """Prioritised list (Phase 2 completion). `severity` bands use the source score, else the calculated one; `sort=risk`
+    """Prioritised list (Phase 2 completion). `document_id` (Phase 3) narrows it to the components of one SBOM
+    document of this project (e.g. one container image); the summary's risk counts follow the same scope. `severity` bands use the source score, else the calculated one; `sort=risk`
     ranks by contextual risk (risk.py). The VEX filter and columns use ANALYST decisions only and are ignored while the
     VEX module is disabled."""
     project = access.project(current_user, project_id, Need.READ)
@@ -154,11 +156,13 @@ def list_vulnerabilities(
     vex = fl.vex_enabled()
     rows, total = prio.list_vulnerabilities(db, analysis, vex=vex, q=q, match_class=match_class, ecosystem=ecosystem,
                                             source=source, severity=severity, risk_level=risk_level, exploited=exploited,
-                                            vex_state=vex_state if vex else None, sort=sort, limit=limit, offset=offset)
+                                            vex_state=vex_state if vex else None, sort=sort, limit=limit, offset=offset,
+                                            document_id=document_id)
     items = [_list_item(r, vex) for r in rows]
     kev_ok, epss_ok = prio.exploit_data_available(db)
     summary = s.VulnerabilitySummary(**repo.vulnerability_summary(db, analysis),
-                                     risk=s.RiskSummary(**prio.risk_summary(db, analysis, vex=vex), kev_data_available=kev_ok,
+                                     risk=s.RiskSummary(**prio.risk_summary(db, analysis, vex=vex, document_id=document_id),
+                                                        kev_data_available=kev_ok,
                                                         epss_data_available=epss_ok))
     return s.VulnerabilityPage(analysis=s.AnalysisOut.model_validate(analysis), items=items, total=total, limit=limit,
                                offset=offset, summary=summary)

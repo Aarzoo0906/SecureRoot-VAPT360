@@ -96,7 +96,7 @@ def env(monkeypatch):
     monkeypatch.setattr(repo, "catalogue_state", lambda db: (NOW, data["catalogue"]))
     monkeypatch.setattr(repo, "mark_abandoned", lambda db, pid: [])
     monkeypatch.setattr(prio, "list_vulnerabilities", list_v)
-    monkeypatch.setattr(prio, "risk_summary", lambda db, a, vex: {"by_level": {"high": 1}, "kev": 0, "epss_elevated": 0,
+    monkeypatch.setattr(prio, "risk_summary", lambda db, a, vex, document_id=None: {"by_level": {"high": 1}, "kev": 0, "epss_elevated": 0,
                                                                   "calculated_only": 0, "unscored": 0, "with_stale_decisions": 0,
                                                                   "linked_to_findings": 1})
     monkeypatch.setattr(prio, "exploit_data_available", lambda db: (False, False))
@@ -187,7 +187,7 @@ def test_openapi_is_unchanged_when_the_vulnerability_flag_is_off():
     sbom_only.register(SBOM)
     assert _openapi(True, False) == _openapi(True, False, sbom_only)                   # SBOM on: exactly the Phase 1 document
     assert _openapi(False, False)["paths"] == {} == _openapi(False, True)["paths"]       # everything off: nothing added
-    assert [m.key for m in build_default_registry()] == ["sbom", "sbom-vex", "sbom-vulnerabilities"]   # Phase 2B adds VEX (off by default)
+    assert [m.key for m in build_default_registry()] == ["container-scanning", "sbom", "sbom-vex", "sbom-vulnerabilities"]   # Phase 2B adds VEX (off by default)
 
 
 def test_disabled_feature_returns_404_for_every_route(env):
@@ -298,7 +298,8 @@ def test_list_passes_validated_filters_and_returns_summary(env):
     (_, project_id, kw), = [c for c in env["data"]["calls"] if c[0] == "list"]
     assert project_id == env["project"].id and kw == {"vex": False, "q": "lodash", "match_class": "confirmed", "ecosystem": "npm",
                                                       "source": "osv", "severity": "high", "risk_level": None, "exploited": None,
-                                                      "vex_state": None, "sort": "components", "limit": 25, "offset": 50}
+                                                      "vex_state": None, "sort": "components", "limit": 25, "offset": 50,
+                                                      "document_id": None}             # Phase 3: no document filter
 
 
 @pytest.mark.parametrize("params", [{"limit": 201}, {"limit": 0}, {"offset": -1}, {"offset": 100_001}, {"severity": "urgent"},

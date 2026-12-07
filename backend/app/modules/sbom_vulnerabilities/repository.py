@@ -106,6 +106,11 @@ class Candidates:
             return []
         return [(rid, self.records[rid]) for rid in dict.fromkeys(self.by_key.get(key, []))]
 
+    def for_keys(self, keys: list[tuple[str, str]]) -> list[tuple[uuid.UUID, Any]]:
+        """Records of several keys (Phase 3: a distribution package's binary AND source name), each record once."""
+        ids = dict.fromkeys(rid for key in keys for rid in self.by_key.get(key, []))
+        return [(rid, self.records[rid]) for rid in ids]
+
 
 def osv_candidates(db: Session, packages: set[tuple[str, str]]) -> Candidates:
     """Active OSV records affecting any (ecosystem, normalised name) of the chunk; one query + one for aliases."""

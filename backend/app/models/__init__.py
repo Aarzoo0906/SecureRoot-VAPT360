@@ -5,6 +5,9 @@ from app.models.asset import Asset
 from app.models.audit_event import AuditEvent
 from app.models.authorization import Authorization
 from app.models.client import Client
+from app.models.container import (   # Phase 3 container image scanning (2026-12-04)
+    ContainerImage, ContainerImageScanResult, ContainerRegistry,
+)
 from app.models.enums import (
     AssetType,
     AuthorizationStatus,
@@ -45,6 +48,9 @@ from app.models.vulnerability import (   # Phase 2A vulnerability catalogue (202
 from app.models.worker_instance import WorkerInstance
 
 __all__ = [
+    "ContainerImage",
+    "ContainerImageScanResult",
+    "ContainerRegistry",
     "Base",
     "VexDocument",
     "VexStatement",
