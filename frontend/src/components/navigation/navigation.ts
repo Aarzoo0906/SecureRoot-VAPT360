@@ -3,6 +3,8 @@ import {
   Boxes,
   Bug,
   Building2,
+  Container,
+  Server,
   ClipboardList,
   Gauge,
   FileText,
@@ -98,6 +100,14 @@ export const navigationGroups: NavGroup[] = [
       { key: "sbom-vex", label: "VEX", icon: ShieldCheck, module: "sbom-vex" },
       { key: "sbom-components", label: "SBOM Components", icon: Package, module: "sbom" },
       { key: "sbom-dependencies", label: "SBOM Dependencies", icon: GitFork, module: "sbom" },
+    ],
+  },
+  {
+    // Phase 3 optional module: hidden unless GET /api/v1/modules lists "container-scanning".
+    title: "Container Security",
+    items: [
+      { key: "container-images", label: "Container Images", icon: Container, module: "container-scanning" },
+      { key: "container-registries", label: "Registries", icon: Server, module: "container-scanning" },
     ],
   },
   {

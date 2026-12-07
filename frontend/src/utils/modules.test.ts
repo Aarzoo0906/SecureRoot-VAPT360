@@ -44,10 +44,10 @@ describe("module list parsing (fail closed)", () => {
     }
   });
 
-  it("knows the SBOM modules of this release", () => {
+  it("knows the optional modules of this release", () => {
     // Phase 2A (2A.4): "sbom-vulnerabilities" is registered after "sbom" and needs it enabled on the backend.
-    // Phase 2B: "sbom-vex" needs both of them.
-    assert.deepEqual([...KNOWN_MODULE_KEYS], ["sbom", "sbom-vulnerabilities", "sbom-vex"]);
+    // Phase 2B: "sbom-vex" needs both of them. Phase 3: "container-scanning" needs "sbom" and "sbom-vulnerabilities".
+    assert.deepEqual([...KNOWN_MODULE_KEYS], ["sbom", "sbom-vulnerabilities", "sbom-vex", "container-scanning"]);
     assert.deepEqual([...enabledModuleKeys(parseModuleList({ modules: [SBOM] }))], ["sbom"]);
   });
 });
@@ -107,9 +107,12 @@ describe("no broken module navigation", () => {
     }
   });
 
-  it("the module pages are exactly the SBOM pages (4A, 5C.3 Component Inventory, 2A.4 Vulnerabilities, 2B VEX), all gated by their module", () => {
-    assert.deepEqual(moduleItems, ["sbom-overview", "sbom-documents", "sbom-inventory", "sbom-vulnerabilities", "sbom-vex", "sbom-components", "sbom-dependencies"]
-      .map((k) => ({ key: k, module: k === "sbom-vulnerabilities" ? "sbom-vulnerabilities" : k === "sbom-vex" ? "sbom-vex" : "sbom" })));
+  it("the module pages are exactly the SBOM pages (4A, 5C.3, 2A.4, 2B) and the Phase 3 container pages, all gated by their module", () => {
+    assert.deepEqual(moduleItems, [
+      ...["sbom-overview", "sbom-documents", "sbom-inventory", "sbom-vulnerabilities", "sbom-vex", "sbom-components", "sbom-dependencies"]
+        .map((k) => ({ key: k, module: k === "sbom-vulnerabilities" ? "sbom-vulnerabilities" : k === "sbom-vex" ? "sbom-vex" : "sbom" })),
+      { key: "container-images", module: "container-scanning" }, { key: "container-registries", module: "container-scanning" },
+    ]);
     // App.tsx renders a module page only after discovery reports its module enabled, before any page branch.
     const gate = app.indexOf("pageModule && !modules.enabled.has(pageModule)");
     assert.ok(gate > 0, "module gate missing in App.tsx");

@@ -18,6 +18,8 @@ export const moduleLabel: Record<ScanModule, string> = {
   public_cloud: "Public cloud (retired)", private_cloud: "Private cloud (retired)",
   // Phase 2 completion: evidence-only jobs carrying promoted SBOM findings (never selectable, never queued).
   sbom: "SBOM analysis (evidence)",
+  // Phase 3: container image scanning (optional module "container-scanning").
+  container: "Container Security",
 };
 
 export const jobStatusLabel: Record<ScanJobStatus, ScanStatus> = {

@@ -8,19 +8,19 @@ import { canCancel } from "./scans.ts";
 const MATRIX: Record<string, Record<Capability, boolean>> = {
   admin: {
     manageClients: true, manageProjects: true, manageAssets: true, manageAuthorizations: true, runScans: true, uploadArtifacts: true,
-    importResults: true, triageFindings: true, comment: true, generateReports: true, manageMembers: true,
+    importResults: true, triageFindings: true, comment: true, generateReports: true, manageMembers: true, manageRegistries: true,
   },
   analyst: {
     manageClients: false, manageProjects: false, manageAssets: false, manageAuthorizations: false, runScans: true, uploadArtifacts: true,
-    importResults: true, triageFindings: true, comment: true, generateReports: true, manageMembers: false,
+    importResults: true, triageFindings: true, comment: true, generateReports: true, manageMembers: false, manageRegistries: false,
   },
   viewer: {
     manageClients: false, manageProjects: false, manageAssets: false, manageAuthorizations: false, runScans: false, uploadArtifacts: false,
-    importResults: false, triageFindings: false, comment: false, generateReports: false, manageMembers: false,
+    importResults: false, triageFindings: false, comment: false, generateReports: false, manageMembers: false, manageRegistries: false,
   },
   super_admin: {
     manageClients: false, manageProjects: false, manageAssets: false, manageAuthorizations: false, runScans: false, uploadArtifacts: false,
-    importResults: false, triageFindings: false, comment: false, generateReports: false, manageMembers: false,
+    importResults: false, triageFindings: false, comment: false, generateReports: false, manageMembers: false, manageRegistries: false,
   },
 };
 

@@ -351,13 +351,16 @@ export interface VulnerabilityListParams {
   sort?: VulnerabilitySort;
   limit?: number;
   offset?: number;
+  /** Phase 3: only the components of one SBOM document of the project (e.g. one container image). */
+  documentId?: string | null;
 }
 
 // ---------------------------------------------------------------- requests
 
 export function listSbomVulnerabilities(p: VulnerabilityListParams, signal?: AbortSignal): Promise<VulnerabilityPage> {
   return guard(() => {
-    const { projectId, q, matchClass, ecosystem, severity, source, risk, exploited, vexState, sort = "severity", limit = 50, offset = 0 } = p;
+    const { projectId, q, matchClass, ecosystem, severity, source, risk, exploited, vexState, sort = "severity", limit = 50, offset = 0, documentId } = p;
+    check(documentId == null || isUuid(documentId), "invalid document id");
     check(risk == null || (RISK_LEVELS as readonly string[]).includes(risk), "invalid risk level");
     check(exploited == null || (EXPLOIT_FILTERS as readonly string[]).includes(exploited), "invalid exploitation filter");
     check(vexState == null || (VEX_STATE_FILTERS as readonly string[]).includes(vexState), "invalid VEX state");
@@ -374,7 +377,7 @@ export function listSbomVulnerabilities(p: VulnerabilityListParams, signal?: Abo
       signal, query: { project_id: projectId, q: q?.trim() || undefined, match_class: matchClass ?? undefined,
                        ecosystem: ecosystem ?? undefined, severity: severity ?? undefined, source: source ?? undefined,
                        risk_level: risk ?? undefined, exploited: exploited ?? undefined, vex_state: vexState ?? undefined,
-                       sort, limit, offset },
+                       sort, limit, offset, document_id: documentId ?? undefined },
     });
   });
 }

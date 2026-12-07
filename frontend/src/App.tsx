@@ -57,6 +57,9 @@ const SbomComponentDetail = lazy(() => import("./components/sbom/SbomComponentDe
 const SbomVulnerabilitiesPage = lazy(() => import("./pages/SbomVulnerabilities").then((m) => ({ default: m.SbomVulnerabilitiesPage })));
 const SbomVulnerabilityDetail = lazy(() => import("./components/sbom/SbomVulnerabilityDetail").then((m) => ({ default: m.SbomVulnerabilityDetail })));
 // Phase 2B: VEX, mounted only with the "sbom-vex" module; its cards on the detail screens load only then.
+// Phase 3: container image scanning, mounted only with the "container-scanning" module.
+const ContainerImagesPage = lazy(() => import("./pages/ContainerImages").then((m) => ({ default: m.ContainerImagesPage })));
+const ContainerRegistriesPage = lazy(() => import("./pages/ContainerRegistries").then((m) => ({ default: m.ContainerRegistriesPage })));
 const SbomVexPage = lazy(() => import("./pages/SbomVex").then((m) => ({ default: m.SbomVexPage })));
 const VulnerabilityVexCard = lazy(() => import("./components/sbom/SbomVexPanels").then((m) => ({ default: m.VulnerabilityVexCard })));
 const ComponentVexCard = lazy(() => import("./components/sbom/SbomVexPanels").then((m) => ({ default: m.ComponentVexCard })));
@@ -215,6 +218,16 @@ function Shell() {
                        onQueryChange={(query) => navigateTo({ page: "sbom-vex", query: query || undefined }, { replace: true })}
                        onOpenProjects={() => navigate("projects")}
                        onOpenVulnerability={(vulnId) => navigateTo({ page: "sbom-vulnerabilities", id: vulnId })} />
+        ) : currentPage === "container-images" ? (
+          // `#/container-images/<asset_id>/<tab>`: one image of the selected project (Phase 3).
+          <ContainerImagesPage selectedId={route.id ?? null} section={route.section}
+                               onOpen={(id, tab) => navigateTo({ page: "container-images", id: id ?? undefined, section: id && tab && tab !== "overview" ? tab : undefined }, { replace: !!route.id && !!id })}
+                               onOpenProjects={() => navigate("projects")} onOpenRegistries={() => navigate("container-registries")}
+                               onOpenAssets={() => navigate("assets")}
+                               onOpenVulnerability={(vulnId) => navigateTo({ page: "sbom-vulnerabilities", id: vulnId })}
+                               onOpenDocument={(documentId) => navigateTo({ page: "sbom-documents", id: documentId })} />
+        ) : currentPage === "container-registries" ? (
+          <ContainerRegistriesPage onOpenImages={() => navigate("container-images")} />
         ) : currentPage === "sbom-components" || currentPage === "sbom-dependencies" ? (
           // `#/sbom-components/<documentId>`: the inventory of one SBOM document.
           <SbomInventoryPage key={currentPage} kind={currentPage === "sbom-components" ? "components" : "dependencies"}

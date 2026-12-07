@@ -86,12 +86,16 @@ export type PlatformPageKey = "platform-overview" | "platform-organizations" | "
 export type SbomPageKey = "sbom-overview" | "sbom-documents" | "sbom-inventory" | "sbom-components" | "sbom-dependencies"
   | "sbom-vulnerabilities" | "sbom-vex";
 
+/** Container Security (optional module "container-scanning", Phase 3). */
+export type ContainerPageKey = "container-images" | "container-registries";
+
 /** Identifiers for every routable page (sidebar pages plus the public ones). */
 export type PageKey =
   | PublicPageKey
   | OrganisationPageKey
   | PlatformPageKey
   | SbomPageKey
+  | ContainerPageKey
   | "dashboard"
   | "clients"
   | "projects"

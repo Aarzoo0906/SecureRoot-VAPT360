@@ -50,7 +50,7 @@ describe("role labels", () => {
 
 describe("role → navigation", () => {
   it("parses every group from navigation.ts", () => {
-    assert.deepEqual(groups.map((g) => g.title), [...TENANT_GROUPS, "SBOM Management", "Organisation", "Administration", "Platform"]);
+    assert.deepEqual(groups.map((g) => g.title), [...TENANT_GROUPS, "SBOM Management", "Container Security", "Organisation", "Administration", "Platform"]);
   });
 
   it("super admin sees only the Platform group", () => {

@@ -12,7 +12,8 @@
 
 /** Every optional module the frontend knows about. */
 /** "sbom-vulnerabilities" (Phase 2A) is only ever reported together with "sbom"; "sbom-vex" (Phase 2B) only with both. */
-export const KNOWN_MODULE_KEYS = ["sbom", "sbom-vulnerabilities", "sbom-vex"] as const;
+/** "container-scanning" (Phase 3) is only ever reported together with "sbom" and "sbom-vulnerabilities". */
+export const KNOWN_MODULE_KEYS = ["sbom", "sbom-vulnerabilities", "sbom-vex", "container-scanning"] as const;
 export type ModuleKey = (typeof KNOWN_MODULE_KEYS)[number];
 
 export interface ModuleInfo {

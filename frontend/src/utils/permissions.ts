@@ -38,11 +38,13 @@ export type Capability =
   /** Preview the scope of and generate PDF reports. */
   | "generateReports"
   /** Add, change and remove project members. */
-  | "manageMembers";
+  | "manageMembers"
+  /** Phase 3: register, change and remove container registries of the organisation (routes: require_admin). */
+  | "manageRegistries";
 
 export const CAPABILITIES: readonly Capability[] = [
   "manageClients", "manageProjects", "manageAssets", "manageAuthorizations", "runScans", "uploadArtifacts",
-  "importResults", "triageFindings", "comment", "generateReports", "manageMembers",
+  "importResults", "triageFindings", "comment", "generateReports", "manageMembers", "manageRegistries",
 ];
 
 const ANALYST: ReadonlySet<Capability> = new Set<Capability>([

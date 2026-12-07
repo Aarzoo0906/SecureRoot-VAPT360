@@ -9,10 +9,11 @@
  */
 import { ShieldAlert } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import { useModules } from "../../hooks/useModules";
 import { useToast } from "../../hooks/useToast";
 import { ApiError } from "../../services/api";
 import {
-  ASSET_CRITICALITIES, ASSET_EXPOSURES, ASSET_TYPES, createAsset, isRegistrableAssetType, updateAsset, type Asset, type AssetCriticality,
+  ASSET_CRITICALITIES, ASSET_EXPOSURES, createAsset, isRegistrableAssetType, registrableAssetTypes, updateAsset, type Asset, type AssetCriticality,
   type AssetExposure, type AssetType,
 } from "../../services/assets";
 import {
@@ -35,6 +36,8 @@ interface Props {
 
 export function AssetFormDrawer({ editor, onClose, onSaved }: Props) {
   const toast = useToast();
+  // Phase 3: "Container image" is offered only while the backend reports the container-scanning module.
+  const offered = registrableAssetTypes(useModules().enabled.has("container-scanning"));
   const original = editor.mode === "edit" ? editor.asset : null;
   const [values, setValues] = useState<AssetFormValues>(original ? formFromAsset(original) : EMPTY_ASSET_FORM);
   const [errors, setErrors] = useState<AssetFormErrors>({});
@@ -127,7 +130,7 @@ export function AssetFormDrawer({ editor, onClose, onSaved }: Props) {
         <FormField label="Asset type" required hint={original ? undefined : "Determines what the target must look like."}>
           {(control) => (
             <Select {...control} value={values.asset_type} onChange={setType} disabled={busy || Boolean(original)}
-                    options={(original && !isRegistrableAssetType(original.asset_type) ? [...ASSET_TYPES, original.asset_type] : ASSET_TYPES).map((t) => ({ value: t, label: assetTypeLabel[t] }))} />
+                    options={(original && (!isRegistrableAssetType(original.asset_type) || !offered.includes(original.asset_type)) ? [...offered, original.asset_type] : offered).map((t) => ({ value: t, label: assetTypeLabel[t] }))} />
           )}
         </FormField>
         <FormField label="Asset name" required error={errors.name} hint="How the asset is referred to in reports.">
