@@ -151,8 +151,10 @@ def test_refresh_rotation_reuse_detection_and_logout(client, db, analyst):
     second = r2.cookies.get(cookie_name)
     assert second and second != first
     # replaying the rotated (first) token ends the whole family
+    client.cookies.clear()                                      # send only this token (httpx2 keeps per-domain duplicates)
     client.cookies.set(cookie_name, first, path="/api/v1/auth")
     assert client.post(f"{API}/auth/refresh", headers=CSRF).status_code == 401
+    client.cookies.clear()                                      # send only this token (httpx2 keeps per-domain duplicates)
     client.cookies.set(cookie_name, second, path="/api/v1/auth")
     assert client.post(f"{API}/auth/refresh", headers=CSRF).status_code == 401
     assert all(t.revoked_at or t.rotated_at for t in db.scalars(select(RefreshToken).where(RefreshToken.user_id == analyst.id)))
@@ -179,8 +181,10 @@ def test_password_change_ends_refresh_sessions(client, db, analyst):
     assert new_cookie and new_cookie != old_cookie            # this device gets a fresh session
     rows = list(db.scalars(select(RefreshToken).where(RefreshToken.user_id == analyst.id)))
     assert sum(t.revoked_at is None for t in rows) == 1        # every earlier session ended
+    client.cookies.clear()                                      # send only this token (httpx2 keeps per-domain duplicates)
     client.cookies.set(cookie_name, old_cookie, path="/api/v1/auth")
     assert client.post(f"{API}/auth/refresh", headers=CSRF).status_code == 401
+    client.cookies.clear()                                      # send only this token (httpx2 keeps per-domain duplicates)
     client.cookies.set(cookie_name, new_cookie, path="/api/v1/auth")
     assert client.post(f"{API}/auth/refresh", headers=CSRF).status_code == 200
 
