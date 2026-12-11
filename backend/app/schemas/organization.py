@@ -180,7 +180,7 @@ class UserProjectAssignment(BaseModel):
     organization_name: str
     project_role: str            # the membership role: analyst | viewer
     effective_role: str          # min(account role, membership role): what the user can actually do
-    origin: str                  # manual | backfill
+    origin: str                  # manual | backfill | invitation
     assigned_at: datetime
 
 

@@ -6,6 +6,35 @@ where the development configuration differs from what production needs.
 Organisation isolation, the role matrix and the row-level-security (RLS)
 policy list are in [multi-tenancy.md](multi-tenancy.md) and are not repeated
 here. Open items are collected in [known-limitations.md](known-limitations.md).
+The optional SBOM Management module (upload limits, hardened XML parsing,
+parser limits, duplicate detection, its RLS policies and audit events) is
+covered in [sbom-management.md](sbom-management.md), section 6. The Phase 2A
+vulnerability analysis module (`sbom-vulnerabilities`, off by default: tenant
+RLS on its three tables, bounded executor, rate limit, fixed error codes,
+plain-text source data, http(s)-only reference links, no finding changes) is
+covered in [vulnerability-intelligence.md](vulnerability-intelligence.md),
+section 9. It is verified on disposable PostgreSQL databases (2026-12-01); its
+migrations are not applied to `vapt360` or `vapt360_test`; its browser UI is
+verified by mocked and real-browser tests (vulnerability-intelligence.md,
+section 9.7). The Phase 2B VEX module (`sbom-vex`, off by default: tenant
+RLS on its five tables, no DELETE on documents, statements, decisions or the
+append-only decision history, worker without access, exact-identity
+correlation only, no URL fetching, provenance always unverified, imported
+statements advisory: only an analyst decision is ever the effective status,
+fixed error codes, plain-text rendering) is covered in [vex.md](vex.md),
+sections 5 and 9. It is
+verified on a disposable PostgreSQL database (2026-12-02); migration
+`a4c6e8f0b2d1` is not applied to `vapt360` or `vapt360_test`.
+
+The Phase 2 completion (2026-12-03, same modules, migration `b6d8f0a2c4e6`, not applied to `vapt360` or
+`vapt360_test`) adds: promotion to Finding Management only by analysts/admins with project write access, through the
+existing finding ingestion (no second finding system), serialised by the project row lock and a unique constraint;
+the link table `sbom_finding_links` under tenant RLS with the worker denied; imported VEX statements never change a
+finding (analyst decisions only produce a suggestion that a user applies through the audited status workflow);
+KEV/EPSS imports by the operator CLI with the catalogue's target safety (no application network access); advisory
+references rendered as links only for https URLs on an allow-listed advisory host (never fetched by the server);
+bound SQL parameters for the analysis abandonment interval; asynchronous VEX imports bounded per API process.
+Details: [phase2-completion.md](phase2-completion.md).
 
 ## 1. Authentication
 

@@ -9,12 +9,16 @@
  */
 import { ShieldAlert } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import { useModules } from "../../hooks/useModules";
 import { useToast } from "../../hooks/useToast";
 import { ApiError } from "../../services/api";
-import { ASSET_TYPES, createAsset, isRegistrableAssetType, updateAsset, type Asset, type AssetType } from "../../services/assets";
+import {
+  ASSET_CRITICALITIES, ASSET_EXPOSURES, createAsset, isRegistrableAssetType, registrableAssetTypes, updateAsset, type Asset, type AssetCriticality,
+  type AssetExposure, type AssetType,
+} from "../../services/assets";
 import {
   ASSET_LIMITS, EMPTY_ASSET_FORM, assetErrorMessage, assetTypeLabel, attributeFields, formFromAsset, hasErrors, targetSpec,
-  toAssetCreateBody, toAssetUpdateBody, validateAssetForm, type AssetFormErrors, type AssetFormValues,
+  toAssetCreateBody, toAssetUpdateBody, validateAssetForm, type AssetFormErrors, type AssetFormValues, CRITICALITY_LABELS, EXPOSURE_LABELS,
 } from "../../utils/assets";
 import { Button } from "../ui/Button";
 import { Drawer } from "../ui/Drawer";
@@ -32,6 +36,8 @@ interface Props {
 
 export function AssetFormDrawer({ editor, onClose, onSaved }: Props) {
   const toast = useToast();
+  // Phase 3: "Container image" is offered only while the backend reports the container-scanning module.
+  const offered = registrableAssetTypes(useModules().enabled.has("container-scanning"));
   const original = editor.mode === "edit" ? editor.asset : null;
   const [values, setValues] = useState<AssetFormValues>(original ? formFromAsset(original) : EMPTY_ASSET_FORM);
   const [errors, setErrors] = useState<AssetFormErrors>({});
@@ -124,7 +130,7 @@ export function AssetFormDrawer({ editor, onClose, onSaved }: Props) {
         <FormField label="Asset type" required hint={original ? undefined : "Determines what the target must look like."}>
           {(control) => (
             <Select {...control} value={values.asset_type} onChange={setType} disabled={busy || Boolean(original)}
-                    options={(original && !isRegistrableAssetType(original.asset_type) ? [...ASSET_TYPES, original.asset_type] : ASSET_TYPES).map((t) => ({ value: t, label: assetTypeLabel[t] }))} />
+                    options={(original && (!isRegistrableAssetType(original.asset_type) || !offered.includes(original.asset_type)) ? [...offered, original.asset_type] : offered).map((t) => ({ value: t, label: assetTypeLabel[t] }))} />
           )}
         </FormField>
         <FormField label="Asset name" required error={errors.name} hint="How the asset is referred to in reports.">
@@ -150,6 +156,16 @@ export function AssetFormDrawer({ editor, onClose, onSaved }: Props) {
         ))}
         <FormField label="Description" error={errors.description}>
           {(control) => <Textarea {...control} value={values.description} onChange={setField("description")} maxLength={ASSET_LIMITS.description} rows={3} disabled={busy} />}
+        </FormField>
+        <FormField label="Business criticality" hint="Used by the SBOM contextual risk. Leave unknown if not assessed; unknown never lowers a risk.">
+          {(control) => <Select {...control} value={values.criticality ?? ""} placeholder="Unknown" disabled={busy}
+                                options={ASSET_CRITICALITIES.map((c) => ({ value: c, label: CRITICALITY_LABELS[c] }))}
+                                onChange={(v) => setValues((cur) => ({ ...cur, criticality: v as AssetCriticality | "" }))} />}
+        </FormField>
+        <FormField label="Exposure" hint="How reachable the asset is. Changes are audited.">
+          {(control) => <Select {...control} value={values.exposure ?? ""} placeholder="Unknown" disabled={busy}
+                                options={ASSET_EXPOSURES.map((e) => ({ value: e, label: EXPOSURE_LABELS[e] }))}
+                                onChange={(v) => setValues((cur) => ({ ...cur, exposure: v as AssetExposure | "" }))} />}
         </FormField>
       </form>
     </Drawer>

@@ -11,7 +11,7 @@ import subprocess
 import uuid
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.models.asset import Asset
 from app.models.enums import AssetType, ScanModule, ScanStatus, ScopeDecision, Severity

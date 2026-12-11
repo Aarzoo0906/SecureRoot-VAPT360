@@ -174,6 +174,15 @@ def update_authorization(
     invalidated = scope_service.current_approval(db, authorization.id)
     scope_service.invalidate_current_approval(db, authorization, "authorization_updated")
     scope_service.sync_asset_scope_flags(db, authorization.project_id)
+    # P1-4: if the edit means the authorization no longer permits testing right now (not active, or the
+    # validity window no longer contains now), stop its queued and running jobs.
+    now = utcnow()
+    if authorization.status is not AuthorizationStatus.ACTIVE or not (
+            authorization.valid_from <= now <= authorization.valid_until):
+        from app.services import scan_job_service
+        scan_job_service.stop_jobs_for_withdrawn_authorization(
+            db, authorization.id, reason="authorization no longer active or outside its validity window",
+            actor=updated_by)
     try:
         db.flush()
         audit_service.record(
@@ -211,6 +220,11 @@ def revoke_authorization(
     invalidated = scope_service.current_approval(db, authorization.id)
     scope_service.invalidate_current_approval(db, authorization, "authorization_revoked")
     scope_service.sync_asset_scope_flags(db, authorization.project_id)
+    # P1-4: withdrawal stops testing under this authorization (queued -> cancelled, running -> stop request),
+    # in this same transaction. History is kept.
+    from app.services import scan_job_service
+    scan_job_service.stop_jobs_for_withdrawn_authorization(
+        db, authorization.id, reason="authorization revoked", actor=revoked_by)
     db.flush()
     # The reason text stays on the authorization row (where it is access-
     # controlled); the audit event records that one was given and how long.

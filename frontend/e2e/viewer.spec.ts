@@ -8,7 +8,7 @@
  * any write attempt would show up in `unexpected`.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { fakeAccessToken, health, mockApi, type MockApi } from "./fixtures";
+import { fakeAccessToken, health, mockApi, type MockApi, expandSidebarGroups } from "./fixtures";
 
 type Handlers = Parameters<typeof mockApi>[1];
 
@@ -131,6 +131,7 @@ test("viewer reads project data with no write controls and a read-only indicator
 
   // Navigation: tenant pages only; never Organisation or Platform.
   const nav = page.getByRole("complementary", { name: "Primary navigation" });
+  await expandSidebarGroups(page);
   for (const label of ["Dashboard", "Projects", "Assets", "Vulnerabilities", "Scan History", "Reports"]) {
     await expect(nav.getByRole("button", { name: label, exact: true })).toBeVisible();
   }

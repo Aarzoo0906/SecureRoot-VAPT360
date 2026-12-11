@@ -22,6 +22,7 @@ NEW_PROJECT = {
 EXPECTED_KEYS = {
     "id", "client_id", "name", "code", "project_type", "priority", "description", "status", "start_date", "end_date",
     "created_by_id", "created_at", "updated_at",
+    "my_access",        # D-03 (2026-12-07): effective project access; computed on GET /projects/{id} only
 }
 
 
@@ -55,6 +56,7 @@ def test_admin_creates_project(client, owner, admin, admin_headers):
     assert response.status_code == 201, response.text
     body = response.json()
     assert set(body) == EXPECTED_KEYS
+    assert body["my_access"] is None                      # not computed on create
     assert body["client_id"] == str(owner.id)
     assert body["status"] == "active"
     assert body["start_date"] == "2026-11-10"
@@ -119,6 +121,7 @@ def test_analyst_lists_and_reads_projects(client, db, owner, other_client, proje
     assert detail.status_code == 200
     assert detail.json()["client_id"] == str(owner.id)
     assert set(detail.json()) == EXPECTED_KEYS
+    assert detail.json()["my_access"] == "write"          # analyst member, global analyst
 
 
 # 15. Admin updates -----------------------------------------------------------

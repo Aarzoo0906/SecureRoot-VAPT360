@@ -110,9 +110,115 @@ class Settings(BaseSettings):
     # In-process limits on login, registration, job creation/rerun, PDF reports
     # and comments (app/core/rate_limit.py). Per process: see the Day 28 report.
     rate_limit_enabled: bool = True
+    # --- Optional feature modules (Phase 1, 2026-11-27) ------------------------
+    # Each flag defaults to false. A disabled module mounts no routes and is
+    # not advertised; with every module disabled the API is unchanged
+    # (app/modules/__init__.py). Read once at start-up: restart to apply.
+    # FEATURE_SBOM_ENABLED: SBOM Management. Needs migration a7c9e2f4b6d8
+    # applied to the database first; keep false until then.
+    feature_sbom_enabled: bool = False
+    # FEATURE_SBOM_VULNERABILITIES_ENABLED (Phase 2A, 2026-12-01): project-level
+    # SBOM vulnerability analysis. Takes effect only together with
+    # FEATURE_SBOM_ENABLED; needs migrations c8e1a3f5b7d9 and e3b5d7f9a1c4 and an
+    # imported vulnerability catalogue. Keep false until then.
+    feature_sbom_vulnerabilities_enabled: bool = False
+    # Phase 2B VEX documents, reconciliation and analyst decisions (2026-12-02). Effective only together with
+    # FEATURE_SBOM_ENABLED and FEATURE_SBOM_VULNERABILITIES_ENABLED; needs migration a4c6e8f0b2d1. Keep false.
+    feature_sbom_vex_enabled: bool = False
+    # FEATURE_SBOM_STATISTICS_MAINTENANCE_ENABLED (2026-12-04): after a committed vulnerability analysis or VEX
+    # import, refresh PostgreSQL planner statistics of the large shared SBOM/VEX tables when the threshold rule says
+    # so (app/db/maintenance.py; separate short transaction, never fails the import). Needs migration d3f5b7c9e1a2
+    # (restricted SECURITY DEFINER function owned by the NOLOGIN, non-superuser role vapt360_stats_maint). Keep false.
+    feature_sbom_statistics_maintenance_enabled: bool = False
+    # FEATURE_CONTAINER_SCANNING_ENABLED (Phase 3, 2026-12-04): container image scanning (image assets, registry
+    # records, image SBOM import into the Phase 1/2 pipeline). Effective only together with FEATURE_SBOM_ENABLED and
+    # FEATURE_SBOM_VULNERABILITIES_ENABLED; needs migration e5a7c9b1d3f4. The scan profile it uses is seeded
+    # DISABLED. Keep false.
+    feature_container_scanning_enabled: bool = False
+    # --- AI assistant (Anthropic Claude, 2026-12-11) ------------------------------------------------------------
+    # FEATURE_AI_ASSISTANT_ENABLED: mounts /api/v1/ai/* (explanations, remediation, summaries). Default false: no
+    # route, no UI control, no outbound call. Every AI answer is advisory and labelled as such; the AI never
+    # changes findings, roles or scans (app/modules/ai_assistant).
+    feature_ai_assistant_enabled: bool = False
+    # Backend-only credentials. Prefer ANTHROPIC_API_KEY_FILE (a mounted Docker secret); ANTHROPIC_API_KEY is
+    # accepted for local development. The key is read lazily at request time, so a missing or unreadable key
+    # gives a clear "not configured" answer on the AI routes and never stops the API from starting. Never
+    # logged, never returned, never sent to the browser.
+    anthropic_api_key: str | None = Field(default=None, repr=False, exclude=True)
+    anthropic_api_key_file: str | None = None
+    # Model identifier, deliberately without a default: set it to a model your Anthropic account can use
+    # (verify with POST /api/v1/ai/status/verify, which calls the Models API and costs no tokens).
+    anthropic_model: str | None = None
+    # Optional output_config.effort (low|medium|high|xhigh|max). Unset: the model's own default. Leave unset for
+    # models that do not support effort.
+    anthropic_effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
+    # Worst case for one AI request is about timeout x (retries + 1) plus backoff. The production proxy waits
+    # VAPT360_PROXY_API_RESPONSE_TIMEOUT (180 s default, infra/proxy/Caddyfile) for response headers, so the
+    # defaults (75 s, 1 retry -> ~150 s) stay inside it; raise the proxy limit before raising these.
+    anthropic_timeout_seconds: int = Field(default=75, ge=5, le=600)
+    anthropic_max_retries: int = Field(default=1, ge=0, le=5)
+    anthropic_max_tokens: int = Field(default=8000, ge=256, le=32000)
+    # --- Container image pulls (Phase 3; worker side, operator-only) ---------------------------------------
+    # Registry names an organisation may register and the worker may pull from, e.g. "docker.io,ghcr.io".
+    # Empty (default): no registry is allowed, so no image can be pulled (fail closed).
+    container_registry_allowlist: str = ""
+    # Additional hosts a registry may send the worker to: its token service (Docker Hub: auth.docker.io) and
+    # blob CDNs (Docker Hub: production.cloudfront.docker.com, verified live 2026-12-07; GHCR: pkg-containers.githubusercontent.com).
+    # Credentials are never sent to a CDN host. Empty by default.
+    container_registry_auxiliary_hosts: str = ""
+    # Directory of operator-mounted registry credential files (<ref>.json) in the worker only; see
+    # app/modules/container/credentials.py. Unset: only anonymous registries work.
+    container_registry_secrets_dir: str | None = None
+    # Scratch directory for one pull + scan (removed after every job). Must be outside the image's read-only
+    # file system: the worker compose service mounts a dedicated volume here.
+    container_scan_work_dir: str = "/scratch"
+    container_scan_max_layers: int = Field(default=128, ge=1, le=512)
+    container_scan_max_compressed_bytes: int = Field(default=512 * 1024 * 1024, ge=1024 * 1024, le=8 * 1024 ** 3)
+    container_scan_max_uncompressed_bytes: int = Field(default=2 * 1024 ** 3, ge=1024 * 1024, le=16 * 1024 ** 3)
+    # Hard ceiling for the pull and for the scanner run (each), whatever the profile says.
+    container_scan_pull_timeout_seconds: int = Field(default=900, ge=30, le=3600)
+    container_scan_scanner_timeout_seconds: int = Field(default=900, ge=30, le=3600)
+    # The SBOM the scanner may produce (also stored for import; never above the SBOM upload cap).
+    container_scan_max_sbom_bytes: int = Field(default=20 * 1024 * 1024, ge=1024 * 1024, le=50 * 1024 * 1024)
+    # SBOM upload cap (bytes): 20 MiB by default, never more than 50 MiB. The
+    # body is streamed against this cap; it is also the parser's document limit.
+    sbom_upload_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
+    # --- SBOM parser resource limits (P1-1, 2026-12-11) -------------------------
+    # Applied to SBOM uploads (app/modules/sbom/validation/limits.py:
+    # limits_from_settings). Defaults equal the parser's built-in defaults and
+    # accept real-world large SBOMs; a document over a limit is recorded as a
+    # failed import and answered with 422, never partly stored.
+    # Lines of a line-oriented document (SPDX tag-value), counted before parsing.
+    sbom_max_lines: int = Field(default=2_000_000, ge=1_000, le=10_000_000)
+    # Characters of one physical line (multi-line <text> values are many lines).
+    sbom_max_line_chars: int = Field(default=1024 * 1024, ge=1_024, le=50 * 1024 * 1024)
+    # Components (packages + files) and relationships of one document.
+    sbom_max_components: int = Field(default=50_000, ge=1, le=500_000)
+    sbom_max_relationships: int = Field(default=200_000, ge=1, le=2_000_000)
+    # Bytes of one identifier (SPDXID, bom-ref, dependency endpoint); never above
+    # the 1000-byte sbom_* reference columns.
+    sbom_max_identifier_bytes: int = Field(default=1_000, ge=64, le=1_000)
+    # JSON / XML nesting depth (CycloneDX nests components ~2 levels per step).
+    sbom_max_nesting_depth: int = Field(default=100, ge=8, le=200)
+    # Wall-clock budget of one parse; enforced inside the parser loops, so the
+    # work stops when it is spent (a valid 20 MiB document takes ~10-15 s).
+    sbom_parse_timeout_seconds: float = Field(default=60.0, ge=1, le=600)
     # --- Persisted reports (2026-11-23) -----------------------------------------
     # Stored PDF content older than this is cleared (row kept as history).
     report_retention_days: int = Field(default=365, ge=1, le=3650)
+    # P1-2 (2026-12-11): at most this many PDFs render at once per API process (WeasyPrint is CPU-bound: a
+    # 115-page report took 42 s). Requests beyond it wait up to REPORT_RENDER_QUEUE_SECONDS, then get 503 with
+    # Retry-After. Rendering never holds a database connection.
+    report_render_concurrency: int = Field(default=2, ge=1, le=16)
+    report_render_queue_seconds: float = Field(default=10.0, ge=0, le=300)
+    # P1-2: server-side limits for every connection of this process (0 = PostgreSQL default, i.e. none).
+    # statement: a single query; lock: waiting for a row/table lock; idle_in_transaction: a transaction left
+    # open while the process does something else (it is then terminated and its locks released).
+    db_statement_timeout_ms: int = Field(default=120_000, ge=0)
+    db_lock_timeout_ms: int = Field(default=30_000, ge=0)
+    db_idle_in_transaction_timeout_ms: int = Field(default=300_000, ge=0)
+    # Seconds a request waits for a pooled connection before failing (SQLAlchemy pool_timeout).
+    db_pool_timeout_seconds: float = Field(default=10.0, gt=0, le=120)
     # Uploaded APKs older than this (and not used by a queued/running job) are
     # deleted by `python -m app.cli purge-retention --apply` (audited).
     mobile_artifact_retention_days: int = Field(default=90, ge=1, le=3650)
@@ -140,6 +246,14 @@ class Settings(BaseSettings):
     # `vapt360_worker` for the worker (migration c3f9a7d2e5b8). Unset: the
     # connecting role is used as is (local development as the table owner).
     db_session_role: str | None = None
+    # P0-1 (2026-12-11) runtime database security check, run before the API serves or the worker claims a job
+    # (app/db/runtime_security.py): the login must not be a superuser, have BYPASSRLS, own tenant tables or be
+    # able to become a role that does; tenant tables must have RLS. 'enforce' refuses to start, 'warn' logs.
+    # Unset: 'enforce' everywhere except APP_ENV=development ('warn'). Staging/production cannot use 'warn'.
+    db_runtime_security: Literal["enforce", "warn"] | None = None
+    # Name of the database this deployment must be connected to (current_database()); required outside
+    # development, so a URL pointing at the wrong database fails at startup instead of serving its data.
+    db_expected_database: str | None = None
     # Project and organisation isolation is always on: the Day 28
     # PROJECT_ISOLATION_ENABLED rollback switch was removed with multi-tenancy
     # (2026-11-23). An old value in an env file is ignored.
@@ -201,6 +315,15 @@ class Settings(BaseSettings):
         if len(set(value)) < 10:
             raise ValueError("JWT_SECRET_KEY has too little variety; generate a random value")
         return value
+
+    @field_validator("anthropic_api_key", "anthropic_api_key_file", "anthropic_model", "anthropic_effort", mode="before")
+    @classmethod
+    def _blank_ai_setting_is_unset(cls, value):
+        """Compose passes unset variables as empty strings; an empty AI setting means "not configured" and must
+        never stop the API from starting."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value.strip() if isinstance(value, str) else value
 
     @model_validator(mode="before")
     @classmethod
@@ -281,6 +404,18 @@ class Settings(BaseSettings):
         if value.startswith("postgresql://"):
             return "postgresql+psycopg://" + value[len("postgresql://"):]
         return value
+
+    @model_validator(mode="after")
+    def _runtime_security_not_relaxed_outside_development(self) -> "Settings":
+        if self.app_env != "development" and self.db_runtime_security == "warn":
+            raise ValueError("DB_RUNTIME_SECURITY=warn is only allowed with APP_ENV=development")
+        return self
+
+    @property
+    def effective_db_runtime_security(self) -> str:
+        if self.db_runtime_security:
+            return self.db_runtime_security
+        return "warn" if self.app_env == "development" else "enforce"
 
     @property
     def cors_origin_list(self) -> list[str]:

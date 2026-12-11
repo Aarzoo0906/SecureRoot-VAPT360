@@ -22,7 +22,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.access import WRITE, ensure_project, ensure_resource
+from app.api.access import WRITE, ensure_resource
 from app.models.asset import Asset
 from app.models.api_specification import ApiSpecification
 from app.api.deps import require_tenant_member, require_admin, require_analyst_or_admin

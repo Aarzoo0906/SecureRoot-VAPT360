@@ -18,14 +18,14 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import and_, case, distinct, func, literal, select
+from sqlalchemy import case, distinct, func, literal, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.db.session import get_db
 from app.models.asset import Asset
 from app.models.audit_event import AuditEvent
-from app.models.enums import ACTIVE_SCAN_MODULES, FindingStatus, ScanModule, ScanStatus, Severity, UserRole
+from app.models.enums import ACTIVE_SCAN_MODULES, active_scan_modules, FindingStatus, ScanModule, ScanStatus, Severity, UserRole
 from app.models.finding import Finding
 from app.models.finding_status_change import FindingStatusChange
 from app.models.project import Project
@@ -413,7 +413,7 @@ def scanner_health(f: Filters = Depends(filters), db: Session = Depends(get_db))
     from app.scanners.registry import registry
     out = []
     for caps in registry.list_capabilities():
-        if caps.synthetic or caps.module not in ACTIVE_SCAN_MODULES:
+        if caps.synthetic or caps.module not in active_scan_modules():
             continue
         last = db.scalar(f.jobs(select(ScanJob).where(ScanJob.scanner == caps.scanner_id), dated=False)
                          .order_by(ScanJob.created_at.desc()).limit(1))

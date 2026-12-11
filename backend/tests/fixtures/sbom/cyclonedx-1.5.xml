@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic fixture: CycloneDX 1.5, object-form tools, metadata manufacture, licence expression. -->
+<bom xmlns="http://cyclonedx.org/schema/bom/1.5" version="1">
+  <metadata>
+    <timestamp>2023-11-02T08:30:00+01:00</timestamp>
+    <tools>
+      <components>
+        <component type="application"><name>example-scanner</name><version>0.9</version></component>
+      </components>
+      <services>
+        <service><provider><name>Example SaaS</name></provider><name>example-sbom-service</name><version>2023.10</version></service>
+      </services>
+    </tools>
+    <manufacture><name>Example Devices Ltd</name></manufacture>
+  </metadata>
+  <components>
+    <component type="firmware" bom-ref="fw">
+      <name>device-firmware</name>
+      <version>7.1.2</version>
+      <hashes><hash alg="SHA-512">cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e</hash></hashes>
+      <licenses><expression>LicenseRef-Example-Proprietary OR GPL-2.0-only</expression></licenses>
+    </component>
+    <component type="operating-system" bom-ref="os"><name>example-linux</name><version>6.1</version></component>
+  </components>
+  <dependencies>
+    <dependency ref="fw"><dependency ref="os"/></dependency>
+  </dependencies>
+</bom>

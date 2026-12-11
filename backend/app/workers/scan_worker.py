@@ -43,7 +43,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db import rls
 from app.models.asset import Asset
-from app.models.enums import ScanStatus
+from app.models.enums import AssetType, ScanModule, ScanStatus
 from app.models.scan_job import ScanJob
 from app.scanners.registry import AdapterRegistry, UnknownAdapter, registry as default_registry
 from app.scanners.schemas import AdapterResult, ExecutionStatus, ScanTarget
@@ -52,11 +52,23 @@ from app.services.exceptions import NotFoundError, ScanNotAuthorized
 from app.services.scan_profile_service import get_profile
 from app.workers import cancellation
 from app.workers.heartbeat import LeaseKeeper, WorkerHeartbeat
+from app.workers.log_redaction import configure_worker_logging
 
 log = logging.getLogger("vapt360.worker")
+LEASE_LOST_REASON = "lease lost: this worker no longer owns the job"
 
 USER_CANCEL_REASON = "cancelled by user"
+# Phase 3 / SEC-1: target attributes that only this worker sets, from the organisation's registry record.
+REGISTRY_AUTH_ATTRIBUTES = ("registry_auth", "registry_auth_ref", "registry_auth_org", "registry_auth_host")
 WORKER_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+# C-01: bounded back-off after a failed loop iteration (poll interval doubled per consecutive failure, at most 60 s).
+MAX_ITERATION_BACKOFF_SECONDS = 60.0
+
+
+def iteration_backoff(poll_interval: float, failures: int) -> float:
+    return min(MAX_ITERATION_BACKOFF_SECONDS, max(poll_interval, 0.5) * (2 ** min(max(failures, 1) - 1, 10)))
 
 
 def new_worker_id() -> str:
@@ -87,6 +99,9 @@ class ScanWorker:
             raise ValueError("worker id must be 1-64 characters: letters, digits, '.', '_' or '-'")
         self.instance_id = uuid.uuid4()
         self.registry = registry if registry is not None else default_registry
+        # C-01: claim only jobs of modules this worker has adapters for (implemented or planned, so an unimplemented
+        # adapter still fails its job with adapter_unavailable as before); other modules wait for a capable worker.
+        self.claim_modules: frozenset[ScanModule] = frozenset(self.registry.supported_modules())
         self.lease_seconds = lease_seconds or settings.worker_lease_seconds
         self.heartbeat_seconds = heartbeat_seconds or settings.worker_heartbeat_seconds
         if self.heartbeat_seconds * 2 > self.lease_seconds:
@@ -171,6 +186,20 @@ class ScanWorker:
         with session:
             return fn(session, *args, **kwargs)
 
+    def _sweep_scratch(self) -> None:
+        """P1-4: delete image work directories left by a crashed predecessor (older than the longest run)."""
+        settings = get_settings()
+        if not settings.container_scan_work_dir:
+            return
+        try:
+            from app.scanners.container.syft_image import sweep_stale_work_dirs
+            removed = sweep_stale_work_dirs(settings.container_scan_work_dir,
+                                            older_than_seconds=settings.execution_max_duration_seconds + 600)
+            if removed:
+                log.warning("removed %s stale container-scan work director%s", removed, "y" if removed == 1 else "ies")
+        except Exception:  # noqa: BLE001 - housekeeping must never stop the worker
+            log.exception("scratch sweep failed")
+
     def start(self) -> None:
         """Register, recover what a dead predecessor left behind, go healthy
         and start the heartbeat. Raises WorkerIdInUse for a duplicate id."""
@@ -182,6 +211,7 @@ class ScanWorker:
         )
         self.registered = True
         log.info("worker %s registered%s", self.worker_id, " (takeover)" if reg.took_over else "")
+        self._sweep_scratch()
         with self._session() as db:
             self.recover_stale_jobs(db)
         self.detect_stale_workers()
@@ -301,13 +331,24 @@ class ScanWorker:
                  self.worker_id, self.poll_interval, self.lease_seconds, self.heartbeat_seconds)
         try:
             last_stale_check = 0.0
+            failures = 0
             while not self._stop.is_set():
-                with self._session() as db:
-                    self.recover_stale_jobs(db)
-                    processed = self.run_once(db)
-                if time.monotonic() - last_stale_check >= self.stale_seconds:
-                    self.detect_stale_workers()
-                    last_stale_check = time.monotonic()
+                try:
+                    with self._session() as db:
+                        self.recover_stale_jobs(db)
+                        processed = self.run_once(db)
+                    if time.monotonic() - last_stale_check >= self.stale_seconds:
+                        self.detect_stale_workers()
+                        last_stale_check = time.monotonic()
+                    failures = 0
+                except Exception as exc:  # noqa: BLE001 - C-01: one bad iteration must not end (or crash-loop) the worker
+                    failures += 1
+                    self._current_job_id = None
+                    # Fixed text only: the exception may carry row data. A job claimed in this iteration keeps its
+                    # lease and is recovered by the existing lease-expiry path (recover_stale_jobs).
+                    log.error("worker iteration failed (%s); backing off", type(exc).__name__)
+                    self._stop.wait(iteration_backoff(self.poll_interval, failures))
+                    continue
                 if not processed:
                     self._stop.wait(self.poll_interval)
         finally:
@@ -332,7 +373,8 @@ class ScanWorker:
         queue was empty or the worker is shutting down (no new claims)."""
         if self._stop.is_set():
             return None
-        job = scan_job_service.claim_next_job(db, self.worker_id, lease_seconds=self.lease_seconds)
+        job = scan_job_service.claim_next_job(db, self.worker_id, lease_seconds=self.lease_seconds,
+                                              modules=self.claim_modules)
         if job is None:
             return None
         self._current_job_id = job.id
@@ -482,6 +524,24 @@ class ScanWorker:
                        job_outcome="adapter_unavailable", reason="adapter_unavailable")
             return None, None
 
+        registry_attributes: dict[str, str] = {}
+        if asset.asset_type is AssetType.CONTAINER_IMAGE:
+            # Phase 3: the organisation must have registered (and kept enabled) the image's registry; the adapter
+            # additionally requires the operator allowlist. Only the auth MODE and the credential reference NAME are
+            # passed on; the credential itself is read from the operator's secret file by the adapter.
+            from app.services import container_registry_lookup
+            registry_record = container_registry_lookup.registry_for_asset(db, asset)
+            if registry_record is None:
+                self._fail(db, job, "authorization.revalidation",
+                           "the image's registry is not registered and enabled for this organisation", "denied",
+                           job_outcome="scope_rejected", reason="registry_not_allowed")
+                return None, None
+            # SEC-1: the credential's organisation and registry host come from this server-side lookup only.
+            registry_attributes = {"registry_auth": registry_record.auth_mode,
+                                   "registry_auth_ref": registry_record.credential_ref or "",
+                                   "registry_auth_org": str(registry_record.organization_id),
+                                   "registry_auth_host": registry_record.host}
+
         audit_service.record(
             db, "authorization.revalidated", outcome="success",
             detail=f"authorization {decision.authorization_reference} approval v{decision.approval_version} still valid",
@@ -490,9 +550,12 @@ class ScanWorker:
         )
         db.commit()
         attributes = dict(asset.attributes or {})
+        for key in REGISTRY_AUTH_ATTRIBUTES:     # SEC-1: never taken from stored asset data, only from the lookup above
+            attributes.pop(key, None)
         if job.artifact_id is not None:
             # Day 2 mobile: the job's own uploaded binary, never chosen by the adapter.
             attributes["artifact_id"] = str(job.artifact_id)
+        attributes.update(registry_attributes)
         if pinned_addresses:
             # Day 2: the addresses validated against the exclusions above; the
             # Nmap adapter scans exactly these instead of resolving again.
@@ -523,6 +586,10 @@ class ScanWorker:
             self._lease_renewer(job_id),
             interval_seconds=self.heartbeat_seconds,
             name=f"lease-{str(job_id)[:8]}",
+            # P1-4: losing the lease stops the scanner (process tree) instead of letting it run to completion
+            # and then discarding the result; the result is still discarded by _record_result.
+            on_lost=lambda reason: token.cancel(LEASE_LOST_REASON),
+            max_silence_seconds=self.lease_seconds,
         )
         try:
             with keeper:
@@ -567,6 +634,11 @@ class ScanWorker:
             # failure rolls back findings, occurrences and status together.
             try:
                 stats = finding_service.ingest_result(db, job, result)
+                if result.container_image is not None:
+                    # Phase 3: the image SBOM and its verified digests, in the same transaction as the completion.
+                    from app.services import container_result_service
+                    image_meta = container_result_service.record(db, job, result, worker_id=self.worker_id)
+                    meta.update(image_meta)
             except Exception as exc:
                 log.exception("finding ingestion failed for job %s", job_id)
                 keeper.stop()   # we are about to fail the job ourselves; no "renewal refused" noise
@@ -692,7 +764,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--once", action="store_true", help="register, process at most one job, stop")
     parser.add_argument("--log-level", default="INFO")
     args = parser.parse_args(argv)
-    logging.basicConfig(level=args.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    configure_worker_logging(args.log_level)   # quiet HTTP client loggers + redacting formatter (signed URLs)
+
+    # P1-5: scanner children (same user) must not read this process's environment or memory.
+    from app.workers.execution import make_process_non_dumpable
+    if make_process_non_dumpable():
+        log.info("worker process marked non-dumpable (scanner children cannot read its environment)")
+    # P0-1: never claim a job with a login that could bypass row-level security.
+    from app.core.config import get_settings
+    from app.db.runtime_security import UnsafeDatabaseRuntime, verify_runtime_database_security
+    from app.db.session import engine
+    try:
+        verify_runtime_database_security(engine, get_settings(), component="worker")
+    except UnsafeDatabaseRuntime as exc:
+        log.critical("%s", exc)
+        return 3
 
     worker = ScanWorker(args.worker_id)
     install_signal_handlers(worker)

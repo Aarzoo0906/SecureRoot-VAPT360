@@ -1,0 +1,18 @@
+# Keep the build context small and free of local state and secrets.
+node_modules/
+dist/
+dist-ssr/
+test-results/
+playwright-report/
+e2e/
+e2e-live/
+e2e-real/
+.env
+.env.*
+!.env.example
+*.local
+*.log
+.vscode/
+.idea/
+Dockerfile
+.dockerignore

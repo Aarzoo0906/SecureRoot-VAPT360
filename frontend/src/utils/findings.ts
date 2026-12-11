@@ -25,6 +25,7 @@ export const scannerLabel: Record<string, string> = {
   "zap-baseline": "OWASP ZAP",
   "nuclei-api": "Nuclei",
   "openapi-checks": "OpenAPI checks",
+  "sbom-analysis": "SBOM vulnerability analysis",
 };
 
 /** Adapters that can produce findings today (filter options). */

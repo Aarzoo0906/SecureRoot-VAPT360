@@ -47,7 +47,7 @@ export function userProjectsSummary(access: Pick<UserProjectAccess, "organizatio
 }
 
 export const originLabel = (origin: string): string =>
-  origin === "manual" ? "Manual" : origin === "backfill" ? "Migrated" : origin;
+  origin === "manual" ? "Manual" : origin === "backfill" ? "Migrated" : origin === "invitation" ? "Invitation" : origin;
 
 /**
  * Platform scope (Super Admin): project names and codes are tenant data and are

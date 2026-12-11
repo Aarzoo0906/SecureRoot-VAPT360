@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 
 log = logging.getLogger("vapt360.worker.heartbeat")
@@ -40,6 +41,8 @@ class LeaseKeeper:
         interval_seconds: float,
         max_consecutive_failures: int = 3,
         name: str = "lease-keeper",
+        on_lost: Callable[[str], None] | None = None,
+        max_silence_seconds: float | None = None,
     ) -> None:
         if interval_seconds <= 0:
             raise ValueError("interval_seconds must be positive")
@@ -52,6 +55,13 @@ class LeaseKeeper:
         self.consecutive_failures = 0
         self.lost = False          # ownership lost: renew() returned False
         self.unhealthy = False     # renew() kept raising (DB unreachable)
+        # P1-4 (2026-12-11): a worker that loses its lease must STOP, not just remember it. `on_lost(reason)` is
+        # called once (the worker cancels the running scanner's token). `max_silence_seconds` (= the lease
+        # length): when renewal has failed for that long the lease has certainly expired and another worker
+        # may recover the job, so ownership is treated as lost even though the database never said so.
+        self._on_lost = on_lost
+        self.max_silence_seconds = max_silence_seconds
+        self._last_success = time.monotonic()
 
     # -- lifecycle -------------------------------------------------------
     def start(self) -> "LeaseKeeper":
@@ -73,6 +83,15 @@ class LeaseKeeper:
         return self._thread.is_alive()
 
     # -- loop -----------------------------------------------------------
+    def _declare_lost(self, reason: str) -> None:
+        self.lost = True
+        log.error("%s", reason)
+        if self._on_lost is not None:
+            try:
+                self._on_lost(reason)
+            except Exception:  # noqa: BLE001 - the keeper must still stop
+                log.exception("lease-lost callback failed")
+
     def _loop(self) -> None:
         while not self._stop.wait(self.interval):
             try:
@@ -82,13 +101,18 @@ class LeaseKeeper:
                 log.exception("lease renewal failed (%s consecutive)", self.consecutive_failures)
                 if self.consecutive_failures >= self.max_consecutive_failures:
                     self.unhealthy = True
+                if (self.max_silence_seconds is not None
+                        and time.monotonic() - self._last_success >= self.max_silence_seconds):
+                    self._declare_lost("lease could not be renewed for longer than the lease itself; "
+                                       "stopping the job (another worker may recover it)")
+                    return
                 continue
             self.consecutive_failures = 0
             self.unhealthy = False
             if not ok:
-                self.lost = True
-                log.error("lease renewal refused: job is no longer owned by this worker")
+                self._declare_lost("lease renewal refused: job is no longer owned by this worker")
                 return
+            self._last_success = time.monotonic()
             self.renewals += 1
 
 

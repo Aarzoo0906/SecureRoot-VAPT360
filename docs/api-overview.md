@@ -213,7 +213,7 @@ Paths are relative to `/api/v1`.
 | POST | `/projects/{project_id}/assets` | admin | register an asset |
 | GET | `/projects/{project_id}/assets` | tenant member | assets of a project |
 | GET | `/assets/{asset_id}` | tenant member | one asset |
-| PATCH | `/assets/{asset_id}` | admin | update an asset (a target change invalidates scope approvals that include it) |
+| PATCH | `/assets/{asset_id}` | admin | update an asset (a target change invalidates scope approvals that include it); since the Phase 2 completion also `criticality` and `exposure` (null = unknown; audited before/after) |
 | DELETE | `/assets/{asset_id}` | admin | delete an asset |
 
 ### Authorizations (`routes/authorizations.py`)
@@ -346,6 +346,32 @@ visible), `date_from`, `date_to`, `module` (`web`/`api`/`mobile`/`network`),
 | Method | Path | Guard | Purpose |
 | --- | --- | --- | --- |
 | GET | `/audit-events` | admin | audit events of the caller's organisation (filters `project_id`, `scan_job_id`, `event_type`; `limit` <= 500); read-only, no write routes |
+
+### Optional modules (`app/modules/`)
+
+Mounted only when the module's feature flag is on; with every flag off these
+routes do not exist.
+
+| Method | Path | Guard | Purpose |
+| --- | --- | --- | --- |
+| GET | `/modules` | signed-in | enabled modules (`key`, `name`, `description`, `version`); mounted only when at least one module is enabled |
+| POST | `/sbom/documents` | analyst or admin + project write | upload one SBOM (raw body, not multipart) |
+| GET | `/sbom/documents`, `/sbom/documents/{id}` | tenant member + project read | document list and metadata |
+| GET | `/sbom/documents/{id}/download` | tenant member + project read | original file (audited) |
+| GET | `/sbom/documents/{id}/components`, `/sbom/documents/{id}/dependencies` | tenant member + project read | one document's components and relationships |
+| GET | `/sbom/components`, `/sbom/components/{identity_key}`, `/sbom/components/{identity_key}/relationships` | tenant member + project read | project component inventory, component detail with occurrences, dependencies and dependents |
+
+| GET | `/sbom/vulnerabilities`, `/sbom/vulnerabilities/{vuln_id}`, `/sbom/vulnerabilities/{vuln_id}/findings`, `/sbom/components/{identity_key}/vulnerabilities`, `/sbom/vulnerability-analyses/latest` | tenant member + project read | Phase 2A module `sbom-vulnerabilities` (needs `sbom` too): analysis results, vulnerability detail, related findings (read-only, at most 50) |
+| POST | `/sbom/vulnerability-analyses` | analyst or admin + project write | start a project analysis (202; 409 one already active, 429 rate limit, 503 capacity busy) |
+| GET | `/sbom/vulnerability-intelligence/status` | tenant member | catalogue counts per source; no live synchronisation |
+| GET | `/sbom/vulnerabilities?…&risk_level=&exploited=&vex_state=&sort=risk` | tenant member + project read | Phase 2 completion: prioritised list (contextual risk, KEV/EPSS, analyst VEX status, linked findings); see [phase2-completion.md](phase2-completion.md) |
+| GET | `/sbom/vulnerabilities/{vuln_id}/promotion`, `/sbom/findings/{finding_id}/sbom-links` | tenant member + project read | promotion eligibility; SBOM evidence of a finding with suggested (never automatic) status changes |
+| POST | `/sbom/vulnerabilities/{vuln_id}/promote`, `/sbom/vulnerabilities/{vuln_id}/links`; DELETE `/sbom/finding-links/{link_id}` | analyst or admin + project write | promote a pair to Finding Management (idempotent; uncertain matches need confirmation and a reason), link to an existing finding, remove a manual link (rate limit 60 / 10 min) |
+| POST | `/sbom/vex/documents`, `/sbom/vex/documents/{id}/withdraw`, `/sbom/vex/documents/{id}/correlate`, `/sbom/vex/decisions`, `/sbom/vex/decisions/{id}/reopen`; PATCH `/sbom/vex/decisions/{id}` | analyst or admin + project write | Phase 2B module `sbom-vex` (needs `sbom` and `sbom-vulnerabilities`): VEX upload (raw JSON ≤ 5 MiB; since the Phase 2 completion **202** with a queued document, processed in the background; `reimport=true` for withdrawn bytes), withdrawal, re-correlation, analyst decisions with `expected_version` |
+| GET | `/sbom/vex/documents[/{id}]`, `/sbom/vex/statements[/{id}]`, `/sbom/vex/reconciliation`, `/sbom/vex/vulnerabilities/{vuln_id}`, `/sbom/vex/components/{identity_key}`, `/sbom/vex/overview`, `/sbom/vex/status`, `/sbom/vex/decisions/{id}/history` | tenant member + project read | VEX documents, statements, reconciled pairs, intelligence, decision history |
+
+Parameters, responses and status codes: [sbom-management.md](sbom-management.md), section 5;
+vulnerability analysis: [vulnerability-intelligence.md](vulnerability-intelligence.md), section 9; VEX: [vex.md](vex.md), section 8.
 
 ---
 

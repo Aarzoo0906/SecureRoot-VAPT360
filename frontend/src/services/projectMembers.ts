@@ -18,7 +18,7 @@ export interface ProjectMember {
   user_is_active: boolean;
   role: MemberRole;
   effective_role: MemberRole;
-  origin: "backfill" | "manual";
+  origin: "backfill" | "manual" | "invitation";
   created_by_id: string | null;
   created_at: string;
   updated_at: string;

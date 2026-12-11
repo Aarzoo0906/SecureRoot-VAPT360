@@ -138,3 +138,21 @@
     border: 2px solid var(--color-surface-base);
   }
 }
+
+/* Thin, low-contrast scrollbar for panels that scroll on their own (sidebar navigation). 2026-12-11. */
+@layer utilities {
+  .scrollbar-subtle {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border) transparent;
+  }
+  .scrollbar-subtle::-webkit-scrollbar {
+    width: 6px;
+  }
+  .scrollbar-subtle::-webkit-scrollbar-thumb {
+    background: var(--color-border);
+    border: 0;
+  }
+  .scrollbar-subtle::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}

@@ -32,7 +32,6 @@ from app.scanners.errors import (
     ExecutionTimeout,
     InvalidConfiguration,
     InvalidScannerOutput,
-    ScannerExecutionFailure,
     UnsupportedScannerVersion,
     UnsupportedTarget,
 )

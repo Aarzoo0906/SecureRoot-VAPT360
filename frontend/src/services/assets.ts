@@ -23,7 +23,9 @@
 import { request } from "./api.ts";
 
 /** Registrable types: the four assessment categories (web, API, mobile, network). */
-export type RegistrableAssetType = "domain" | "ip_address" | "network_range" | "web_application" | "api" | "mobile_application";
+export type RegistrableAssetType = "domain" | "ip_address" | "network_range" | "web_application" | "api" | "mobile_application"
+  // Phase 3: registrable only while the "container-scanning" module is enabled (never listed in ASSET_TYPES).
+  | "container_image";
 /**
  * Retired cloud types. The backend keeps these enum values for historical
  * rows, so the API may still return them; the UI only displays them and
@@ -33,9 +35,14 @@ export type RetiredAssetType = "cloud_account" | "kubernetes_cluster";
 /** Any asset type the API may return (registrable plus retired historical values). */
 export type AssetType = RegistrableAssetType | RetiredAssetType;
 export const ASSET_TYPES: readonly RegistrableAssetType[] = ["domain", "ip_address", "network_range", "web_application", "api", "mobile_application"];
+/** Phase 3: the container image type, offered only while the "container-scanning" module is enabled. */
+export const CONTAINER_ASSET_TYPE = "container_image" as const;
+/** The types a registration form may offer, given whether container scanning is enabled. */
+export const registrableAssetTypes = (containerScanning: boolean): readonly RegistrableAssetType[] =>
+  containerScanning ? [...ASSET_TYPES, CONTAINER_ASSET_TYPE] : ASSET_TYPES;
 export const RETIRED_ASSET_TYPES: readonly RetiredAssetType[] = ["cloud_account", "kubernetes_cluster"];
 export const isRegistrableAssetType = (type: string): type is RegistrableAssetType =>
-  (ASSET_TYPES as readonly string[]).includes(type);
+  (ASSET_TYPES as readonly string[]).includes(type) || type === CONTAINER_ASSET_TYPE;
 
 /** Scalar-only attributes (≤20 keys, ≤500 chars each, ≤4 KiB, no credential-like keys). */
 export type AssetAttributes = Record<string, string | number | boolean | null>;
@@ -50,9 +57,17 @@ export interface Asset {
   attributes: AssetAttributes;
   /** Cached "approved for assessment right now"; see getAssetAuthorizationStatus for the reasoned decision. */
   is_in_scope: boolean;
+  /** Phase 2 completion: contextual-risk inputs; null = unknown (never assumed safe). */
+  criticality?: AssetCriticality | null;
+  exposure?: AssetExposure | null;
   created_at: string;
   updated_at: string;
 }
+
+export const ASSET_CRITICALITIES = ["critical", "high", "medium", "low"] as const;
+export type AssetCriticality = (typeof ASSET_CRITICALITIES)[number];
+export const ASSET_EXPOSURES = ["internet_facing", "internal", "isolated"] as const;
+export type AssetExposure = (typeof ASSET_EXPOSURES)[number];
 
 export interface AssetCreate {
   name: string;
@@ -60,6 +75,8 @@ export interface AssetCreate {
   target: string;
   description?: string | null;
   attributes?: AssetAttributes;
+  criticality?: AssetCriticality | null;
+  exposure?: AssetExposure | null;
 }
 
 /** PATCH body: `asset_type` is not changeable; `attributes` replaces the whole object ({} clears). */
@@ -68,14 +85,20 @@ export interface AssetUpdate {
   target?: string;
   description?: string | null;
   attributes?: AssetAttributes;
+  /** null marks the value unknown again (audited before/after). */
+  criticality?: AssetCriticality | null;
+  exposure?: AssetExposure | null;
 }
 
 /** The four active assessment modules. */
-export type ActiveScanModule = "web" | "api" | "mobile" | "network";
+export type ActiveScanModule = "web" | "api" | "mobile" | "network" | "container";
 /** Retired cloud modules: historical jobs/profiles only, never selectable. */
 export type RetiredScanModule = "public_cloud" | "private_cloud";
+/** Phase 2 completion: evidence-only jobs of promoted SBOM findings (display only). */
+export type EvidenceScanModule = "sbom";
 /** Any module the API may return (active plus retired historical values). */
-export type ScanModule = ActiveScanModule | RetiredScanModule;
+export type ScanModule = ActiveScanModule | RetiredScanModule | EvidenceScanModule;
+/** The four core modules offered everywhere; "container" (Phase 3) only appears through its own module pages. */
 export const ACTIVE_SCAN_MODULES: readonly ActiveScanModule[] = ["web", "api", "mobile", "network"];
 export type AuthorizationStatus = "draft" | "active" | "revoked";
 export type DecisionReason = "approved" | "no_authorization" | "asset_excluded" | "not_in_scope" | "asset_type_unsupported"

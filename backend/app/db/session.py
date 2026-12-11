@@ -16,13 +16,26 @@ rls.install()       # per-transaction role + tenant context for row-level securi
 
 settings = get_settings()
 
+
+
+def connection_options(s) -> str:
+    """libpq `options` for the P1-2 server-side timeouts (only the non-zero ones)."""
+    parts = [f"-c {name}={value}" for name, value in (
+        ("statement_timeout", s.db_statement_timeout_ms), ("lock_timeout", s.db_lock_timeout_ms),
+        ("idle_in_transaction_session_timeout", s.db_idle_in_transaction_timeout_ms)) if value]
+    return " ".join(parts)
+
+
+_options = connection_options(settings)
 engine = create_engine(
     settings.database_url,
     pool_pre_ping=True,   # drop stale connections transparently
     pool_size=5,
     max_overflow=10,
+    pool_timeout=settings.db_pool_timeout_seconds,   # P1-2: fail fast instead of queueing for 30 s
     pool_recycle=1800,
     echo=False,
+    connect_args={"options": _options} if _options else {},
 )
 
 SessionLocal = sessionmaker(

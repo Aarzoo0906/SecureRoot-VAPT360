@@ -7,6 +7,68 @@
   {%- else -%}{{ value }}{%- endif -%}
 {%- endmacro -%}
 {%- macro sev(meta) -%}<span class="sev sev-{{ meta.key }}">{{ meta.label }}</span>{%- endmacro -%}
+{%- macro band(key, label) -%}<span class="sev sev-{{ key }}">{{ label }}</span>{%- endmacro -%}
+{%- macro bars(rows, what) -%}
+  <table class="grid bars">
+    <thead><tr><th class="w-change">{{ what }}</th><th class="num w-num">Count</th><th>Distribution</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr><td>{{ band(r.key, r.label) }}</td><td class="num">{{ r.count }}</td>
+        <td><div class="bar"><div class="bar-fill fill-{{ r.key }}" style="width: {{ r.pct }}%"></div></div></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{%- endmacro -%}
+{%- macro sevband(key) -%}{{ band(key, "Undetermined" if key == "unscored" else key | capitalize) }}{%- endmacro -%}
+{%- macro set_summary(s, what, exploit) -%}
+  <table class="grid compact narrow">
+    <tbody>
+      <tr><td>Vulnerability records ({{ what }})</td><td class="num"><strong>{{ s.total }}</strong></td></tr>
+      <tr><td>Best match: confirmed / probable / insufficient information</td><td class="num">{{ s.counts.confirmed }} / {{ s.counts.probable }} / {{ s.counts.insufficient }}</td></tr>
+      <tr><td>Affected components</td><td class="num">{{ s.counts.affected_components }}</td></tr>
+      <tr><td>Listed in CISA KEV{% if not exploit.kev %} <span class="na">(KEV data not loaded)</span>{% endif %}</td><td class="num">{{ s.counts.kev }}</td></tr>
+      <tr><td>Undetermined contextual risk (no CVSS score)</td><td class="num">{{ s.counts.undetermined_risk }}</td></tr>
+      <tr><td>Promoted to a formal finding</td><td class="num">{{ s.counts.with_findings }}</td></tr>
+    </tbody>
+  </table>
+  <div class="two-col">
+    <div><h4>Severity (CVSS base score)</h4>{{ bars(s.counts.severity_rows, "Severity") }}</div>
+    <div><h4>Contextual risk</h4>{{ bars(s.counts.risk_rows, "Risk level") }}</div>
+  </div>
+  {% if s.truncated %}<p class="callout">This set holds {{ s.total }} records; the report lists and counts the {{ s.counts.total }} highest-risk (report limit). The complete list is available from the vulnerability pages and exports.</p>{% endif %}
+  {% if s.excluded_by_severity %}<p class="callout">{{ s.excluded_by_severity }} record(s) are outside the selected severities and are counted above but not listed below.</p>{% endif %}
+{%- endmacro -%}
+{%- macro vuln_records(rows, exploit) -%}
+  <table class="grid compact records">
+    <thead><tr><th class="w-name">Vulnerability</th><th>Affected package · installed version · match · fixed in</th>
+      <th class="w-sev">Severity (CVSS)</th><th class="w-sev">Contextual risk</th><th class="w-type">Exploitation</th>
+      <th class="w-type">VEX status / analyst decision</th><th class="w-ref">Finding</th></tr></thead>
+    {% for v in rows %}
+    <tbody class="record">
+      <tr>
+        <td class="mono wrap"><strong>{{ v.id }}</strong>{% if v.image %}<br><span class="muted">Image: {{ v.image }}</span>{% endif %}</td>
+        <td class="wrap">{% for c in v.components_list %}<span class="mono">{{ c.package or "(unnamed)" }} {{ c.version or "(no version)" }}</span> · {{ c.match }}{% if c.ecosystem %} · <span class="muted">{{ c.ecosystem }}</span>{% endif %}
+          <br><span class="small">Fixed in: {{ c.fixed | join(", ") if c.fixed else "no fixed version published" }}</span>{% if c.purl %}<br><span class="muted mono small">{{ c.purl }}</span>{% endif %}{% if not loop.last %}<br>{% endif %}{% else %}<span class="na">Component association not recorded</span>{% endfor %}
+          {% if v.components_more %}<br><span class="muted">and {{ v.components_more }} more component(s)</span>{% endif %}</td>
+        <td>{{ sevband(v.severity) }}{% if v.score is not none %} {{ "%.1f" | format(v.score) }}{% if v.score_origin == "calculated" %}<span class="muted"> calc.</span>{% endif %}{% else %}<br><span class="na">No CVSS score</span>{% endif %}</td>
+        <td>{{ v.risk_label }}{% if v.provisional %}<span class="muted"> (provisional)</span>{% endif %}</td>
+        <td>{% if v.kev %}<strong>CISA KEV</strong>{% elif exploit.kev %}Not in KEV{% else %}<span class="na">KEV not loaded</span>{% endif %}<br>
+          {% if v.epss is not none %}EPSS {{ "%.2f" | format(v.epss * 100) }}%{% elif exploit.epss %}<span class="muted">No EPSS score</span>{% else %}<span class="na">EPSS not loaded</span>{% endif %}</td>
+        <td>{{ v.vex or "No VEX status" }}{% for d in v.decisions %}<br><span class="small">Analyst: {{ d.status }}{% if d.justification %} ({{ d.justification }}){% endif %}, {{ d.state }}, {{ d.at | date }}</span>{% endfor %}{% if v.stale %}<br><span class="no small">Decision stale</span>{% endif %}</td>
+        <td class="mono">{{ v.findings | join(", ") if v.findings else "Not promoted" }}</td>
+      </tr>
+      <tr class="rec-detail"><td colspan="7" class="wrap small">
+        {% if v.summary %}<strong>{{ v.summary }}</strong>{% else %}<span class="na">No summary in the advisory</span>{% endif %}
+        {% if v.details %}<br>{{ v.details }}{% endif %}
+        <br><span class="muted">Advisory source(s): {{ v.advisories | join("; ") if v.advisories else "not recorded" }}</span></td></tr>
+    </tbody>
+    {% endfor %}
+  </table>
+{%- endmacro -%}
+{%- set sc = supply_chain_selected -%}
+{%- set sec_hist = 10 if sc else 5 -%}
+{%- set sec_rem = 11 if sc else 6 -%}
+{%- set sec_notes = 12 if sc else 7 -%}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -56,7 +118,15 @@
     <li><a href="#summary">Executive summary</a></li>
     <li><a href="#severity">Severity distribution</a></li>
     <li><a href="#findings">Detailed findings</a></li>
-    <li><a href="#remediation">Remediation summary</a></li>
+    {% if sc %}
+    <li><a href="#sbom">Software supply chain: SBOM inventory</a></li>
+    <li><a href="#sbom-vulns">SBOM vulnerability intelligence</a></li>
+    <li><a href="#vex">VEX statements and analyst decisions</a></li>
+    <li><a href="#containers">Container image security</a></li>
+    <li><a href="#container-vulns">Container vulnerability intelligence</a></li>
+    {% endif %}
+    <li><a href="#history">Coverage and scan history</a></li>
+    <li><a href="#remediation">Remediation summary and recommendations</a></li>
     <li><a href="#method">Scope notes and limitations</a></li>
   </ol>
 </section>
@@ -166,11 +236,61 @@
     <tr class="total"><td>Total</td><td class="num">{{ summary.total }}</td></tr>
     </tbody>
   </table>
+  <h3>Results at a glance</h3>
+  <table class="grid compact">
+    <thead><tr><th class="w-title">Measure</th><th class="num w-num">Count</th><th>What it counts</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Formal findings</strong></td><td class="num"><strong>{{ summary.total }}</strong></td><td class="small">Findings in Finding Management matching this report's options (section 4).</td></tr>
+      {% if sc %}{% set K = supply_chain.combined %}
+      <tr><td>SBOM vulnerability matches</td><td class="num">{{ K.sbom }}</td><td class="small">Vulnerability records on uploaded SBOM components (section 6). Not findings unless promoted.</td></tr>
+      <tr><td>Container vulnerability matches</td><td class="num">{{ K.container }}</td><td class="small">Vulnerability records on container image components (section 9). Not findings unless promoted.</td></tr>
+      <tr><td>Combined vulnerability records</td><td class="num">{{ K.records }}</td><td class="small">Record count: SBOM plus container records. It is not a count of unique vulnerabilities:
+        the records hold {{ K.distinct }} distinct identifier(s){% if K.overlap %}, {{ K.overlap }} appearing in more than one set{% else %} (no identifier appears in both sets){% endif %}.</td></tr>
+      <tr><td>Components affected by a match</td><td class="num">{{ K.affected_components }}</td><td class="small">Distinct components with at least one vulnerability record.</td></tr>
+      <tr><td>Records listed in CISA KEV</td><td class="num">{{ K.kev }}</td><td class="small">Distinct identifiers known to be exploited.{% if not supply_chain.exploit_data.kev %} KEV data is not loaded.{% endif %}</td></tr>
+      <tr><td>Components in the SBOM inventory</td><td class="num">{{ supply_chain.components_total }}</td><td class="small">{{ supply_chain.document_counts.active }} active SBOM document(s); {{ supply_chain.not_assessed_total }} distinct component(s) not evaluated or not identifiable.</td></tr>
+      <tr><td>Container images</td><td class="num">{{ supply_chain.containers.image_total }}</td><td class="small">Container image assets in this report.</td></tr>
+      {% endif %}
+      <tr><td>Assets assessed</td><td class="num">{{ scope.assessed_count }}</td><td class="small">Of {{ scope.assets_selected }} selected asset(s), assessed by at least one completed scan.</td></tr>
+      <tr><td>Assessment period</td><td colspan="2">{% if assessment_period.start %}{{ assessment_period.start | date }} to {{ assessment_period.end | date }}{% else %}<span class="na">No completed scan in the period</span>{% endif %}</td></tr>
+    </tbody>
+  </table>
+  {% if sc %}<p class="muted small">Formal findings, SBOM matches and container matches are three different kinds of record and are never added into a single "findings" total.
+    A match promoted by an analyst also appears as a formal finding.</p>{% endif %}
   <p class="muted small">
     Coverage: {{ scope.assessed_count }} of {{ scope.assets_selected }} selected assets were assessed by at least one completed scan;
     {{ scope.authorized_count }} are inside approved scope at report time.
     {% if scope.other_jobs %}{{ scope.other_jobs }} scan job(s) in the period did not complete and contribute no results.{% endif %}
   </p>
+
+  <h3>Overall risk posture</h3>
+  <div class="posture posture-{{ posture.key }}">
+    <p class="posture-label">{{ posture.label }}</p>
+    <p>{{ posture.text }}</p>
+    {% if posture.supply_chain is defined %}<p>Software supply chain: {{ posture.supply_chain }}</p>{% endif %}
+    <p class="muted small">Rule: {{ posture.rule }}</p>
+  </div>
+
+  <h3>Coverage by assessment category</h3>
+  <table class="grid">
+    <thead><tr><th class="w-title">Category</th><th>State</th><th class="num w-num">Completed</th><th class="num w-num">Failed</th><th class="num w-num">Findings</th></tr></thead>
+    <tbody>
+    {% for r in category_rows %}
+      <tr><td>{{ r.label }}</td>
+        <td>{% if r.state == "Assessed" %}<span class="yes">{{ r.state }}</span>{% elif r.state.startswith("Attempted") or r.state == "Not tested" %}<span class="no">{{ r.state }}</span>{% else %}<span class="muted">{{ r.state }}</span>{% endif %}</td>
+        <td class="num">{{ r.completed }}</td><td class="num">{{ r.failed }}</td>
+        <td class="num">{{ r.findings if r.selected else "—" }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted small">Scan jobs on the selected assets in the reported period. "Not tested" means no scan of that category exists for these
+    assets; no conclusion is drawn about it. Software supply chain counts SBOM analysis and container image scan jobs.
+    {% if excluded.total %}<strong>{{ excluded.total }} finding(s)</strong> matching the other options are outside the selected categories and are not included (section {{ sec_notes }}).{% endif %}</p>
+
+  <h3>Key observations</h3>
+  <ul class="prose">
+    {% for o in observations %}<li>{{ o }}</li>{% endfor %}
+  </ul>
 </section>
 
 {# ================================================== SEVERITY DISTRIBUTION #}
@@ -213,6 +333,7 @@
     <table class="kv compact">
       <tr><th>Affected asset</th><td>{{ f.asset_name }} <span class="mono wrap">({{ f.asset_target }})</span></td></tr>
       <tr><th>Asset type</th><td>{{ f.asset_type }}</td></tr>
+      <tr><th>Category</th><td>{{ f.category }}</td></tr>
       <tr><th>Location</th><td class="mono wrap">{{ na(f.location) }}</td></tr>
       <tr><th>Source</th><td>{{ f.scanner }} · rule <span class="mono">{{ na(f.rule) }}</span>
         · scanner severity {{ na(f.scanner_severity, "not provided") }} · confidence {{ f.confidence }}</td></tr>
@@ -267,9 +388,282 @@
   {% endif %}
 </section>
 
+{% if sc %}{% set S = supply_chain %}
+{# ============================================================ SBOM INVENTORY #}
+<section id="sbom" class="section break-before">
+  <h2>5. Software supply chain: SBOM inventory</h2>
+  <p class="note">Software bills of materials (SBOMs) in this project: uploaded SBOMs and SBOMs generated by container image scans. The inventory is the
+    state at report time. The asset selection narrows the documents (by their asset and by container image); status and date options apply to findings only.</p>
+  <h3>5.1 SBOM documents</h3>
+  <table class="grid compact">
+    <thead><tr><th>Document</th><th class="w-type">Format</th><th class="w-type">Origin</th><th class="w-status">Import</th><th class="num w-num">Comp.</th><th class="num w-num">Deps</th><th class="w-date">Imported</th></tr></thead>
+    <tbody>
+    {% for d in S.documents %}
+      <tr><td class="wrap">{{ d.name }}{% if d.archived %} <span class="muted">(archived)</span>{% endif %}<br><span class="hash mono">SHA-256 {{ d.sha256 }}</span></td>
+        <td>{{ d.format or "Not recognised" }}{% if d.spec %} {{ d.spec }}{% endif %}{% if d.serialization %}<br><span class="muted">{{ d.serialization }}</span>{% endif %}</td>
+        <td>{{ d.origin }}</td>
+        <td>{% if d.status == "completed" %}<span class="yes">Completed</span>{% else %}<span class="no">{{ d.status | capitalize }}</span>{% if d.errors %}<br><span class="muted">{{ d.errors }} validation error(s)</span>{% endif %}{% endif %}</td>
+        <td class="num">{{ d.components }}</td><td class="num">{{ d.dependencies }}</td><td>{{ d.imported_at | date }}</td></tr>
+    {% else %}
+      <tr><td colspan="7" class="na">No SBOM documents are imported for this project.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted small">{{ S.document_counts.total }} document(s) in this report: {{ S.document_counts.active }} active ({{ S.document_counts.uploaded_active }} uploaded,
+    {{ S.document_counts.image_active }} generated from container images), {{ S.document_counts.failed }} failed import (rejected, not analysed), {{ S.document_counts.archived }} archived.
+    {% if S.document_counts.excluded_by_assets %}{{ S.document_counts.excluded_by_assets }} document(s) belong to assets outside this report's selection and are not included.{% endif %}</p>
+
+  <h3>5.2 Vulnerability assessment coverage</h3>
+  {% if S.analysis %}
+  <p>Latest completed analysis {{ S.analysis.completed_at | dt }} over {{ S.analysis.documents }} document(s) and {{ S.analysis.components }} component(s),
+    against an advisory catalogue snapshot of {{ S.analysis.catalogue_snapshot_at | dt if S.analysis.catalogue_snapshot_at else "unknown time" }}
+    ({{ S.analysis.catalogue_records if S.analysis.catalogue_records is not none else "unknown number of" }} records).</p>
+  {% if S.analysis.stale %}<div class="callout">An SBOM was imported after this analysis completed; its components are not yet reflected below.</div>{% endif %}
+  <table class="grid">
+    <thead><tr><th class="w-title">Coverage</th><th class="num w-num">Components</th><th>Meaning</th></tr></thead>
+    <tbody>
+    {% for c in S.coverage %}<tr><td>{{ c.label }}</td><td class="num">{{ c.count }}</td><td class="small">{{ c.explanation }}</td></tr>{% endfor %}
+    <tr class="total"><td>Distinct components analysed</td><td class="num">{{ S.coverage_identities }}</td><td></td></tr>
+    </tbody>
+  </table>
+  <p class="small"><strong>{{ S.not_assessed_total }}</strong> distinct component(s) were not evaluated or are not identifiable. They are not reported as free of
+    vulnerabilities; section {{ sec_rem }} lists what is needed to assess them.</p>
+  <h4>By ecosystem</h4>
+  <table class="grid compact narrow">
+    <thead><tr><th>Ecosystem</th><th class="num w-num">Components</th><th class="num w-num">Matched</th><th>Assessment</th></tr></thead>
+    <tbody>
+    {% for e in S.ecosystems %}<tr><td class="mono">{{ e.ecosystem }}</td><td class="num">{{ e.total }}</td><td class="num">{{ e.matched }}</td>
+      <td>{% if e.assessed %}<span class="yes">{{ e.status }}</span>{% else %}<span class="no">{{ e.status }}</span>{% endif %}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="na">{% if S.analysis_pending %}A vulnerability analysis is queued or running; no completed analysis exists yet.{% else %}No completed vulnerability analysis exists for this project: the inventory below has not been assessed and no vulnerability conclusion is drawn.{% endif %}</p>
+  {% endif %}
+
+  <h3>5.3 Component inventory</h3>
+  {% if S.components %}
+  {% if S.components_truncated %}<p class="callout">Showing the first {{ S.components | length }} of {{ S.components_total }} components (report limit {{ S.limits.components }}). The complete inventory is available from the SBOM pages and exports.</p>{% else %}<p class="muted small">All {{ S.components_total }} component entries of the active documents, per document (a component in several documents is listed in each).</p>{% endif %}
+  {% for doc, comps in S.components | groupby("document") %}
+    <h4>{{ doc }} · {{ comps | length }} component{{ "" if comps | length == 1 else "s" }}</h4>
+    <table class="grid compact">
+      <thead><tr><th class="w-title">Component</th><th class="w-type">Version</th><th>Package URL (purl)</th><th class="w-change">Coverage</th></tr></thead>
+      <tbody>
+      {% for c in comps %}<tr><td class="wrap">{{ c.name }}</td><td class="mono wrap">{{ c.version or "—" }}</td><td class="mono wrap">{{ c.purl or "None (not identifiable)" }}</td><td class="small">{{ c.coverage }}</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  {% endfor %}
+  {% else %}<p class="na">No components: no active SBOM document in this report.</p>{% endif %}
+
+  <h3>5.4 Dependency relationships</h3>
+  {% if S.dependencies %}
+  {% if S.dependencies_truncated %}<p class="muted small">Showing {{ S.dependencies | length }} of {{ S.dependencies_total }} relationships.</p>{% endif %}
+  <table class="grid compact">
+    <thead><tr><th>From</th><th class="w-type">Relationship</th><th>To</th><th class="w-name">Document</th></tr></thead>
+    <tbody>
+    {% for d in S.dependencies %}<tr><td class="wrap">{{ d.source }}</td><td>{{ d.type }}{% if d.resolution != "resolved" %}<br><span class="muted">{{ d.resolution }}</span>{% endif %}</td><td class="wrap">{{ d.target }}</td><td class="wrap small">{{ d.document }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="na">The active SBOM documents declare no dependency relationships.</p>{% endif %}
+</section>
+
+{# ================================================= SBOM VULNERABILITIES #}
+<section id="sbom-vulns" class="section break-before">
+  <h2>6. SBOM vulnerability intelligence</h2>
+  <p class="note">Vulnerability matches on the components of the <strong>uploaded</strong> SBOM documents (container images are in section 9). Each
+    vulnerability identifier is one record, however many sources or components it has; its components are listed with it. These are matches, not formal
+    findings: only those an analyst promoted are findings (section 4, Finding column). Severity is the highest CVSS base score from the advisory sources
+    (OSV, NVD); "calc." marks a score calculated from a CVSS v3 vector; "Undetermined" means no source supplied a score. Contextual risk combines severity,
+    exploitation (CISA KEV, EPSS) and the asset's criticality and exposure; it is provisional where those are not set.</p>
+  {% if S.sbom_set is none %}
+  <p class="na">No completed vulnerability analysis exists for this project, so no vulnerability is reported. This is not evidence that the components are free of vulnerabilities.</p>
+  {% elif S.sbom_set.documents == 0 %}
+  <p class="na">No active uploaded SBOM document is in this report, so no SBOM vulnerability record applies.</p>
+  {% else %}
+  <h3>6.1 Summary</h3>
+  {{ set_summary(S.sbom_set, "uploaded SBOMs", S.exploit_data) }}
+  <h3>6.2 Vulnerability records</h3>
+  {% if S.sbom_set.rows %}{{ vuln_records(S.sbom_set.rows, S.exploit_data) }}
+  {% elif S.sbom_set.total %}<p class="na">No record is within the selected severities.</p>
+  {% else %}<p class="na">The latest analysis matched no vulnerability on these components. Components that were not evaluated (section 5.2) are not covered by this result.</p>{% endif %}
+  {% endif %}
+  <h3>6.3 Vulnerability matches promoted to findings</h3>
+  {% if S.promoted %}
+  <table class="grid compact">
+    <thead><tr><th class="w-ref">Ref</th><th class="w-name">Vulnerability</th><th>Finding</th><th class="w-sev">Severity</th><th class="w-status">Status</th><th class="w-name">Asset</th></tr></thead>
+    <tbody>
+    {% for p in S.promoted %}<tr><td class="mono">{{ p.ref or "—" }}</td><td class="mono wrap">{{ p.canonical_id }}</td><td class="wrap">{{ p.title }}<br><span class="muted mono">{{ p.purl or "" }}</span></td>
+      <td>{{ sev(p.severity) }}</td><td>{{ p.status }}</td><td class="wrap">{{ p.asset }}<br><span class="muted">{{ p.asset_type }}</span></td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <p class="muted small">Promoted findings are detailed once, in section 4. A dash in Ref means the finding exists but this report's options exclude it.</p>
+  {% else %}<p class="na">No vulnerability match has been promoted to a finding.</p>{% endif %}
+</section>
+
+{# ==================================================================== VEX #}
+<section id="vex" class="section break-before">
+  <h2>7. VEX statements and analyst decisions</h2>
+  {% set X = S.vex %}
+  <p class="note">VEX (Vulnerability Exploitability eXchange) records whether a vulnerability affects a component. <strong>Supplier statements</strong> are quoted
+    as stated in imported VEX documents; their authorship is not verified by the platform. <strong>Analyst decisions</strong> are made in this platform by the
+    assessment team, carry a justification and history, and take precedence over statements for the reported VEX status. The two are listed separately.</p>
+  {% if not X.enabled %}<p class="callout">The VEX module is not enabled on this server: statuses below are shown for the record and are not applied to contextual risk.</p>{% endif %}
+  <h3>7.1 VEX documents</h3>
+  <table class="grid compact">
+    <thead><tr><th>Document</th><th class="w-type">Format</th><th class="w-name">Author (as stated)</th><th class="w-status">Import</th><th class="w-status">Lifecycle</th><th class="num w-num">Stmts</th></tr></thead>
+    <tbody>
+    {% for d in X.documents %}<tr><td class="wrap">{{ d.name }}<br><span class="muted small">imported {{ d.imported_at | date }}{% if d.issued_at %} · issued {{ d.issued_at | date }}{% endif %}</span></td><td>{{ d.format or "Not recognised" }}{% if d.spec %} {{ d.spec }}{% endif %}</td><td class="wrap">{{ d.author or "—" }}{% if d.provenance %}<br><span class="muted">provenance {{ d.provenance }}</span>{% endif %}</td>
+      <td>{% if d.status == "completed" %}<span class="yes">Completed</span>{% else %}<span class="no">{{ d.status | capitalize }}</span>{% if d.error %}<br><span class="muted mono">{{ d.error }}</span>{% endif %}{% endif %}</td><td>{{ d.lifecycle }}</td><td class="num">{{ d.statements }}</td></tr>
+    {% else %}<tr><td colspan="6" class="na">No VEX documents are imported for this project.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <h3>7.2 Supplier VEX statements</h3>
+  {% if X.statements %}
+  {% if X.statements_truncated %}<p class="muted small">Showing {{ X.statements | length }} of {{ X.statement_total }} statements.</p>{% endif %}
+  <table class="grid compact">
+    <thead><tr><th class="w-name">Vulnerability</th><th>Product / affected components</th><th class="w-type">Supplier status</th><th class="w-change">Justification / impact</th><th class="w-type">Correlation</th></tr></thead>
+    <tbody>
+    {% for s in X.statements %}<tr><td class="mono wrap">{{ s.vulnerability }}{% if s.canonical_id != s.vulnerability %}<br><span class="muted">{{ s.canonical_id }}</span>{% endif %}</td>
+      <td class="wrap"><span class="mono">{{ s.product }}</span>{% if s.components %}<br><span class="muted">{{ s.components | join(", ") }}</span>{% endif %}<br><span class="muted small">{{ s.document }}{% if s.author %} · {{ s.author }}{% endif %}{% if s.timestamp %} · stated {{ s.timestamp | date }}{% endif %}</span></td>
+      <td>{{ s.status }}</td>
+      <td class="wrap">{{ s.justification or "No justification stated" }}{% if s.impact %}<br><span class="small">{{ s.impact | truncate(300) }}</span>{% endif %}{% if s.action %}<br><span class="small">Action: {{ s.action | truncate(300) }}</span>{% endif %}</td>
+      <td>{{ s.correlation }}{% if s.correlation_reason %}<br><span class="muted small">{{ s.correlation_reason }}</span>{% endif %}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="na">No supplier VEX statements are recorded.</p>{% endif %}
+  <h3>7.3 Analyst VEX decisions</h3>
+  {% if X.decisions %}
+  {% if X.decisions_truncated %}<p class="muted small">Showing {{ X.decisions | length }} of {{ X.decision_total }} decisions.</p>{% endif %}
+  {% for d in X.decisions %}
+  <table class="grid compact decision">
+    <thead><tr><th class="w-name">Vulnerability</th><th class="w-name">Component</th><th class="w-type">Decision</th><th>Justification and rationale</th><th class="w-by">Review</th></tr></thead>
+    <tbody>
+    <tr><td class="mono wrap">{{ d.canonical_id }}</td><td class="wrap">{{ d.component }}</td><td>{{ d.status }}</td>
+      <td class="wrap">{{ d.justification or "No justification recorded" }}{% if d.comment %}<br><span class="small">{{ d.comment | truncate(400) }}</span>{% endif %}{% if d.remediation %}<br><span class="small">Remediation: {{ d.remediation | truncate(300) }}</span>{% endif %}</td>
+      <td class="small">{{ d.state }} · v{{ d.version }}<br>{{ d.by }}<br>decided {{ d.created_at | dt }}{% if d.at != d.created_at %}<br>updated {{ d.at | dt }}{% endif %}
+        <br>{% if d.stale is none %}<span class="muted">{{ "Pair not in the latest analysis" if not d.in_analysis else "Staleness unknown" }}</span>{% elif d.stale %}<span class="no">Stale: the match changed after the decision</span>{% else %}<span class="yes">Current</span>{% endif %}
+        {% if d.review_state %}<br>review: {{ d.review_state }}{% endif %}{% if d.statement_verdict %}<br>statement {{ d.statement_verdict }}{% endif %}</td></tr>
+    {% if d.history %}
+    <tr class="rec-detail"><td colspan="5" class="small"><strong>Decision history</strong>{% if d.events > d.history | length %} (latest {{ d.history | length }} of {{ d.events }} events){% endif %}:
+      {% for h in d.history %}<br>v{{ h.version }} · {{ h.at | dt }} · {{ h.action | replace("_", " ") }} · {{ h.status }}{% if h.justification %} ({{ h.justification }}){% endif %} · {{ h.state }} · {{ h.by }}{% endfor %}</td></tr>
+    {% endif %}
+    </tbody>
+  </table>
+  {% endfor %}
+  {% else %}<p class="na">No analyst VEX decisions are recorded.</p>{% endif %}
+  {% if X.review %}
+  <h3>7.4 Review status</h3>
+  <p>{{ X.review.pairs }} vulnerability–component pair(s) in the latest analysis: {{ X.review.decided }} decided by an analyst,
+    {{ X.review.with_statements }} with supplier statements, {{ X.review.conflicts }} with conflicting statements,
+    {{ X.review.awaiting_review }} awaiting review, {{ X.review.unreviewed }} matched with no VEX status yet.</p>
+  {% endif %}
+</section>
+
+{# ============================================================= CONTAINERS #}
+<section id="containers" class="section break-before">
+  <h2>8. Container image security</h2>
+  {% set C = S.containers %}
+  <p class="note">Container images in this report's asset selection: identity, registry (no credentials are included), scan history including failed
+    attempts, and the SBOM generated from each image. Their vulnerability records are in section 9.</p>
+  {% if not C.images %}
+  <p class="na">No container image assets are in this report's asset selection.</p>
+  {% endif %}
+  {% if C.images_truncated %}<p class="callout">Showing {{ C.images | length }} of {{ C.image_total }} images (report limit).</p>{% endif %}
+  {% for i in C.images %}
+  <article class="finding">
+    <header class="finding-head"><span class="ref">Container image</span><h3>{{ i.name }}</h3>
+      <div class="badges"><span class="status">{{ i.state }}</span></div></header>
+    <table class="kv compact">
+      <tr><th>Image reference</th><td class="mono wrap">{{ i.reference }}</td></tr>
+      <tr><th>Registry</th><td>{% if i.registry %}<span class="mono">{{ i.registry.host }}</span>{% if i.registry.name %} · {{ i.registry.name }}{% endif %} · authentication: {{ i.registry.auth_mode or "not recorded" }}{% if i.registry.enabled is false %} · <span class="no">registry disabled</span>{% endif %}{% else %}<span class="na">Not recorded</span>{% endif %}</td></tr>
+      <tr><th>Repository / tag</th><td class="mono wrap">{{ i.repository or "—" }} : {{ i.tag or "—" }}</td></tr>
+      <tr><th>Pinned digest</th><td class="mono wrap">{{ i.pinned_digest or "Not pinned: the tag was resolved at scan time" }}</td></tr>
+      <tr><th>Resolved digest</th><td class="mono wrap">{{ na(i.resolved_digest, "Not resolved: no completed scan") }}</td></tr>
+      {% if i.index_digest %}<tr><th>Index digest</th><td class="mono wrap">{{ i.index_digest }}</td></tr>{% endif %}
+      <tr><th>Operating system / architecture</th><td>{{ i.os or "Not identified from the SBOM" }} · {{ i.platform or "platform not recorded" }}</td></tr>
+      {% if i.manifest_digest %}
+      <tr><th>Platform manifest</th><td class="mono wrap">{{ i.manifest_digest }}<br><span class="muted">{{ i.media_type }}</span></td></tr>
+      <tr><th>Config digest</th><td class="mono wrap">{{ i.config_digest }}</td></tr>
+      <tr><th>Layers</th><td>{{ i.layers }} layer(s) · {{ i.compressed }} compressed, {{ i.uncompressed }} uncompressed</td></tr>
+      {% endif %}
+      <tr><th>Scanner</th><td>{% if i.scanner %}{{ i.scanner }} {{ i.scanner_version or "(version not recorded)" }} · result recorded {{ i.scanned_at | dt }}{% else %}<span class="na">No scan result</span>{% endif %}</td></tr>
+      <tr><th>Generated SBOM</th><td>{% if i.sbom_format %}{{ i.sbom_format }} · {{ i.sbom_size }} bytes · import {{ i.import_status }}{% if i.imported_at %} {{ i.imported_at | dt }}{% endif %}<br><span class="hash mono">SHA-256 {{ i.sbom_sha256 }}</span>{% else %}<span class="na">None</span>{% endif %}</td></tr>
+      <tr><th>Asset context</th><td>criticality {{ i.criticality or "not set" }} · exposure {{ (i.exposure or "not set") | replace("_", " ") }}</td></tr>
+      <tr><th>Scan jobs</th><td>{{ i.jobs | length }} recorded: {{ i.jobs_completed }} completed, {{ i.jobs_failed }} failed or cancelled</td></tr>
+    </table>
+    {% if i.component_count %}
+    <h4>Components ({{ i.component_count }})</h4>
+    <table class="grid compact narrow">
+      <tbody>{% for c in i.coverage %}<tr><td>{{ c.label }}</td><td class="num">{{ c.count }}</td></tr>{% endfor %}</tbody>
+    </table>
+    <p class="small">Ecosystem distribution: {% for e in i.ecosystems %}<span class="mono">{{ e.ecosystem }}</span> {{ e.count }}{% if not e.assessed %} (not evaluated){% endif %}{{ ", " if not loop.last }}{% endfor %}.
+      "Assessed: no vulnerability matched" is different from "not evaluated": the latter components were never checked.</p>
+    {% else %}<p class="na">No component inventory: no SBOM was imported from a completed scan of this image.</p>{% endif %}
+    <h4>Scan status and history</h4>
+    <table class="grid compact">
+      <thead><tr><th class="w-when">Queued</th><th class="w-when">Started</th><th class="w-when">Finished</th><th class="w-status">Job status</th><th>Detail</th></tr></thead>
+      <tbody>
+      {% for j in i.jobs %}<tr><td class="nowrap">{{ j.queued_at | dt if j.queued_at else "—" }}</td><td class="nowrap">{{ j.started_at | dt if j.started_at else "—" }}</td><td class="nowrap">{{ j.finished_at | dt if j.finished_at else "—" }}</td>
+        <td>{% if j.status == "completed" %}<span class="yes">completed</span>{% else %}<span class="no">{{ j.status }}</span>{% endif %}</td><td class="wrap small">{{ j.error or "—" }}</td></tr>
+      {% else %}<tr><td colspan="5" class="na">No scan jobs recorded.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+    {% if i.history %}
+    <table class="grid compact">
+      <thead><tr><th class="w-when">Scan result</th><th>Resolved digest</th><th class="w-type">Platform</th><th class="w-status">SBOM import</th></tr></thead>
+      <tbody>{% for h in i.history %}<tr><td class="nowrap">{{ h.at | dt }}</td><td class="mono wrap">{{ h.digest or "—" }}</td><td>{{ h.platform or "—" }}</td><td>{{ h.import_status }}{% if h.error %} ({{ h.error }}){% endif %}</td></tr>{% endfor %}</tbody>
+    </table>
+    {% endif %}
+  </article>
+  {% endfor %}
+</section>
+
+{# ============================================ CONTAINER VULNERABILITIES #}
+<section id="container-vulns" class="section break-before">
+  <h2>9. Container vulnerability intelligence</h2>
+  <p class="note">Vulnerability matches on the components of each image's generated SBOM, listed in full per image. The same rules as section 6 apply:
+    one record per vulnerability identifier per image; these are matches, not formal findings. Components that were not evaluated (section 8) are not covered.</p>
+  {% for i in C.images %}
+  <h3>9.{{ loop.index }} {{ i.name }}</h3>
+  {% if i.set is none %}
+  <p class="na">{% if i.component_count %}No completed vulnerability analysis covers this image's SBOM yet.{% else %}Not assessed: no completed scan produced an SBOM for this image.{% endif %} This is not evidence that the image is free of vulnerabilities.</p>
+  {% else %}
+  {{ set_summary(i.set, "this image", S.exploit_data) }}
+  {% if i.set.rows %}{{ vuln_records(i.set.rows, S.exploit_data) }}
+  {% elif i.set.total %}<p class="na">No record is within the selected severities.</p>
+  {% else %}<p class="na">No vulnerability matched this image's evaluated components.</p>{% endif %}
+  {% endif %}
+  <p class="small">Promoted findings: {% for p in i.promoted %}<span class="mono">{{ p.ref or "—" }}</span> {{ p.canonical_id }} ({{ p.status }}){{ "; " if not loop.last }}{% else %}none.{% endfor %}</p>
+  {% else %}
+  <p class="na">No container image assets are in this report's asset selection.</p>
+  {% endfor %}
+</section>
+{% endif %}
+
+{# ========================================================== SCAN HISTORY #}
+<section id="history" class="section break-before">
+  <h2>{{ sec_hist }}. Coverage and scan history</h2>
+  <table class="grid">
+    <thead><tr><th class="w-title">Category</th><th>State</th><th class="num w-num">Completed</th><th class="num w-num">Failed</th></tr></thead>
+    <tbody>{% for r in category_rows %}<tr><td>{{ r.label }}</td><td>{{ r.state }}</td><td class="num">{{ r.completed }}</td><td class="num">{{ r.failed }}</td></tr>{% endfor %}</tbody>
+  </table>
+  <p class="muted small">States: "Assessed" (at least one completed scan), "Attempted: no completed scan" (jobs exist but none completed; no results), "Not tested" (no scan of that
+    category on these assets), "Not selected for this report".</p>
+  <h3>Scan jobs</h3>
+  {% if scan_jobs.truncated %}<p class="muted small">Showing the latest {{ scan_jobs.rows | length }} of {{ scan_jobs.total }} scan jobs.</p>{% endif %}
+  <table class="grid compact">
+    <thead><tr><th class="w-type">Category</th><th class="w-type">Scanner</th><th class="w-name">Asset</th><th class="w-status">Status</th><th class="w-when">Queued</th><th class="w-when">Started</th><th class="w-when">Finished</th></tr></thead>
+    <tbody>
+    {% for j in scan_jobs.rows %}<tr><td>{{ j.category }}{% if not j.selected %}<br><span class="muted small">not selected</span>{% endif %}</td><td>{{ j.scanner }}</td><td class="wrap">{{ j.asset or "—" }}</td>
+      <td>{% if j.status == "completed" %}<span class="yes">completed</span>{% else %}<span class="no">{{ j.status }}</span>{% if j.error %}<br><span class="muted small">{{ j.error | truncate(160) }}</span>{% endif %}{% endif %}</td>
+      <td class="nowrap small">{{ j.queued_at | dt if j.queued_at else "—" }}</td><td class="nowrap small">{{ j.started_at | dt if j.started_at else "—" }}</td><td class="nowrap small">{{ j.finished_at | dt if j.finished_at else "—" }}</td></tr>
+    {% else %}<tr><td colspan="7" class="na">No scan jobs on the selected assets in the reported period.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+
 {# ==================================================== REMEDIATION SUMMARY #}
 <section id="remediation" class="section break-before">
-  <h2>5. Remediation summary</h2>
+  <h2>{{ sec_rem }}. Remediation summary and recommendations</h2>
   <p class="note">Guidance below is quoted from the scanner or rule that reported each finding. Where none was supplied this is stated;
     the platform does not write its own remediation advice.</p>
   {% for g in remediation_groups %}
@@ -286,11 +680,36 @@
   {% else %}
     <p class="na">No findings, so no remediation items.</p>
   {% endfor %}
+  {% if sc %}
+  <h3>Software supply chain recommendations</h3>
+  {% if supply_chain.recommendations %}
+  <p class="note">One recommendation per affected package version, across uploaded SBOMs and container images, ordered by contextual risk (Priority 1:
+    Critical and High; Priority 2: Medium; Priority 3: Low and Undetermined). Fixed versions are quoted from the advisories; the platform does not choose
+    a version. Records closed by a VEX status (not affected, fixed) are omitted. Each vulnerability is detailed in sections 6 and 9.</p>
+  <table class="grid compact">
+    <thead><tr><th class="w-type">Priority</th><th class="w-title">Package and installed version</th><th>Recommended action and fixed versions</th><th class="w-name">Vulnerabilities</th><th class="w-ref">Finding</th></tr></thead>
+    <tbody>
+    {% for r in supply_chain.recommendations %}<tr><td>{{ r.priority }}<br><span class="muted small">{{ r.worst }}</span></td>
+      <td class="wrap"><span class="mono">{{ r.package }} {{ r.version or "" }}</span><br><span class="muted small">{{ r.ecosystem or "" }} · {{ r.where | join(", ") }}</span></td>
+      <td class="wrap small">{{ r.action }}{% if r.fixed %}<br>Fixed in: <span class="mono">{{ r.fixed | join(", ") }}</span>{% endif %}</td>
+      <td class="mono wrap small">{{ r.count }}: {{ r.vulnerabilities[:8] | join(", ") }}{% if r.count > 8 %} and {{ r.count - 8 }} more{% endif %}</td>
+      <td class="mono">{{ r.findings | join(", ") if r.findings else "—" }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="na">No open vulnerability record needs a package recommendation.</p>{% endif %}
+  {% if supply_chain.unassessed_recommendations %}
+  <h3>Components not assessed</h3>
+  <table class="grid compact">
+    <thead><tr><th class="w-title">Reason</th><th class="w-type">Ecosystem</th><th class="num w-num">Components</th><th>Recommended action</th></tr></thead>
+    <tbody>{% for r in supply_chain.unassessed_recommendations %}<tr><td>{{ r.reason }}</td><td class="mono">{{ r.ecosystem }}</td><td class="num">{{ r.count }}</td><td class="wrap small">{{ r.action }}</td></tr>{% endfor %}</tbody>
+  </table>
+  {% endif %}
+  {% endif %}
 </section>
 
 {# ==================================================================== NOTES #}
 <section id="method" class="section">
-  <h2>6. Scope notes and limitations</h2>
+  <h2>{{ sec_notes }}. Scope notes and limitations</h2>
   <ul class="prose">
     <li>Findings come from automated tools run by the platform against authorized assets. Automated tools cannot prove the absence
       of vulnerabilities; business-logic and authenticated testing are outside the platform's current scope.</li>
@@ -299,6 +718,21 @@
       Raw requests, responses and application binaries are never included.</li>
     <li>"Not provided by the scanner" marks information the source tool did not supply; "None recorded" marks a field that was supplied empty.</li>
     <li>Statuses and analyst comments reflect the platform at {{ report.generated_at | dt }}.</li>
+    {% if categories %}<li>This report is limited to the categories: {{ category_rows | selectattr("selected") | map(attribute="label") | join("; ") }}.
+      {% if excluded.total %}{{ excluded.total }} finding(s) matching the other options are excluded by this restriction:
+      {% for r in excluded.rows %}{{ r.label }} {{ r.count }}{{ "; " if not loop.last }}{% endfor %}.{% else %}No finding matching the other options is excluded by it.{% endif %}</li>{% endif %}
+    {% if sc %}
+    <li>Software supply chain sections show the project's current SBOM, VEX and container records. The asset selection narrows SBOM documents
+      (by their asset) and container images; the severity option applies to vulnerability records by their CVSS band, and records without a CVSS score
+      are listed only when every severity is selected; status and date options apply to findings only. Every record excluded by an option is counted.</li>
+    <li>SBOM, container and combined vulnerability totals are record counts. The combined count is their sum; the number of distinct identifiers is
+      stated with it. Vulnerability records are not formal findings unless an analyst promoted them.</li>
+    <li>Vulnerability matching uses the advisory catalogue loaded on the platform at analysis time. Components in ecosystems without loaded advisories,
+      in unsupported ecosystems, or without a package identifier are reported as not assessed, never as free of vulnerabilities.
+      CVSS v4.0 vectors are not recalculated; where no source supplied a score the vulnerability is "unscored" and its contextual risk "undetermined".</li>
+    <li>Container images are scanned from operator-allowed registries; private-registry authentication is not part of this assessment.
+      Image configuration, embedded secrets and runtime behaviour are not assessed.</li>
+    {% endif %}
   </ul>
 </section>
 </body>

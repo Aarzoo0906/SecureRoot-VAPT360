@@ -1,0 +1,592 @@
+# SecureRoot VAPT360 - production deployment (reviewable baseline; NOT yet deployed or tested).
+#
+#   cd deploy
+#   docker compose --env-file .env.production -f docker-compose.production.yml config      # review the result
+#   docker compose --env-file .env.production -f docker-compose.production.yml --profile migrate run --rm migrate
+#   docker compose --env-file .env.production -f docker-compose.production.yml up -d
+#
+# Full procedure, first-install order (migrations -> least-privilege logins -> API/worker) and rollback:
+# docs/production-deployment.md. Every variable: deploy/.env.production.example and docs/environment-variables.md.
+#
+# Design:
+#  * Only `proxy` publishes ports, and only the two ports named by VAPT360_HTTP_PORT / VAPT360_HTTPS_PORT (no
+#    defaults: on the current host 80/443 belong to another product's Caddy).
+#  * Networks: `edge` (proxy only, the one network with a route out), `web` (proxy <-> frontend/api, internal),
+#    `db` (postgres <-> api/worker/migrate, internal), `api_egress` (api only: outbound SMTP for invitations).
+#    PostgreSQL and the worker are unreachable from the proxy and from the host.
+#  * API and worker log in as the least-privilege LOGIN roles vapt360_api_login / vapt360_worker_login
+#    (infra/database/p0_runtime_logins.sql) and refuse to start unless the runtime check passes
+#    (DB_RUNTIME_SECURITY=enforce, DB_EXPECTED_DATABASE, DB_SESSION_ROLE). The cluster superuser is used only by
+#    the one-shot `migrate` service.
+#  * Secrets are Docker secret FILES, never environment variables and never defaults. The paths of the files are
+#    required variables (${VAR:?}); missing ones stop `docker compose` before anything starts. DATABASE_URL carries
+#    no password: backend/docker/secret_env.py inserts it from the secret file at start-up.
+#  * Every service: no-new-privileges, cap_drop ALL (postgres and proxy add back only what they need), read-only
+#    root file system with tmpfs where the image allows it, pids/memory/CPU limits, healthchecks, restart policy.
+#  * Scanner side-cars (P0-03, 2026-12-11), ported from docker-compose.yml (verified live on 2026-12-11) as OPT-IN
+#    profiles, so the default stack is unchanged:
+#      --profile scanners   egress-proxy + ZAP (web) ; Nuclei/ZAP reach targets only through the proxy policy,
+#                           which defaults to the LAB-ONLY demo policy (infra/egress-proxy/squid.demo.conf)
+#      --profile mobsf      MobSF static analyzer (needs ~1.5 GB RAM; see VPS-DEPLOYMENT-RUNBOOK.md before enabling)
+#      --profile lab        intentionally weak local lab targets (10.250.250.10 web, .20 net) for demo scans
+#    Without a profile the adapter reports adapter_unavailable (fail closed). The worker never gets a route out:
+#    all its networks are internal. Scanning anything other than the lab needs an approved authorization and scope
+#    in the application AND the proxy policy (infra/egress-proxy/squid.conf).
+
+name: vapt360-prod
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "20m"
+      max-file: "5"
+
+services:
+  postgres:
+    <<: *hardening
+    # Same image and digest as docker-compose.yml (verified on this host since 2026-11-02).
+    image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+    # The entrypoint starts as root to prepare the data directory, then drops to the postgres user.
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER (cluster superuser and migration owner)}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      # SCRAM only for new passwords and for client authentication.
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
+    secrets:
+      - postgres_password
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /var/run/postgresql:size=1m,uid=70,gid=70,mode=2775
+    shm_size: 256m
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # No `ports:` - PostgreSQL is reachable only on the internal `db` network.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\" -h 127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    stop_grace_period: 60s
+    pids_limit: 256
+    mem_limit: ${POSTGRES_MEMORY_LIMIT:-2g}
+    cpus: ${POSTGRES_CPU_LIMIT:-2.0}
+    networks:
+      - db
+
+  # One-shot schema migration as the table owner (the cluster superuser POSTGRES_USER). Never part of `up`:
+  #   docker compose ... --profile migrate run --rm migrate
+  migrate:
+    <<: *hardening
+    profiles: ["migrate"]
+    restart: "no"
+    image: ${VAPT360_API_IMAGE:-vapt360-api:local}
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.api
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}@postgres:5432/${POSTGRES_DB}
+      DATABASE_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    pids_limit: 64
+    mem_limit: 512m
+    cpus: 1.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - db
+
+  api:
+    <<: *hardening
+    image: ${VAPT360_API_IMAGE:-vapt360-api:local}
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.api
+    # tini as PID 1 forwards SIGTERM to uvicorn (graceful shutdown, UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN=60 in the image).
+    init: true
+    stop_grace_period: 75s
+    environment:
+      APP_ENV: production
+      # Least-privilege login (P0-1). The password comes from the secret file via backend/docker/secret_env.py.
+      DATABASE_URL: postgresql+psycopg://vapt360_api_login@postgres:5432/${POSTGRES_DB}
+      DATABASE_PASSWORD_FILE: /run/secrets/api_db_password
+      DB_SESSION_ROLE: vapt360_app
+      DB_EXPECTED_DATABASE: ${POSTGRES_DB}
+      DB_RUNTIME_SECURITY: enforce
+      DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:-120000}
+      DB_LOCK_TIMEOUT_MS: ${DB_LOCK_TIMEOUT_MS:-30000}
+      DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: ${DB_IDLE_IN_TRANSACTION_TIMEOUT_MS:-300000}
+      DB_POOL_TIMEOUT_SECONDS: ${DB_POOL_TIMEOUT_SECONDS:-10}
+      JWT_SECRET_KEY_FILE: /run/secrets/jwt_secret_key
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-15}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-7}
+      # Same origin as the SPA: the public URL including a non-default port.
+      CORS_ORIGINS: ${VAPT360_PUBLIC_URL:?Set VAPT360_PUBLIC_URL, e.g. https://vapt.example.com:8443}
+      PUBLIC_APP_URL: ${VAPT360_PUBLIC_URL}
+      # uvicorn --proxy-headers trusts X-Forwarded-* only from the proxy's fixed address on the `web` network.
+      FORWARDED_ALLOW_IPS: ${VAPT360_PROXY_WEB_IP:-172.31.250.10}
+      REPORT_RENDER_CONCURRENCY: ${REPORT_RENDER_CONCURRENCY:-2}
+      REPORT_RENDER_QUEUE_SECONDS: ${REPORT_RENDER_QUEUE_SECONDS:-10}
+      REPORT_RETENTION_DAYS: ${REPORT_RETENTION_DAYS:-365}
+      MOBILE_ARTIFACT_RETENTION_DAYS: ${MOBILE_ARTIFACT_RETENTION_DAYS:-90}
+      MOBILE_UPLOAD_MAX_BYTES: ${MOBILE_UPLOAD_MAX_BYTES:-104857600}
+      SBOM_UPLOAD_MAX_BYTES: ${SBOM_UPLOAD_MAX_BYTES:-20971520}
+      IMPORT_MAX_BYTES: ${IMPORT_MAX_BYTES:-10485760}
+      INVITATION_TTL_HOURS: ${INVITATION_TTL_HOURS:-72}
+      PASSWORD_RESET_TTL_MINUTES: ${PASSWORD_RESET_TTL_MINUTES:-30}
+      # SMTP (invitations, password resets). In production the action fails when SMTP_HOST is empty.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      SMTP_FROM: ${SMTP_FROM:-VAPT360 <no-reply@localhost>}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      # Optional modules: all off unless the database has the matching migrations and the owner approves.
+      FEATURE_SBOM_ENABLED: ${FEATURE_SBOM_ENABLED:-false}
+      FEATURE_SBOM_VULNERABILITIES_ENABLED: ${FEATURE_SBOM_VULNERABILITIES_ENABLED:-false}
+      FEATURE_SBOM_VEX_ENABLED: ${FEATURE_SBOM_VEX_ENABLED:-false}
+      FEATURE_SBOM_STATISTICS_MAINTENANCE_ENABLED: ${FEATURE_SBOM_STATISTICS_MAINTENANCE_ENABLED:-false}
+      FEATURE_CONTAINER_SCANNING_ENABLED: ${FEATURE_CONTAINER_SCANNING_ENABLED:-false}
+      CONTAINER_REGISTRY_ALLOWLIST: ${CONTAINER_REGISTRY_ALLOWLIST:-}
+      # AI assistant (2026-12-11): off by default. The Anthropic key exists only in this secret file and only in the
+      # api container (never the worker, never the frontend, never a VITE_ variable). An empty file = not configured:
+      # the AI routes answer 503 and everything else works. ANTHROPIC_MODEL has no default (verify it for your account).
+      FEATURE_AI_ASSISTANT_ENABLED: ${FEATURE_AI_ASSISTANT_ENABLED:-false}
+      ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+      ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-}
+      ANTHROPIC_TIMEOUT_SECONDS: ${ANTHROPIC_TIMEOUT_SECONDS:-75}
+      ANTHROPIC_MAX_RETRIES: ${ANTHROPIC_MAX_RETRIES:-1}
+      ANTHROPIC_MAX_TOKENS: ${ANTHROPIC_MAX_TOKENS:-8000}
+    secrets:
+      - api_db_password
+      - jwt_secret_key
+      - smtp_password
+      - anthropic_api_key
+    read_only: true
+    tmpfs:
+      # Request bodies are spooled here (up to MOBILE_UPLOAD_MAX_BYTES) and fontconfig caches here.
+      - /tmp:size=${API_TMPFS_SIZE:-384m},mode=1777
+    # Healthcheck: inherited from the image (GET /health on 127.0.0.1:8000).
+    pids_limit: 256
+    mem_limit: ${API_MEMORY_LIMIT:-1536m}
+    cpus: ${API_CPU_LIMIT:-2.0}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - web
+      - db
+      - api_egress
+
+  worker:
+    <<: *hardening
+    image: ${VAPT360_WORKER_IMAGE:-vapt360-worker:local}
+    # Same build as docker-compose.yml (unchanged backend/Dockerfile.worker).
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.worker
+    # The worker image predates backend/docker/secret_env.py, so the helper is mounted read-only and wraps the
+    # image's own command. It only reads the secret file and execs the worker.
+    command: ["python", "-I", "/opt/vapt360-entry/secret_env.py", "--", "python", "-m", "app.workers.scan_worker"]
+    init: true
+    stop_grace_period: 45s
+    user: "vapt"
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+psycopg://vapt360_worker_login@postgres:5432/${POSTGRES_DB}
+      DATABASE_PASSWORD_FILE: /run/secrets/worker_db_password
+      DB_SESSION_ROLE: vapt360_worker
+      DB_EXPECTED_DATABASE: ${POSTGRES_DB}
+      DB_RUNTIME_SECURITY: enforce
+      QUEUE_BACKEND: database
+      WORKER_LEASE_SECONDS: ${WORKER_LEASE_SECONDS:-900}
+      WORKER_POLL_INTERVAL_SECONDS: ${WORKER_POLL_INTERVAL_SECONDS:-5}
+      WORKER_HEARTBEAT_SECONDS: ${WORKER_HEARTBEAT_SECONDS:-30}
+      WORKER_STALE_SECONDS: ${WORKER_STALE_SECONDS:-90}
+      WORKER_HEALTH_FILE: /tmp/vapt360-worker.health
+      EXECUTION_MAX_DURATION_SECONDS: ${EXECUTION_MAX_DURATION_SECONDS:-3600}
+      EXECUTION_STDOUT_LIMIT_BYTES: ${EXECUTION_STDOUT_LIMIT_BYTES:-5242880}
+      EXECUTION_STDERR_LIMIT_BYTES: ${EXECUTION_STDERR_LIMIT_BYTES:-1048576}
+      EXECUTION_GRACE_SECONDS: ${EXECUTION_GRACE_SECONDS:-10}
+      # The image's own binaries only. Without the scanner side-cars and an egress path, network scanners have no
+      # route to targets; see docs/production-deployment.md "Scanner side-cars".
+      SCANNER_EXECUTABLES: ${SCANNER_EXECUTABLES:-nmap=/usr/bin/nmap;nuclei=/usr/local/bin/nuclei;syft=/usr/local/bin/syft}
+      NUCLEI_TEMPLATES_DIR: /opt/nuclei-templates
+      SCANNER_ALLOW_PRIVATE_TARGETS: "false"
+      ZAP_ALLOW_PRIVATE_TARGETS: "false"
+      # Same feature flags as the api (2026-12-11): the container-scan adapter checks all three in the worker
+      # (app/scanners/container/syft_image.py). Defaults off; container scanning stays disabled until approved.
+      FEATURE_SBOM_ENABLED: ${FEATURE_SBOM_ENABLED:-false}
+      FEATURE_SBOM_VULNERABILITIES_ENABLED: ${FEATURE_SBOM_VULNERABILITIES_ENABLED:-false}
+      FEATURE_CONTAINER_SCANNING_ENABLED: ${FEATURE_CONTAINER_SCANNING_ENABLED:-false}
+      CONTAINER_REGISTRY_ALLOWLIST: ${CONTAINER_REGISTRY_ALLOWLIST:-}
+      CONTAINER_REGISTRY_AUXILIARY_HOSTS: ${CONTAINER_REGISTRY_AUXILIARY_HOSTS:-}
+      CONTAINER_SCAN_WORK_DIR: /scratch
+      # Scanner side-cars (opt-in profiles below). Keys are read from secret files, never the environment.
+      SCANNER_EGRESS_PROXY_URL: http://egress-proxy-control:3128
+      ZAP_API_URL: http://zap:8080
+      ZAP_API_KEY_FILE: /run/secrets/zap_api_key
+      MOBSF_API_URL: http://mobsf:8000
+      MOBSF_API_KEY_FILE: /run/secrets/mobsf_api_key
+      # Only with --profile lab: the one private range scanners may reach. Empty = no private target ever.
+      SCANNER_LAB_NETWORKS: ${SCANNER_LAB_NETWORKS:-}
+    secrets:
+      - worker_db_password
+      - zap_api_key
+      - mobsf_api_key
+    volumes:
+      - ../backend/docker/secret_env.py:/opt/vapt360-entry/secret_env.py:ro
+      - worker_scratch:/scratch
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.workers.healthcheck"]
+      interval: 30s
+      timeout: 30s
+      retries: 3
+      start_period: 60s
+    pids_limit: 256
+    mem_limit: ${WORKER_MEMORY_LIMIT:-1g}
+    cpus: ${WORKER_CPU_LIMIT:-1.0}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # All internal: database, ZAP API, egress proxy, MobSF API and the lab. No route to the internet.
+    networks:
+      - db
+      - zap_control
+      - egress_control
+      - mobsf_control
+      - scanner_lab
+
+  # --- Scanner side-cars (opt-in; definitions as in docker-compose.yml, verified live 2026-12-11) -------------
+  egress-proxy:
+    <<: *hardening
+    build:
+      context: ../infra/egress-proxy
+    image: ${VAPT360_EGRESS_PROXY_IMAGE:-vapt360-egress-proxy:local}
+    profiles: ["scanners"]
+    user: "proxy"
+    # Destination policy (2026-12-11). Default: the LAB-ONLY demo policy (only 10.250.250.0/24:80; every public
+    # host and every CONNECT denied). The image's standard policy (any public host on 80/443) must be chosen
+    # explicitly with VAPT360_EGRESS_POLICY_FILE=../infra/egress-proxy/squid.conf, and only with an approved
+    # authorization and scope for real targets.
+    volumes:
+      - ${VAPT360_EGRESS_POLICY_FILE:-../infra/egress-proxy/squid.demo.conf}:/etc/squid/squid.conf:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+      - /var/spool/squid:size=16m,uid=13,gid=13,mode=0750
+      - /var/log/squid:size=16m,uid=13,gid=13,mode=0750
+      - /run:size=1m,uid=13,gid=13,mode=0755
+    pids_limit: 64
+    mem_limit: ${EGRESS_PROXY_MEMORY_LIMIT:-256m}
+    cpus: ${EGRESS_PROXY_CPU_LIMIT:-0.5}
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import http.client as h;c=h.HTTPConnection('127.0.0.1',3128,timeout=3);c.request('GET','http://127.0.0.1/');assert c.getresponse().status==403\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      egress_control:
+        aliases:
+          - egress-proxy-control
+      scanner_egress: {}
+      scanner_lab:
+        ipv4_address: 10.250.250.3
+
+  zap:
+    <<: *hardening
+    image: ghcr.io/zaproxy/zaproxy:stable@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af
+    profiles: ["scanners"]
+    command:
+      - sh
+      - -c
+      - |-
+        umask 077
+        cp /opt/vapt360-zap/log4j2.properties /home/zap/.ZAP/log4j2.properties || exit 1
+        k=$$(cat /run/secrets/zap_api_key) || exit 1
+        [ -n "$$k" ] || { echo "zap_api_key secret is empty" >&2; exit 1; }
+        printf 'api.key=%s\n' "$$k" > /home/zap/.ZAP/vapt360-api.properties
+        unset k
+        exec zap.sh -daemon -silent -host 0.0.0.0 -port 8080 \
+          -configfile /home/zap/.ZAP/vapt360-api.properties \
+          -config 'api.addrs.addr.name=.*' -config api.addrs.addr.regex=true \
+          -config api.disablekey=false \
+          -config spider.maxDuration=10 -config spider.maxDepth=5 -config ajaxSpider.maxDuration=0 \
+          -config network.connection.httpProxy.enabled=true \
+          -config network.connection.httpProxy.host=egress-proxy-control \
+          -config network.connection.httpProxy.port=3128
+    secrets:
+      - zap_api_key
+    volumes:
+      - ../infra/zap/log4j2.properties:/opt/vapt360-zap/log4j2.properties:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+      - /home/zap/.ZAP:size=512m,uid=1000,gid=1000,mode=0700
+      - /zap/wrk:size=128m,uid=1000,gid=1000,mode=0700
+    pids_limit: 512
+    mem_limit: ${ZAP_MEMORY_LIMIT:-1536m}
+    cpus: ${ZAP_CPU_LIMIT:-1.5}
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request as u;k=open('/run/secrets/zap_api_key').read().strip();u.urlopen(u.Request('http://127.0.0.1:8080/JSON/core/view/version/',headers={'X-ZAP-API-Key':k}),timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+    networks:
+      - zap_control
+      - egress_control
+
+  mobsf:
+    <<: *hardening
+    image: opensecurity/mobile-security-framework-mobsf@sha256:cf1465a3cc0c95488b9a6cdb1c7799d4b576d391ee28232c221f6a196bf2f74c
+    profiles: ["mobsf"]
+    init: true
+    command:
+      - sh
+      - -c
+      - >-
+        trap '' TERM;
+        /home/mobsf/Mobile-Security-Framework-MobSF/scripts/entrypoint.sh 2>&1
+        | exec sed -u 's/\(REST API Key: \).*/\1[redacted]/'
+    environment:
+      MOBSF_API_ONLY: "1"
+      MOBSF_API_KEY_FILE: /run/secrets/mobsf_api_key
+      TINI_KILL_PROCESS_GROUP: "1"
+    secrets:
+      - mobsf_api_key
+    user: "9901:9901"
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+      - /home/mobsf/.cache:size=256m,uid=9901,gid=9901,mode=0700
+      - /home/mobsf/.config:size=16m,uid=9901,gid=9901,mode=0700
+      - /home/mobsf/.local/share/apktool:size=64m,uid=9901,gid=9901,mode=0700
+      - /home/mobsf/Mobile-Security-Framework-MobSF/mobsf/StaticAnalyzer/migrations:size=4m,uid=9901,gid=9901,mode=0755
+    volumes:
+      - mobsf_home:/home/mobsf/.MobSF
+    pids_limit: 512
+    mem_limit: ${MOBSF_MEMORY_LIMIT:-1536m}
+    cpus: ${MOBSF_CPU_LIMIT:-2.0}
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request as u;k=open('/run/secrets/mobsf_api_key').read().strip();u.urlopen(u.Request('http://127.0.0.1:8000/api/v1/scans',headers={'X-Mobsf-Api-Key':k}),timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    networks:
+      - mobsf_control
+
+  # Intentionally weak lab targets for demo scans (no route anywhere; tiny limits).
+  lab-web:
+    <<: *hardening
+    image: python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30
+    profiles: ["lab"]
+    command: ["python", "-I", "/lab/lab_web.py"]
+    volumes:
+      - ../infra/lab:/lab:ro
+    user: "65534:65534"
+    read_only: true
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.25
+    networks:
+      scanner_lab:
+        ipv4_address: 10.250.250.10
+
+  lab-net:
+    <<: *hardening
+    image: python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30
+    profiles: ["lab"]
+    command: ["python", "-I", "/lab/lab_net.py"]
+    volumes:
+      - ../infra/lab:/lab:ro
+    user: "65534:65534"
+    read_only: true
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    pids_limit: 64
+    mem_limit: 64m
+    cpus: 0.25
+    networks:
+      scanner_lab:
+        ipv4_address: 10.250.250.20
+
+  frontend:
+    <<: *hardening
+    image: ${VAPT360_FRONTEND_IMAGE:-vapt360-frontend:local}
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+      args:
+        # Empty = same-origin API calls (/api/v1/...). Do not leave it unset (see frontend/Dockerfile).
+        VITE_API_BASE_URL: ""
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    # Healthcheck: inherited from the image (GET /healthz on 127.0.0.1:8080).
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.5
+    networks:
+      - web
+
+  proxy:
+    <<: *hardening
+    # Pinned by TAG for review; release deployments must pin by digest.
+    image: caddy:2.10.2-alpine
+    # Caddy runs as root inside the container but with every capability dropped except binding the configured
+    # ports (which may be below 1024). It cannot read files it does not have permission for (no DAC_OVERRIDE).
+    cap_add:
+      - NET_BIND_SERVICE
+    environment:
+      VAPT360_DOMAIN: ${VAPT360_DOMAIN:?Set VAPT360_DOMAIN (public host name)}
+      VAPT360_HTTP_PORT: ${VAPT360_HTTP_PORT:?Set VAPT360_HTTP_PORT (80 is taken on this host)}
+      VAPT360_HTTPS_PORT: ${VAPT360_HTTPS_PORT:?Set VAPT360_HTTPS_PORT (443 is taken on this host)}
+      VAPT360_TLS_MODE: ${VAPT360_TLS_MODE:?Set VAPT360_TLS_MODE to files, acme or internal}
+      VAPT360_ACME_EMAIL: ${VAPT360_ACME_EMAIL:-}
+      VAPT360_PROXY_MAX_API_BODY: ${VAPT360_PROXY_MAX_API_BODY:-52MB}
+      VAPT360_PROXY_MAX_MOBILE_BODY: ${VAPT360_PROXY_MAX_MOBILE_BODY:-105MB}
+      VAPT360_PROXY_API_RESPONSE_TIMEOUT: ${VAPT360_PROXY_API_RESPONSE_TIMEOUT:-180s}
+    ports:
+      # Same number inside and outside, so Caddy's HTTP->HTTPS redirect points at the real public port.
+      # Prefix with an address (e.g. "203.0.113.10:8443:8443") to bind a single interface.
+      - "${VAPT360_BIND_ADDRESS:-0.0.0.0}:${VAPT360_HTTP_PORT}:${VAPT360_HTTP_PORT}"
+      - "${VAPT360_BIND_ADDRESS:-0.0.0.0}:${VAPT360_HTTPS_PORT}:${VAPT360_HTTPS_PORT}"
+    secrets:
+      - tls_cert
+      - tls_key
+    volumes:
+      - ../infra/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # ACME account/certificates (acme mode) or the local CA (internal mode). Persist it.
+      - proxy_data:/data
+    read_only: true
+    tmpfs:
+      - /config:size=8m,mode=0700
+      - /tmp:size=16m,mode=1777
+    healthcheck:
+      # Caddy's admin API is disabled. A loopback-only plain-HTTP site in the Caddyfile (127.0.0.1:9180) answers
+      # "ok"; it is not published and proves the configuration loaded and Caddy serves requests.
+      test: ["CMD", "wget", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:9180/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 1.0
+    depends_on:
+      api:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    networks:
+      edge: {}
+      web:
+        ipv4_address: ${VAPT360_PROXY_WEB_IP:-172.31.250.10}
+
+secrets:
+  # Files on the host, outside the repository, in a directory readable only by the operator (chmod 700). Compose
+  # (non-Swarm) bind-mounts them with their host permissions, so each file must be readable by the container user
+  # (api: uid 10001, worker: system user `vapt`, postgres: root before it drops privileges): see
+  # docs/production-deployment.md "Secret files". No defaults: a missing variable stops compose.
+  postgres_password:
+    file: ${VAPT360_SECRET_POSTGRES_PASSWORD_FILE:?Set VAPT360_SECRET_POSTGRES_PASSWORD_FILE}
+  api_db_password:
+    file: ${VAPT360_SECRET_API_DB_PASSWORD_FILE:?Set VAPT360_SECRET_API_DB_PASSWORD_FILE}
+  worker_db_password:
+    file: ${VAPT360_SECRET_WORKER_DB_PASSWORD_FILE:?Set VAPT360_SECRET_WORKER_DB_PASSWORD_FILE}
+  jwt_secret_key:
+    file: ${VAPT360_SECRET_JWT_FILE:?Set VAPT360_SECRET_JWT_FILE}
+  smtp_password:
+    file: ${VAPT360_SECRET_SMTP_PASSWORD_FILE:?Set VAPT360_SECRET_SMTP_PASSWORD_FILE (may be an empty file if SMTP needs no password)}
+  # Anthropic API key for the AI assistant (api only). May be an empty file while the assistant is not used.
+  anthropic_api_key:
+    file: ${VAPT360_SECRET_ANTHROPIC_API_KEY_FILE:?Set VAPT360_SECRET_ANTHROPIC_API_KEY_FILE (may be an empty file if the AI assistant is not used)}
+  tls_cert:
+    file: ${VAPT360_SECRET_TLS_CERT_FILE:?Set VAPT360_SECRET_TLS_CERT_FILE (PEM chain; required by TLS mode files)}
+  tls_key:
+    file: ${VAPT360_SECRET_TLS_KEY_FILE:?Set VAPT360_SECRET_TLS_KEY_FILE (PEM key; required by TLS mode files)}
+  # Scanner API keys (64 hex chars). Required even when the profile is not started (the worker mounts them); an
+  # empty file is allowed then and the adapter reports adapter_unavailable.
+  zap_api_key:
+    file: ${VAPT360_SECRET_ZAP_API_KEY_FILE:?Set VAPT360_SECRET_ZAP_API_KEY_FILE (may be empty without --profile scanners)}
+  mobsf_api_key:
+    file: ${VAPT360_SECRET_MOBSF_API_KEY_FILE:?Set VAPT360_SECRET_MOBSF_API_KEY_FILE (may be empty without --profile mobsf)}
+
+networks:
+  # The only network with a gateway: published ports and outbound ACME for the proxy.
+  edge:
+    name: vapt360_prod_edge
+  # proxy <-> frontend/api. Fixed subnet so the API can trust exactly the proxy's address for X-Forwarded-*.
+  web:
+    name: vapt360_prod_web
+    internal: true
+    ipam:
+      config:
+        - subnet: ${VAPT360_WEB_SUBNET:-172.31.250.0/24}
+  # postgres <-> api/worker/migrate. No gateway, no published ports.
+  db:
+    name: vapt360_prod_db
+    internal: true
+  # api only: outbound connections (SMTP; HTTPS to api.anthropic.com when the AI assistant is enabled). Remove the api
+  # from this network if neither is used.
+  api_egress:
+    name: vapt360_prod_api_egress
+  # Scanner networks (as in docker-compose.yml). All internal except scanner_egress (egress-proxy only).
+  zap_control:
+    name: vapt360_prod_zap_control
+    internal: true
+  egress_control:
+    name: vapt360_prod_egress_control
+    internal: true
+  scanner_egress:
+    name: vapt360_prod_scanner_egress
+  mobsf_control:
+    name: vapt360_prod_mobsf_control
+    internal: true
+  scanner_lab:
+    name: vapt360_prod_scanner_lab
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.250.250.0/24
+
+volumes:
+  postgres_data:
+    name: vapt360_prod_postgres_data
+  worker_scratch:
+    name: vapt360_prod_worker_scratch
+  proxy_data:
+    name: vapt360_prod_proxy_data
+  mobsf_home:
+    name: vapt360_prod_mobsf_home

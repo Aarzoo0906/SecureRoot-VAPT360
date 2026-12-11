@@ -129,6 +129,7 @@ describe("labels and sorting", () => {
   it("labels origins", () => {
     assert.equal(originLabel("manual"), "Manual");
     assert.equal(originLabel("backfill"), "Migrated");
+    assert.equal(originLabel("invitation"), "Invitation");
     assert.equal(originLabel("other"), "other");
   });
   it("sorts by organisation then project name, case-insensitively, without mutating", () => {

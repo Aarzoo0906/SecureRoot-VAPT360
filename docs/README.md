@@ -25,6 +25,12 @@ reference document, the reference document wins.
 | [testing.md](testing.md) | How to run every test suite, the last recorded results, known gaps |
 | [known-limitations.md](known-limitations.md) | Everything not finished, plus production prerequisites |
 | [frontend-conventions.md](frontend-conventions.md) | Frontend code conventions: the service layer, auth handling, pagination |
+| [vulnerability-intelligence.md](vulnerability-intelligence.md) | Phase 2A vulnerability catalogue: OSV / NVD offline importers, supported formats, limits, idempotency, attribution and unresolved licensing |
+| [phase2-completion.md](phase2-completion.md) | Phase 2 completion: calculated CVSS, KEV/EPSS imports, contextual risk model, prioritised list, Finding Management integration (promotion and links), asset criticality/exposure, pair-specific stale decisions, asynchronous VEX import, withdrawn re-import, migration `b6d8f0a2c4e6` |
+| [phase2-completion-verification-report.md](phase2-completion-verification-report.md) | Phase 2 completion verification: tests, browser runs, performance, security, limitations |
+| [vex.md](vex.md) | Phase 2B VEX module (`FEATURE_SBOM_VEX_ENABLED`, default off): CycloneDX VEX / OpenVEX import, exact-identity correlation, reconciliation, analyst decisions, catalogue intelligence, API, security, performance |
+| [phase2b-vex-report.md](phase2b-vex-report.md) | Phase 2B implementation and verification report (2026-12-02) |
+| [sbom-management.md](sbom-management.md) | Optional SBOM Management module (`FEATURE_SBOM_ENABLED`, default off): supported formats, architecture, API, security, user guide, limitations, verification status |
 | [../backend/README.md](../backend/README.md) | Detailed backend reference: models, assets, scope rules, adapters, migrations. Long; its day-by-day sections describe each feature when it was added. |
 | [../frontend/README.md](../frontend/README.md) | Frontend project notes |
 

@@ -109,3 +109,21 @@ pre.evidence { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break
 .comment { border-left: 2px solid #c3cee3; padding: 2pt 0 2pt 7pt; margin: 4pt 0; break-inside: avoid; }
 .comment-meta { color: #5b6472; font-size: 8pt; margin: 0 0 2pt; }
 ul.prose li { margin-bottom: 4pt; white-space: normal; }
+
+/* ------------------------------------------- Phase 3: consolidated report */
+.sev-unscored, .sev-undetermined { background: #475467; } .sev-not_affected, .sev-fixed { background: #067647; }
+.fill-unscored, .fill-undetermined { background: #475467; } .fill-not_affected, .fill-fixed { background: #067647; }
+.posture { border-radius: 4pt; padding: 8pt 10pt; margin: 4pt 0 10pt; border-left: 5pt solid #667085; background: #f3f6fb; break-inside: avoid; }
+.posture p { margin: 0 0 3pt; }
+.posture-label { font-size: 13pt; font-weight: 800; color: #0f1f3d; }
+.posture-critical { border-left-color: #7a0916; } .posture-high { border-left-color: #c4320a; }
+.posture-medium { border-left-color: #b54708; } .posture-low { border-left-color: #1570ef; }
+.posture-none { border-left-color: #067647; }
+.two-col { display: flex; gap: 10pt; }
+.two-col > div { flex: 1; min-width: 0; }
+
+/* Vulnerability records (consolidated report, 2026-12-10): one tbody per record keeps its two rows together */
+table.records tbody.record { break-inside: avoid; }
+table.records tbody.record + tbody.record tr:first-child td { border-top: 1pt solid #9aa8c2; }
+tr.rec-detail td { background: #f7f9fc; color: #344054; }
+table.decision { margin-bottom: 6pt; }

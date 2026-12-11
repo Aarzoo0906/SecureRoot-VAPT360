@@ -128,6 +128,7 @@ class ScannerAdapter(ABC):
             raw = self.execute(request)
             scanner_version = raw.scanner_version
             findings = self.parse(raw, request)
+            extras = self.result_extras(raw, request)
             return AdapterResult(
                 job_id=job_id,
                 scanner_id=self.capabilities.scanner_id,
@@ -138,6 +139,7 @@ class ScannerAdapter(ABC):
                 findings=findings,
                 metadata=self.run_metadata(raw, findings),
                 synthetic=self.capabilities.synthetic,
+                **extras,
             )
         except AdapterError as exc:
             return AdapterResult(
@@ -150,6 +152,10 @@ class ScannerAdapter(ABC):
                 error=ErrorInfo(category=exc.category, detail=exc.detail),
                 synthetic=self.capabilities.synthetic,
             )
+
+    def result_extras(self, raw: RawOutput, request: ExecutionRequest) -> dict[str, Any]:
+        """Further AdapterResult fields of a successful run (Phase 3: `container_image`). Default: none."""
+        return {}
 
     def run_metadata(self, raw: RawOutput, findings: list[NormalizedFinding]) -> dict[str, Any]:
         """Non-sensitive facts about the run. Override to add tool specifics."""

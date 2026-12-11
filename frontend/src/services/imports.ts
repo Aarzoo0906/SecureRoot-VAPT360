@@ -17,8 +17,11 @@ export interface ImportResult {
 
 export const GREENBONE_CONTENT_TYPE = "application/xml";
 
+export const greenboneImportPath = (projectId: string, assetId: string) =>
+  `/api/v1/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/imports/greenbone`;
+
 export const importGreenboneReport = (projectId: string, assetId: string, file: Blob, signal?: AbortSignal) =>
   requestUpload<ImportResult>(
-    `/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/imports/greenbone`,
+    greenboneImportPath(projectId, assetId),
     { body: file, contentType: GREENBONE_CONTENT_TYPE, signal },
   );

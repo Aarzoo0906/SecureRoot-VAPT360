@@ -16,6 +16,10 @@ export const moduleLabel: Record<ScanModule, string> = {
   // Retired modules: display-only fallback for historical jobs and profiles; never selectable
   // (selectable lists use ACTIVE_SCAN_MODULES).
   public_cloud: "Public cloud (retired)", private_cloud: "Private cloud (retired)",
+  // Phase 2 completion: evidence-only jobs carrying promoted SBOM findings (never selectable, never queued).
+  sbom: "SBOM analysis (evidence)",
+  // Phase 3: container image scanning (optional module "container-scanning").
+  container: "Container Security",
 };
 
 export const jobStatusLabel: Record<ScanJobStatus, ScanStatus> = {

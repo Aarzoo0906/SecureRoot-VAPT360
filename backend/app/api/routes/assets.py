@@ -41,7 +41,7 @@ def create_asset(
     ensure_project(db, current_user, project_id, WRITE)   # tenant boundary (404 outside the org)
     try:
         return asset_service.create_asset(db, project_id, payload, actor=current_user)
-    except (NotFoundError, ConflictError) as exc:
+    except (NotFoundError, ConflictError, ValidationFailed) as exc:   # Phase 3: feature-gated asset type -> 422
         raise _http(exc) from None
 
 

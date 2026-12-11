@@ -67,6 +67,8 @@ export interface Project {
   created_by_id: string | null;
   created_at: string;
   updated_at: string;
+  /** The caller's effective access; filled by GET /projects/{id} only (lists return null). */
+  my_access?: "read" | "write" | null;
 }
 
 /** Display labels; the union matches what StatusBadge can render. */

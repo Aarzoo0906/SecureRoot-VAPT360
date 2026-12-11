@@ -16,11 +16,19 @@ from sqlalchemy.orm import Session
 from app.models.asset import Asset
 from app.models.finding import Finding
 from app.models.scan_job import ScanJob
+from app.models.enums import AssetType
 from app.schemas.asset import AssetCreate, AssetUpdate, validate_target_and_attributes
 from app.services.exceptions import ConflictError, NotFoundError, ValidationFailed
 from app.services.project_service import get_project
 
 _DUPLICATE = "An asset with this target already exists in this project"
+
+
+def container_scanning_enabled() -> bool:
+    """Phase 3: FEATURE_CONTAINER_SCANNING_ENABLED, effective only with SBOM and SBOM vulnerabilities enabled."""
+    from app.core.config import get_settings
+    s = get_settings()
+    return bool(s.feature_sbom_enabled and s.feature_sbom_vulnerabilities_enabled and s.feature_container_scanning_enabled)
 
 
 def _target_taken(
@@ -58,6 +66,8 @@ def list_assets_for_project(
 def create_asset(db: Session, project_id: uuid.UUID, data: AssetCreate, actor=None) -> Asset:
     from app.services import audit_service  # local: avoids an import cycle
 
+    if data.asset_type is AssetType.CONTAINER_IMAGE and not container_scanning_enabled():
+        raise ValidationFailed("container_image assets require container scanning to be enabled")
     project = get_project(db, project_id)
     if _target_taken(db, project.id, data.target):
         raise ConflictError(_DUPLICATE)
@@ -70,6 +80,8 @@ def create_asset(db: Session, project_id: uuid.UUID, data: AssetCreate, actor=No
         description=data.description,
         attributes=data.attributes,
         is_in_scope=False,
+        criticality=data.criticality,
+        exposure=data.exposure,
     )
     db.add(asset)
     try:
@@ -78,7 +90,8 @@ def create_asset(db: Session, project_id: uuid.UUID, data: AssetCreate, actor=No
         audit_service.record(
             db, "asset.created", outcome="success", detail=f"asset registered ({asset.asset_type.value})",
             actor=actor, project_id=asset.project_id, asset_id=asset.id,
-            metadata={"name": asset.name, "asset_type": asset.asset_type.value, "target": asset.target},
+            metadata={"name": asset.name, "asset_type": asset.asset_type.value, "target": asset.target,
+                      "criticality": asset.criticality, "exposure": asset.exposure},
         )
         db.commit()
     except IntegrityError as exc:
@@ -89,7 +102,7 @@ def create_asset(db: Session, project_id: uuid.UUID, data: AssetCreate, actor=No
 
 
 # Fields whose before/after values are written to the audit trail on update.
-_AUDITED_FIELDS = ("name", "target", "description", "attributes")
+_AUDITED_FIELDS = ("name", "target", "description", "attributes", "criticality", "exposure")
 
 
 def update_asset(db: Session, asset_id: uuid.UUID, data: AssetUpdate, actor=None) -> Asset:
@@ -134,6 +147,10 @@ def update_asset(db: Session, asset_id: uuid.UUID, data: AssetUpdate, actor=None
             approval = scope_service.current_approval(db, authorization.id)
             if approval is not None:
                 scope_service.invalidate_current_approval(db, authorization, "asset target changed")
+                from app.services import scan_job_service
+                scan_job_service.stop_jobs_for_withdrawn_authorization(
+                    db, authorization.id, reason="asset target changed after approval", actor=actor,
+                    asset_id=asset.id)
                 audit_service.record(
                     db, "authorization.approval_invalidated", outcome="success",
                     detail=f"approval v{approval.version} invalidated: target of a scoped asset changed",

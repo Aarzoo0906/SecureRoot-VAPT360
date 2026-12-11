@@ -6,21 +6,20 @@ urllib is patched to fail if anything tries to open a real connection.
 import json
 import urllib.request
 import uuid
-from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.models.asset import Asset
 from app.models.enums import AssetType, ScanStatus, ScopeDecision, Severity
 from app.models.finding import Finding
 from app.models.scan_profile import ScanProfile
-from app.scanners import ErrorCategory, ExecutionStatus, InvalidConfiguration, UnsupportedTarget, registry
+from app.scanners import ExecutionStatus, InvalidConfiguration, UnsupportedTarget, registry
 from app.scanners.errors import AdapterUnavailable, ExecutionTimeout, OutputParsingFailure, ScannerExecutionFailure
 from app.scanners.schemas import ScanTarget
 from app.scanners.web.zap_baseline import ZapBaselineAdapter, ZapBaselineConfig
 from app.scanners.web.zap_client import MAX_RESPONSE_BYTES, ZapClient
-from app.scanners.web.zap_results import CONFIDENCE_MAP, origin_of, parse_zap_results
+from app.scanners.web.zap_results import origin_of, parse_zap_results
 from app.schemas.scan_job import ScanJobCreate
 from app.schemas.scope import ScopeEntryCreate
 from app.services import scan_job_service, scope_service
@@ -344,7 +343,7 @@ def test_false_positive_out_of_scope_and_duplicates_are_dropped():
     alerts = [
         alert(confidence="False Positive"),
         alert(url="https://evil.example/redirected"),
-        alert(url=f"http://shop.example.com/plain"),          # different scheme = different origin
+        alert(url="http://shop.example.com/plain"),          # different scheme = different origin
         alert(url=f"{ORIGIN}:8443/other-port"),
         alert(), alert(),                                      # duplicate (pluginId, url, param)
         alert(param="other"),

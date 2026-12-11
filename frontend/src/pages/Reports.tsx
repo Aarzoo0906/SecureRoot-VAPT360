@@ -28,7 +28,7 @@ import { MAX_ASSET_PAGE, listProjectAssets, type Asset } from "../services/asset
 import { can } from "../utils/permissions";
 import {
   CLASSIFICATIONS, downloadStoredReport, generateReportPdf, listOrganizationReports, listProjectReports, previewReport,
-  type Classification, type ReportRecord, type ReportScopePreview,
+  type Classification, type ReportRecord, type ReportScopePreview, type SupplyChainPreview,
 } from "../services/reports";
 import { isOrgAdmin } from "../utils/roles";
 import {
@@ -39,7 +39,7 @@ import { saveBlob } from "../utils/download";
 import { formatDateTime, severityLabel, statusLabel } from "../utils/findings";
 import {
   ALL_MODULES, ALL_SEVERITIES, ALL_STATUSES, MODULE_LABELS, buildReportRequest, defaultReportOptions, describeOptions, hasErrors,
-  safeDownloadName, toggle, validateReportOptions, type ReportOptions,
+  safeDownloadName, supplyChainPreviewRows, toggle, validateReportOptions, type ReportOptions,
 } from "../utils/reports";
 
 interface Props {
@@ -308,6 +308,12 @@ function ScopeSummary({ data }: { data: ReportScopePreview }) {
       {data.finding_count === 0 && (
         <p className="text-amber-300">No findings match. The report will say so; it will not describe the assets as secure.</p>
       )}
+      {(data.excluded_by_category ?? 0) > 0 && (
+        <p className="text-amber-300">
+          {data.excluded_by_category} finding(s) match the other options but are outside the selected categories and will not be
+          included. The report states this count.
+        </p>
+      )}
       <dl className="grid grid-cols-2 gap-x-3 gap-y-0.5">
         {ALL_SEVERITIES.map((s) => (
           <div key={s} className="contents"><dt className="text-text-dim">{severityLabel[s]}</dt><dd className="text-right text-text-main">{data.by_severity[s] ?? 0}</dd></div>
@@ -320,7 +326,33 @@ function ScopeSummary({ data }: { data: ReportScopePreview }) {
       <p className="text-text-dim">
         Scan period: {data.scan_period_start ? `${formatDateTime(data.scan_period_start)} – ${formatDateTime(data.scan_period_end)}` : "no completed scan in scope"}
       </p>
+      {data.supply_chain && <SupplyChainSummary data={data.supply_chain} />}
     </div>
+  );
+}
+
+/** Informational: vulnerability intelligence is reported beside formal findings, never added to them. */
+function SupplyChainSummary({ data }: { data: SupplyChainPreview }) {
+  const rows = supplyChainPreviewRows(data);
+  return (
+    <section aria-label="Software supply chain intelligence" className="space-y-1 border-t border-border pt-2">
+      <p className="font-medium text-text-main">Software supply chain intelligence (included separately)</p>
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-0.5">
+        {rows.map(([label, value]) => (
+          <div key={label} className="contents"><dt className="text-text-dim">{label}</dt><dd className="text-right text-text-main">{value}</dd></div>
+        ))}
+      </dl>
+      <p className="text-text-dim">
+        Vulnerability matches are listed in their own sections and are not counted as findings unless an analyst promoted them.
+        The combined figure is a record count, not a count of unique vulnerabilities.
+      </p>
+      {!data.analysis_available && (
+        <p className="text-amber-300">No completed SBOM vulnerability analysis: the report will state that components were not assessed.</p>
+      )}
+      {data.severity_filter_applies && (
+        <p className="text-amber-300">The severity filter also applies to vulnerability records; excluded records are counted in the report.</p>
+      )}
+    </section>
   );
 }
 

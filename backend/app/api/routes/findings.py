@@ -22,7 +22,6 @@ from app.api.access import WRITE, ensure_project, ensure_resource
 from app.api.deps import get_current_user, require_analyst_or_admin
 from app.core import rate_limit
 from app.db.session import get_db
-from app.models.asset import Asset
 from app.models.enums import ACTIVE_SCAN_MODULES, FindingStatus, Severity, ScanModule
 from app.models.finding import Finding
 from app.models.finding_occurrence import FindingOccurrence

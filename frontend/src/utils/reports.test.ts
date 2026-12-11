@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   ALL_SEVERITIES, ALL_STATUSES, MAX_REPORT_ASSETS, buildReportRequest, defaultReportOptions, describeOptions, hasErrors,
-  safeDownloadName, toggle, validateReportOptions,
+  safeDownloadName, supplyChainPreviewRows, toggle, validateReportOptions,
 } from "./reports.ts";
 
 describe("report options", () => {
@@ -66,5 +66,20 @@ describe("safeDownloadName", () => {
     // Non-ASCII is dropped, never transliterated into something misleading.
     assert.equal(safeDownloadName(null, "Acme / Prod <API> ünï", day), "VAPT360-Report-Acme-Prod-API-n-20261113.pdf");
     assert.equal(safeDownloadName(null, "../..", day), "VAPT360-Report-project-20261113.pdf");
+  });
+});
+
+describe("supplyChainPreviewRows", () => {
+  it("lists SBOM and container matches separately and labels the sum as a record count", () => {
+    const rows = supplyChainPreviewRows({
+      sbom_documents: 3, container_images: 1, components: 1154, sbom_vulnerability_matches: 55,
+      container_vulnerability_matches: 58, combined_records: 113, analysis_available: true, severity_filter_applies: false,
+    });
+    assert.deepEqual(rows.map(([label]) => label), [
+      "SBOM documents", "Container images", "Components", "SBOM vulnerability matches", "Container vulnerability matches",
+      "Combined records (not unique)",
+    ]);
+    assert.deepEqual(rows.map(([, n]) => n), [3, 1, 1154, 55, 58, 113]);
+    assert.ok(!rows.some(([label]) => /finding/i.test(label)), "intelligence is never labelled as findings");
   });
 });

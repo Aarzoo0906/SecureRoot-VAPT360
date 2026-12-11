@@ -6,14 +6,16 @@
  * Nothing here touches the network: no DNS, no HTTP, no scanning. The
  * backend re-validates everything and is the only authority for scope.
  */
-import type { Asset, AssetAttributes, AssetCreate, AssetType, AssetUpdate, DecisionReason, RetiredAssetType } from "../services/assets";
+import type {
+  Asset, AssetAttributes, AssetCreate, AssetCriticality, AssetExposure, AssetType, AssetUpdate, DecisionReason, RetiredAssetType,
+} from "../services/assets";
 
 /** Retired cloud types: displayable for historical rows, never registrable or editable. */
 export const isRetiredAssetType = (type: AssetType): type is RetiredAssetType => type === "cloud_account" || type === "kubernetes_cluster";
 
 export const assetTypeLabel: Record<AssetType, string> = {
   domain: "Domain", ip_address: "IP address", network_range: "Network range", web_application: "Web application",
-  api: "API", mobile_application: "Mobile application",
+  api: "API", mobile_application: "Mobile application", container_image: "Container image",
   // Retired types: display-only fallback for historical rows the API may still return.
   cloud_account: "Cloud account (retired)", kubernetes_cluster: "Kubernetes cluster (retired)",
 };
@@ -28,6 +30,8 @@ export const targetSpec: Record<AssetType, { label: string; placeholder: string;
   web_application: { label: "Application URL", placeholder: "https://shop.example.com/app", hint: "http(s) URL with a host; no credentials or fragment." },
   api: { label: "API base URL", placeholder: "https://api.example.com/v2", hint: "http(s) URL with a host; no credentials or fragment." },
   mobile_application: { label: "Application id", placeholder: "com.example.app", hint: "Reverse-DNS package / bundle id." },
+  container_image: { label: "Image reference", placeholder: "ghcr.io/org/app:1.4.2",
+                     hint: "registry/repository:tag or @sha256:<digest>; no scheme. A digest pins the exact image." },
   cloud_account: RETIRED_TARGET,
   kubernetes_cluster: RETIRED_TARGET,
 };
@@ -45,6 +49,7 @@ export const attributeFields: Record<AssetType, AttributeField[]> = {
     { key: "version", label: "Version", placeholder: "1.4.2", hint: "Optional." },
   ],
   // Retired types have no form fields; stored attributes are preserved untouched.
+  container_image: [],
   cloud_account: [], kubernetes_cluster: [],
 };
 
@@ -154,6 +159,32 @@ export function validateMobileId(value: string): string | null {
   return ANDROID_ID.test(v) && v.length <= 255 ? null : "Mobile application id must be a reverse-DNS id (e.g. com.example.app).";
 }
 
+/** Mirrors app/modules/container/reference.py (the backend re-validates and canonicalises). */
+export function validateImageReference(value: string): string | null {
+  const v = value.trim();
+  if (/:\/\//.test(v)) return "Use an image reference such as ghcr.io/org/app:1.2, not a URL.";
+  if (/[\s\\?#;&|\x60$<>'"]/.test(v)) return "Image reference contains characters that are not allowed.";
+  const [name, digest, extra] = v.split("@");
+  if (extra !== undefined) return "Image reference may contain at most one @digest.";
+  if (digest !== undefined && !/^sha256:[a-fA-F0-9]{64}$/.test(digest)) return "Only sha256 digests are accepted (sha256:<64 hex digits>).";
+  const slash = name.indexOf("/");
+  const first = slash > 0 ? name.slice(0, slash) : "";
+  const hasRegistry = slash > 0 && (first.includes(".") || first.includes(":") || first === "localhost");
+  if (hasRegistry && (first.split(":")[0] === "localhost" || /^\d+\.\d+\.\d+\.\d+(:\d+)?$/.test(first) || first.startsWith("[")))
+    return "Registries are named by public DNS name, not localhost or an IP address.";
+  let path = hasRegistry ? name.slice(slash + 1) : name;
+  const lastSlash = path.lastIndexOf("/");
+  const colon = path.lastIndexOf(":");
+  if (colon > lastSlash) {
+    const tag = path.slice(colon + 1);
+    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(tag)) return "Tag must be 1-128 letters, digits, '_', '.' or '-'.";
+    path = path.slice(0, colon);
+  }
+  if (!/^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:\/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$/.test(path))
+    return "Repository must be lowercase path components such as org/app.";
+  return null;
+}
+
 export const RETIRED_ASSET_TYPE_ERROR = "This asset type is retired. VAPT360 covers web application, API, mobile application and network security only.";
 
 export function validateTarget(type: AssetType, target: string): string | null {
@@ -167,6 +198,7 @@ export function validateTarget(type: AssetType, target: string): string | null {
     case "web_application": return validateHttpUrl(target, "Application URL");
     case "api": return validateHttpUrl(target, "API base URL");
     case "mobile_application": return validateMobileId(target);
+    case "container_image": return validateImageReference(target);
   }
 }
 
@@ -209,7 +241,15 @@ export interface AssetFormValues {
   description: string;
   /** Only the per-type keys the form shows; other stored keys are preserved on edit. */
   attributes: Record<string, string>;
+  /** Phase 2 completion: contextual-risk inputs; "" = unknown (never assumed safe). */
+  criticality?: AssetCriticality | "";
+  exposure?: AssetExposure | "";
 }
+
+export const CRITICALITY_LABELS: Record<AssetCriticality, string> = { critical: "Critical", high: "High", medium: "Medium", low: "Low" };
+export const EXPOSURE_LABELS: Record<AssetExposure, string> = {
+  internet_facing: "Internet-facing", internal: "Internal network", isolated: "Isolated / air-gapped",
+};
 export type AssetFormErrors = Partial<Record<"name" | "asset_type" | "target" | "description", string>> & { attributes?: Record<string, string> };
 
 export const EMPTY_ASSET_FORM: AssetFormValues = { name: "", asset_type: "domain", target: "", description: "", attributes: {} };
@@ -218,6 +258,7 @@ export const ASSET_LIMITS = { name: 200, target: 500, description: 10_000 } as c
 export const formFromAsset = (a: Asset): AssetFormValues => ({
   name: a.name, asset_type: a.asset_type, target: a.target, description: a.description ?? "",
   attributes: Object.fromEntries(attributeFields[a.asset_type].map((f) => [f.key, a.attributes[f.key] == null ? "" : String(a.attributes[f.key])])),
+  criticality: a.criticality ?? "", exposure: a.exposure ?? "",
 });
 
 export function validateAssetForm(values: AssetFormValues): AssetFormErrors {
@@ -253,6 +294,8 @@ export function toAssetCreateBody(values: AssetFormValues): AssetCreate {
   if (description) body.description = description;
   const attributes = attributesFromForm(values.asset_type, values.attributes);
   if (Object.keys(attributes).length) body.attributes = attributes;
+  if (values.criticality) body.criticality = values.criticality;
+  if (values.exposure) body.exposure = values.exposure;
   return body;
 }
 
@@ -270,6 +313,9 @@ export function toAssetUpdateBody(original: Asset, values: AssetFormValues): Ass
   if (description !== (original.description ?? null)) body.description = description;
   const attributes = attributesFromForm(values.asset_type, values.attributes, original.attributes);
   if (!sameAttributes(attributes, original.attributes)) body.attributes = attributes;
+  // Context: only real changes are sent; "" back to unknown sends null (the server audits before/after).
+  if (values.criticality !== undefined && (values.criticality || null) !== (original.criticality ?? null)) body.criticality = values.criticality || null;
+  if (values.exposure !== undefined && (values.exposure || null) !== (original.exposure ?? null)) body.exposure = values.exposure || null;
   return body;
 }
 

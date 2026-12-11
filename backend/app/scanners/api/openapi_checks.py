@@ -135,7 +135,7 @@ def run_checks(document: dict[str, Any], *, asset_id: uuid.UUID, asset_target: s
         loc = f"components/securitySchemes/{name}"
         stype = str(scheme.get("type", "")).lower()
         if stype == "http" and str(scheme.get("scheme", "")).lower() == "basic":
-            add("OAS-SCHEME-BASIC", loc, f"Security scheme '{name}' uses HTTP Basic authentication.", f"type: http, scheme: basic")
+            add("OAS-SCHEME-BASIC", loc, f"Security scheme '{name}' uses HTTP Basic authentication.", "type: http, scheme: basic")
         if stype == "apikey" and str(scheme.get("in", "")).lower() == "query":
             add("OAS-SCHEME-APIKEY-QUERY", loc, f"Security scheme '{name}' passes the API key as a query parameter '{str(scheme.get('name', ''))[:50]}'.", "type: apiKey, in: query")
         if stype == "oauth2" and isinstance(scheme.get("flows"), dict) and "implicit" in scheme["flows"]:

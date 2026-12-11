@@ -91,8 +91,23 @@ services:
       EXECUTION_STDERR_LIMIT_BYTES: ${EXECUTION_STDERR_LIMIT_BYTES:-1048576}
       EXECUTION_GRACE_SECONDS: ${EXECUTION_GRACE_SECONDS:-10}
       # Executables the worker may start, by name. Only the image's own
-      # nmap and nuclei; the host/test allowlist stays empty.
-      SCANNER_EXECUTABLES: ${SCANNER_EXECUTABLES:-nmap=/usr/bin/nmap;nuclei=/usr/local/bin/nuclei}
+      # nmap, nuclei and (Phase 3) syft; the host/test allowlist stays empty.
+      SCANNER_EXECUTABLES: ${SCANNER_EXECUTABLES:-nmap=/usr/bin/nmap;nuclei=/usr/local/bin/nuclei;syft=/usr/local/bin/syft}
+      # Phase 3 container scanning (worker side). Fail closed: with an empty
+      # allowlist no image can be pulled. Registries also need an enabled
+      # record of the organisation (API: /container/registries).
+      CONTAINER_REGISTRY_ALLOWLIST: ${CONTAINER_REGISTRY_ALLOWLIST:-}
+      CONTAINER_REGISTRY_AUXILIARY_HOSTS: ${CONTAINER_REGISTRY_AUXILIARY_HOSTS:-}
+      # Directory of operator-mounted <ref>.json credential files (see
+      # docs/phase3-container-scanning.md); unset = anonymous registries only.
+      CONTAINER_REGISTRY_SECRETS_DIR: ${CONTAINER_REGISTRY_SECRETS_DIR:-}
+      # Scratch volume below (not the 256 MB /tmp tmpfs); fixed path.
+      CONTAINER_SCAN_WORK_DIR: /scratch
+      CONTAINER_SCAN_MAX_LAYERS: ${CONTAINER_SCAN_MAX_LAYERS:-128}
+      CONTAINER_SCAN_MAX_COMPRESSED_BYTES: ${CONTAINER_SCAN_MAX_COMPRESSED_BYTES:-536870912}
+      CONTAINER_SCAN_MAX_UNCOMPRESSED_BYTES: ${CONTAINER_SCAN_MAX_UNCOMPRESSED_BYTES:-2147483648}
+      CONTAINER_SCAN_PULL_TIMEOUT_SECONDS: ${CONTAINER_SCAN_PULL_TIMEOUT_SECONDS:-900}
+      CONTAINER_SCAN_SCANNER_TIMEOUT_SECONDS: ${CONTAINER_SCAN_SCANNER_TIMEOUT_SECONDS:-900}
       # Nuclei (Day 13): vetted templates baked into the image, and the only
       # way out is the egress proxy. Not overridable from .env on purpose.
       NUCLEI_TEMPLATES_DIR: /opt/nuclei-templates
@@ -122,6 +137,11 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=256m,mode=1777
+    # Phase 3: disk-backed scratch for one image pull + Syft run at a time
+    # (each job deletes its own directory; the adapter checks free space
+    # against the configured limits before pulling). Nothing else is writable.
+    volumes:
+      - vapt360_worker_scratch:/scratch
     cap_drop:
       - ALL
     security_opt:
@@ -424,3 +444,6 @@ volumes:
     name: vapt360_postgres_data
   vapt360_mobsf_home:
     name: vapt360_mobsf_home
+  # Phase 3: worker scratch (image layouts and Syft temporary files only).
+  vapt360_worker_scratch:
+    name: vapt360_worker_scratch

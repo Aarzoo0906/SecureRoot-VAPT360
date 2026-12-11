@@ -22,14 +22,15 @@ import { EmptyState, LoadingState, ResourceState } from "../components/ui/States
 import { Table, type Column } from "../components/ui/Table";
 import { useAuth } from "../hooks/useAuth";
 import { useProject } from "../hooks/useProject";
+import { useModules } from "../hooks/useModules";
 import { useResource } from "../hooks/useResource";
 import { useToast } from "../hooks/useToast";
 import { ApiError } from "../services/api";
 import { can } from "../utils/permissions";
 import {
-  ASSET_TYPES, MAX_ASSET_PAGE, deleteAsset, getAsset, getAssetAuthorizationStatus, listProjectAssets, type Asset, type AssetType,
+  MAX_ASSET_PAGE, registrableAssetTypes, deleteAsset, getAsset, getAssetAuthorizationStatus, listProjectAssets, type Asset, type AssetType,
 } from "../services/assets";
-import { assetErrorMessage, assetTypeLabel, decisionLabel, filterAssets, type AssetFilters } from "../utils/assets";
+import { assetErrorMessage, assetTypeLabel, CRITICALITY_LABELS, decisionLabel, EXPOSURE_LABELS, filterAssets, type AssetFilters } from "../utils/assets";
 import { formatDateTime } from "../utils/findings";
 
 interface AssetsPageProps {
@@ -44,6 +45,7 @@ export function AssetsPage({ selectedId, onSelect, onOpenProjects, onOpenAuthori
   const { user } = useAuth();
   const toast = useToast();
   const canManage = can(user?.role, "manageAssets"); // admin, same rule as routes/assets.py
+  const typeOptions = registrableAssetTypes(useModules().enabled.has("container-scanning"));
   const { projectId, project, state: projectState } = useProject();
   const [filters, setFilters] = useState<AssetFilters>({ query: "", type: "", scope: "" });
   const [editor, setEditor] = useState<AssetEditor | null>(null);
@@ -138,7 +140,7 @@ export function AssetsPage({ selectedId, onSelect, onOpenProjects, onOpenAuthori
             )}
           </label>
           <FilterSelect<AssetType> label="Type" value={filters.type} onChange={(v) => setFilters((f) => ({ ...f, type: v }))} placeholder="All types"
-                        options={ASSET_TYPES.map((t) => ({ value: t, label: assetTypeLabel[t] }))} />
+                        options={typeOptions.map((t) => ({ value: t, label: assetTypeLabel[t] }))} />
           <FilterSelect<"approved" | "not_approved"> label="Assessment" value={filters.scope} onChange={(v) => setFilters((f) => ({ ...f, scope: v }))} placeholder="Any"
                         options={[{ value: "approved", label: "Approved scope" }, { value: "not_approved", label: "Not approved" }]} />
           {assets.state.kind === "ready" && (
@@ -221,6 +223,8 @@ function AssetDetailDrawer({ id, version, projectName, canManage, onClose, onOpe
                 ["Target", <span className="break-all font-mono text-text-main">{asset.target}</span>],
                 ["Project", projectName],
                 ["Description", asset.description ? <span className="whitespace-pre-wrap">{asset.description}</span> : "—"],
+                ["Criticality", asset.criticality ? CRITICALITY_LABELS[asset.criticality] : "Unknown"],
+                ["Exposure", asset.exposure ? EXPOSURE_LABELS[asset.exposure] : "Unknown"],
                 ["Attributes", Object.keys(asset.attributes).length ? (
                   <ul className="space-y-0.5">
                     {Object.entries(asset.attributes).map(([k, v]) => (

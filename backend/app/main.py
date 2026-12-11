@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -6,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api import api_router
 from app.core.config import get_settings
+from app.db.runtime_security import verify_runtime_database_security
 from app.db.session import engine
 
 settings = get_settings()
@@ -15,10 +18,21 @@ settings = get_settings()
 if not settings.jwt_secret_key:
     raise RuntimeError("JWT_SECRET_KEY must be set to run the API (see backend/.env.example)")
 
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # P0-1: refuse to serve when the database login could bypass row-level security (superuser, BYPASSRLS,
+    # table owner, unprotected tenant tables). Runs before the first request is accepted.
+    verify_runtime_database_security(engine, settings, component="api")
+    yield
+
+
 app = FastAPI(
     title=settings.app_name,
     description="Centralized Vulnerability Assessment and Penetration Testing Platform",
     version=settings.app_version,
+    lifespan=lifespan,
 )
 
 # Allowed browser origins come from CORS_ORIGINS (backend/.env); the default

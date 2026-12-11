@@ -1,0 +1,80 @@
+# Synthetic fixture: the same document as spdx-2.3.json, in tag-value.
+SPDXVersion: SPDX-2.3
+DataLicense: CC0-1.0
+SPDXID: SPDXRef-DOCUMENT
+DocumentName: acme-portal-3.2.0
+DocumentNamespace: https://example.com/spdx/acme-portal-3.2.0-6f1c2a7e
+DocumentComment: <text>Synthetic fixture written for the VAPT360 test suite.</text>
+ExternalDocumentRef: DocumentRef-base-image https://example.com/spdx/base-image-1.0 SHA1: d6a770ba38583ed4bb4525bd96e50461655d2759
+LicenseListVersion: 3.22
+Creator: Organization: Example Corp (sbom@example.com)
+Creator: Tool: example-sbom-generator-2.1.0
+Created: 2024-05-01T10:00:00Z
+
+## Packages
+PackageName: acme-portal
+SPDXID: SPDXRef-Package-acme-portal
+PackageVersion: 3.2.0
+PackageSupplier: Organization: Example Corp
+PackageOriginator: Person: Jane Developer (jane@example.com)
+PackageDownloadLocation: https://example.com/downloads/acme-portal-3.2.0.tar.gz
+FilesAnalyzed: true
+PackageVerificationCode: d6a770ba38583ed4bb4525bd96e50461655d2758 (excludes: ./acme-portal.spdx)
+PackageChecksum: SHA256: 11B6D3EE554EEDF79299905A98F9B9A04E498210B59F15094C916C91D150EFCD
+PackageChecksum: SHA1: 85ed0817af83a24ad8da68c2b5094de69833983c
+PackageHomePage: https://example.com/acme-portal
+PackageLicenseConcluded: Apache-2.0 AND MIT
+PackageLicenseInfoFromFiles: Apache-2.0
+PackageLicenseInfoFromFiles: MIT
+PackageLicenseDeclared: Apache-2.0
+PackageCopyrightText: <text>Copyright 2024 Example Corp</text>
+PackageDescription: <text>The Acme customer portal.</text>
+PrimaryPackagePurpose: APPLICATION
+ExternalRef: PACKAGE-MANAGER purl pkg:generic/acme-portal@3.2.0
+
+PackageName: commons-text
+SPDXID: SPDXRef-Package-commons-text
+PackageVersion: 1.10.0
+PackageSupplier: Organization: The Apache Software Foundation
+PackageDownloadLocation: NOASSERTION
+FilesAnalyzed: false
+PackageLicenseConcluded: NOASSERTION
+PackageLicenseDeclared: Apache-2.0
+PackageCopyrightText: NOASSERTION
+PrimaryPackagePurpose: LIBRARY
+ExternalRef: PACKAGE-MANAGER purl pkg:maven/org.apache.commons/commons-text@1.10.0
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:apache:commons_text:1.10.0:*:*:*:*:*:*:*
+
+PackageName: lodash
+SPDXID: SPDXRef-Package-lodash
+PackageVersion: 4.17.21
+PackageSupplier: NOASSERTION
+PackageDownloadLocation: NOASSERTION
+FilesAnalyzed: false
+PackageLicenseDeclared: MIT
+ExternalRef: PACKAGE-MANAGER purl pkg:npm/lodash@4.17.21
+ExternalRefComment: from package-lock.json
+
+## Files
+FileName: ./src/main.py
+SPDXID: SPDXRef-File-main
+FileType: SOURCE
+FileChecksum: SHA1: c2b4e1c67a2d28fced849ee1bb76e7391b93eb12
+LicenseConcluded: Apache-2.0
+LicenseInfoInFile: Apache-2.0
+FileCopyrightText: Copyright 2024 Example Corp
+
+## Other licensing information
+LicenseID: LicenseRef-Acme-Proprietary
+ExtractedText: <text>Proprietary licence text (synthetic).</text>
+LicenseName: Acme proprietary
+
+## Relationships
+Relationship: SPDXRef-DOCUMENT DESCRIBES SPDXRef-Package-acme-portal
+Relationship: SPDXRef-Package-acme-portal DEPENDS_ON SPDXRef-Package-commons-text
+Relationship: SPDXRef-Package-acme-portal DEPENDS_ON SPDXRef-Package-lodash
+RelationshipComment: runtime dependency
+Relationship: SPDXRef-Package-acme-portal CONTAINS SPDXRef-File-main
+Relationship: SPDXRef-Package-acme-portal DEPENDS_ON DocumentRef-base-image:SPDXRef-Package-glibc
+Relationship: SPDXRef-Package-lodash DEPENDS_ON NONE
+Relationship: SPDXRef-Package-commons-text DEPENDS_ON SPDXRef-Package-commons-lang3

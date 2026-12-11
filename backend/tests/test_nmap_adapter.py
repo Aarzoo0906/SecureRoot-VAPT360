@@ -9,7 +9,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.models.enums import AssetType, ScanModule, ScanStatus, ScopeDecision, Severity
 from app.models.finding import Finding
@@ -18,7 +18,6 @@ from app.scanners import ErrorCategory, ExecutionStatus, InvalidConfiguration, U
 from app.scanners.network.nmap import (
     MAX_EXPLICIT_PORTS,
     NmapAdapter,
-    NmapScanConfig,
     normalise_port_spec,
 )
 from app.scanners.network.nmap_xml import MAX_XML_BYTES, parse_nmap_xml

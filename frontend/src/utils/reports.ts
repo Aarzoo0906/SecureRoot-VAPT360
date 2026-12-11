@@ -3,15 +3,16 @@
  * logic so it runs under `node --test`; the backend re-validates everything.
  */
 import type { ApiFindingStatus, ApiSeverity } from "../services/findings.ts";
-import type { Classification, ReportModule, ReportRequestBody } from "../services/reports.ts";
+import type { Classification, ReportModule, ReportRequestBody, SupplyChainPreview } from "../services/reports.ts";
 
 export const ALL_SEVERITIES: readonly ApiSeverity[] = ["critical", "high", "medium", "low", "informational"];
 export const ALL_STATUSES: readonly ApiFindingStatus[] = ["open", "confirmed", "in_progress", "resolved", "false_positive", "accepted_risk"];
 export const MAX_REPORT_ASSETS = 200;
 /** Assessment categories a report can be limited to (2026-11-23). */
-export const ALL_MODULES: readonly ReportModule[] = ["web", "api", "mobile", "network"];
+export const ALL_MODULES: readonly ReportModule[] = ["web", "api", "mobile", "network", "sbom"];
 export const MODULE_LABELS: Readonly<Record<ReportModule, string>> = {
   web: "Web application", api: "API", mobile: "Mobile application", network: "Network",
+  sbom: "Software supply chain (SBOM, VEX, container images)",
 };
 
 export interface ReportOptions {
@@ -119,4 +120,19 @@ export function describeOptions(o: ReportOptions, assetCount: number): string[] 
       : `Categories: ${ALL_MODULES.filter((m) => o.modules.includes(m)).map((m) => MODULE_LABELS[m]).join(", ")}`,
   ];
   return lines;
+}
+
+/**
+ * Preview rows for the software supply chain intelligence the report includes beside formal findings
+ * (2026-12-10). The combined figure is a record count (SBOM + container), never a unique-vulnerability count.
+ */
+export function supplyChainPreviewRows(data: SupplyChainPreview): [string, number][] {
+  return [
+    ["SBOM documents", data.sbom_documents],
+    ["Container images", data.container_images],
+    ["Components", data.components],
+    ["SBOM vulnerability matches", data.sbom_vulnerability_matches],
+    ["Container vulnerability matches", data.container_vulnerability_matches],
+    ["Combined records (not unique)", data.combined_records],
+  ];
 }

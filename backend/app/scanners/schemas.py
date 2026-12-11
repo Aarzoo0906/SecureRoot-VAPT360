@@ -338,6 +338,41 @@ class SummaryStatistics(BaseModel):
         return cls(total=len(findings), by_severity=counts)
 
 
+class ContainerImageOutput(BaseModel):
+    """Phase 3: what a container scan produced besides findings (it produces none itself): the verified image
+    identity and the scanner's SBOM. The SBOM bytes never appear in a serialised result (exclude=True); the worker
+    stores them in container_image_scan_results in the job's completion transaction."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    image_reference: str = Field(min_length=1, max_length=500)
+    registry_host: str = Field(min_length=1, max_length=260)
+    repository: str = Field(min_length=1, max_length=255)
+    tag: str | None = Field(default=None, max_length=128)
+    requested_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+    resolved_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    index_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+    manifest_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    config_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    manifest_media_type: str = Field(min_length=1, max_length=100)
+    platform: Literal["linux/amd64", "linux/arm64"]
+    layer_count: int = Field(ge=1)
+    compressed_bytes: int = Field(ge=0)
+    uncompressed_bytes: int = Field(ge=0)
+    sbom_format: Literal["cyclonedx-json"] = "cyclonedx-json"
+    sbom_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    sbom: bytes = Field(exclude=True, repr=False, min_length=1)
+
+    @model_validator(mode="after")
+    def _verified(self) -> "ContainerImageOutput":
+        if self.requested_digest is not None and self.requested_digest != self.resolved_digest:
+            raise ValueError("a pinned digest must equal the resolved digest")
+        import hashlib
+        if hashlib.sha256(self.sbom).hexdigest() != self.sbom_sha256:
+            raise ValueError("sbom_sha256 does not match the SBOM bytes")
+        return self
+
+
 class AdapterResult(BaseModel):
     """The one thing every adapter returns. Safe to serialise to API clients."""
 
@@ -359,6 +394,8 @@ class AdapterResult(BaseModel):
     # Network inventory observations (hosts, ports, services). Separate from
     # findings on purpose: an open port is a fact, not a vulnerability.
     inventory: NetworkInventory | None = None
+    # Phase 3 container scans: the verified image identity and its SBOM (bytes excluded from serialisation).
+    container_image: ContainerImageOutput | None = None
     synthetic: bool = False
 
     @field_validator("metadata")
@@ -385,6 +422,8 @@ class AdapterResult(BaseModel):
                 raise ValueError(f"status {self.status.value} requires error information")
             if self.findings:
                 raise ValueError("a failed result must not carry findings")
+            if self.container_image is not None:
+                raise ValueError("a failed result must not carry an image SBOM")
         if self.synthetic and any(not f.synthetic for f in self.findings):
             raise ValueError("synthetic results may only contain synthetic findings")
         if not self.synthetic and any(f.synthetic for f in self.findings):

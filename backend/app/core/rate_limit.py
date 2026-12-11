@@ -53,6 +53,12 @@ PASSWORD_CHANGE = Limit("password-change", 5, 15 * 60)    # per user; wrong curr
 # requests are rejected before the body is read.
 MOBILE_UPLOAD = Limit("mobile-upload", 10, 10 * 60)       # per user
 REPORT_IMPORT = Limit("report-import", 10, 10 * 60)       # per user; Greenbone uploads
+SBOM_UPLOAD = Limit("sbom-upload", 10, 10 * 60)           # per user (2026-11-27, SBOM module)
+SBOM_VULN_ANALYSIS = Limit("sbom-vuln-analysis", 6, 10 * 60)  # per user (2026-12-01, Phase 2A analysis requests)
+SBOM_VEX_UPLOAD = Limit("sbom-vex-upload", 10, 10 * 60)    # per user (2026-12-02, Phase 2B VEX uploads)
+SBOM_VEX_DECISION = Limit("sbom-vex-decision", 60, 10 * 60)  # per user (2026-12-02, analyst decisions and re-correlation)
+SBOM_FINDING_LINK = Limit("sbom-finding-link", 60, 10 * 60)  # per user (2026-12-03, promotions, links and unlinks)
+SBOM_ASSET_CONTEXT = Limit("sbom-asset-context", 60, 10 * 60)  # per user (2026-12-03, asset criticality/exposure changes)
 # 2026-11-23 identity lifecycle
 PASSWORD_RESET = Limit("password-reset", 5, 15 * 60)      # per IP; requests and confirmations
 INVITE_ACCEPT = Limit("invite-accept", 10, 15 * 60)       # per IP; previews and acceptances
@@ -60,6 +66,10 @@ INVITE_CREATE = Limit("invite-create", 30, 60 * 60)       # per administrator
 INVITE_RESEND = Limit("invite-resend", 20, 60 * 60)       # per administrator (2026-11-25)
 INVITE_RESEND_ONE = Limit("invite-resend-one", 5, 60 * 60)  # per invitation (2026-11-25)
 TOKEN_REFRESH = Limit("token-refresh", 60, 5 * 60)        # per IP
+# 2026-12-11 AI assistant: every request may bill the Anthropic account, so it is budgeted per user and, as a
+# ceiling on shared spend, per organisation. Counted before the outbound call (refused requests cost nothing).
+AI_REQUEST = Limit("ai-request", 20, 10 * 60)             # per user
+AI_ORGANIZATION = Limit("ai-organization", 200, 60 * 60)  # per organisation
 
 
 class SlidingWindowLimiter:

@@ -38,11 +38,13 @@ export type Capability =
   /** Preview the scope of and generate PDF reports. */
   | "generateReports"
   /** Add, change and remove project members. */
-  | "manageMembers";
+  | "manageMembers"
+  /** Phase 3: register, change and remove container registries of the organisation (routes: require_admin). */
+  | "manageRegistries";
 
 export const CAPABILITIES: readonly Capability[] = [
   "manageClients", "manageProjects", "manageAssets", "manageAuthorizations", "runScans", "uploadArtifacts",
-  "importResults", "triageFindings", "comment", "generateReports", "manageMembers",
+  "importResults", "triageFindings", "comment", "generateReports", "manageMembers", "manageRegistries",
 ];
 
 const ANALYST: ReadonlySet<Capability> = new Set<Capability>([
@@ -54,6 +56,22 @@ export function can(role: string | null | undefined, capability: Capability): bo
   if (role === "admin") return true;
   if (role === "analyst") return ANALYST.has(capability);
   return false; // viewer, super_admin (no tenant data), signed out, unknown
+}
+
+/** The caller's effective access on one project, as `GET /projects/{id}` reports it (`my_access`). */
+export interface ProjectAccessInfo {
+  my_access?: "read" | "write" | null;
+}
+
+/** Does the selected project grant write access? The backend computes it with the rule every write route enforces
+ *  (an organisation admin: write; otherwise the lower of the global role and the project membership role).
+ *  Missing or unknown: no — the button is hidden and the API would refuse the write anyway. */
+export const projectWritable = (project: ProjectAccessInfo | null | undefined): boolean => project?.my_access === "write";
+
+/** A project-scoped change: the global role must allow the capability AND the project must grant write access. */
+export function canInProject(role: string | null | undefined, capability: Capability,
+                             project: ProjectAccessInfo | null | undefined): boolean {
+  return can(role, capability) && projectWritable(project);
 }
 
 /** A tenant role that can read project data but change nothing (today: the Viewer). */

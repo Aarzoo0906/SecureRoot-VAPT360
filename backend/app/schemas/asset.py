@@ -32,7 +32,7 @@ import json
 import re
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -183,6 +183,15 @@ def validate_target_and_attributes(
         )
         _optional_pattern(attributes, "version", _VERSION, "attributes.version contains invalid characters")
         return _mobile_id(target), attributes
+    if asset_type is AssetType.CONTAINER_IMAGE:
+        # Phase 3: a canonical registry reference; never a URL, a path or a command.
+        from app.modules.container.reference import InvalidReference, parse_reference
+        if attributes:
+            raise ValueError("container_image assets take no attributes (the platform is chosen by the scan profile)")
+        try:
+            return parse_reference(target).canonical, attributes
+        except InvalidReference as exc:
+            raise ValueError(f"invalid container image reference: {exc}") from None
     raise ValueError(
         f"asset_type '{asset_type.value}' cannot be registered; allowed: "
         + ", ".join(sorted(t.value for t in REGISTRABLE_ASSET_TYPES))
@@ -204,6 +213,9 @@ class AssetCreate(BaseModel):
     target: str = Field(min_length=1, max_length=500)
     description: str | None = Field(default=None, max_length=10_000)
     attributes: dict[str, Any] = Field(default_factory=dict)
+    # Contextual risk inputs (Phase 2 completion). Omitted/null = unknown; never assumed.
+    criticality: Literal["critical", "high", "medium", "low"] | None = None
+    exposure: Literal["internet_facing", "internal", "isolated"] | None = None
 
     @field_validator("name")
     @classmethod
@@ -239,6 +251,9 @@ class AssetUpdate(BaseModel):
     target: str | None = Field(default=None, min_length=1, max_length=500)
     description: str | None = Field(default=None, max_length=10_000)
     attributes: dict[str, Any] | None = None
+    # Contextual risk inputs (Phase 2 completion): send null to mark a value unknown again. Audited before/after.
+    criticality: Literal["critical", "high", "medium", "low"] | None = None
+    exposure: Literal["internet_facing", "internal", "isolated"] | None = None
 
     @field_validator("name")
     @classmethod
@@ -277,5 +292,7 @@ class AssetResponse(BaseModel):
     description: str | None
     attributes: dict[str, Any]
     is_in_scope: bool
+    criticality: str | None = None
+    exposure: str | None = None
     created_at: datetime
     updated_at: datetime

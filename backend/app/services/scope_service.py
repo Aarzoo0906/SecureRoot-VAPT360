@@ -57,6 +57,7 @@ MODULE_ASSET_TYPES: dict[ScanModule, frozenset[AssetType]] = {
     ),
     # Public/private cloud removed 2026-11-23: no asset type is assessable
     # under those (deprecated) modules.
+    ScanModule.CONTAINER: frozenset({AssetType.CONTAINER_IMAGE}),          # Phase 3
     ScanModule.PUBLIC_CLOUD: frozenset(),
     ScanModule.PRIVATE_CLOUD: frozenset(),
 }
@@ -219,6 +220,10 @@ def remove_scope_entry(
     invalidated = current_approval(db, authorization.id)
     invalidate_current_approval(db, authorization, "scope_entry_removed")
     sync_asset_scope_flags(db, authorization.project_id)
+    from app.services import scan_job_service  # local: scan_job_service imports this module
+    scan_job_service.stop_jobs_for_withdrawn_authorization(
+        db, authorization.id, reason="asset removed from the authorization scope", actor=removed_by,
+        asset_id=asset_id)
     audit_service.record(
         db, "scope.entry_removed", outcome="success",
         detail=f"scope entry ({removed['decision']}) removed from authorization {authorization.reference}",

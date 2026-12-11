@@ -90,6 +90,7 @@ def build_default_registry() -> AdapterRegistry:
     from app.scanners.api.nuclei import NucleiAdapter
     from app.scanners.api.openapi_checks import OpenApiChecksAdapter
     from app.scanners.web.zap_baseline import ZapBaselineAdapter
+    from app.scanners.container.syft_image import SyftImageAdapter
 
     reg = AdapterRegistry()
     reg.register(ZapBaselineAdapter())  # Day 12: passive baseline via the internal ZAP daemon
@@ -97,6 +98,7 @@ def build_default_registry() -> AdapterRegistry:
     reg.register(OpenApiChecksAdapter())  # Day 23: offline checks over the imported specification; no network
     reg.register(MobsfStaticAdapter())  # Day 2 (final sprint): APK static analysis via the isolated MobSF service
     reg.register(NmapAdapter())  # Day 11: the first real adapter
+    reg.register(SyftImageAdapter())  # Phase 3: container image SBOM (pull by verified digest, Syft offline)
     # Report import (nothing executed; import endpoint only, never queued).
     # Public/private cloud (Prowler, Kubescape, VMware) were removed from the
     # product on 2026-11-23: exactly four categories remain (web, api, mobile, network).

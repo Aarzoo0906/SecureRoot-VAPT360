@@ -25,9 +25,12 @@ def get_project(
     db: Session = Depends(get_db),
 ):
     try:
-        return access_service.require_project(db, current_user, project_id)  # 404 for non-members
+        project = access_service.require_project(db, current_user, project_id)  # 404 for non-members
     except NotFoundError as exc:
         raise _http(exc) from None
+    level = access_service.effective_level(db, current_user, project)       # the same rule every route enforces
+    return ProjectResponse.model_validate(project).model_copy(
+        update={"my_access": "write" if level is access_service.Need.WRITE else "read"})
 
 
 @router.patch("/{project_id}", response_model=ProjectResponse)

@@ -4,9 +4,8 @@ import uuid
 from sqlalchemy import select
 
 from app.models.audit_event import AuditEvent
-from app.models.enums import FindingStatus, UserRole
+from app.models.enums import FindingStatus
 from app.models.finding import Finding
-from tests.conftest import _login
 from tests.test_findings_api import seeded  # noqa: F401  (fixture)
 from tests.test_multitenancy import tenant_b  # noqa: F401  (fixture)
 

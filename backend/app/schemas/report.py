@@ -14,6 +14,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.models.enums import ACTIVE_SCAN_MODULES, FindingStatus, ScanModule, Severity
 
+# Report categories: the four scanning modules plus the software supply chain (promoted SBOM findings).
+REPORT_CATEGORIES: tuple[ScanModule, ...] = (*ACTIVE_SCAN_MODULES, ScanModule.SBOM)
+
 MAX_REPORT_ASSETS = 200
 
 Classification = Literal["Confidential", "Restricted", "Internal"]
@@ -41,7 +44,10 @@ class ReportRequest(BaseModel):
     detected_to: date | None = None
     # Assessment categories (2026-11-23): only findings from these modules'
     # scanners (and only their scan jobs). None = every category.
-    modules: list[ScanModule] | None = Field(default=None, min_length=1, max_length=4)
+    # 2026-12-10: "sbom" (software supply chain: SBOM / container image vulnerabilities promoted to Finding
+    # Management, scanner "sbom-analysis") is a category of its own, so unticking web or api no longer silently
+    # drops promoted SBOM findings; they are excluded only when "sbom" itself is not selected.
+    modules: list[ScanModule] | None = Field(default=None, min_length=1, max_length=len(REPORT_CATEGORIES))
     include_evidence: bool = True
     include_comments: bool = True
     include_status_history: bool = True
@@ -55,8 +61,8 @@ class ReportRequest(BaseModel):
     @field_validator("modules")
     @classmethod
     def _active_modules(cls, value):
-        if value is not None and any(m not in ACTIVE_SCAN_MODULES for m in value):
-            raise ValueError("modules must be among web, api, mobile, network")
+        if value is not None and any(m not in REPORT_CATEGORIES for m in value):
+            raise ValueError("modules must be among web, api, mobile, network, sbom")
         return value
 
     @model_validator(mode="after")
@@ -64,6 +70,20 @@ class ReportRequest(BaseModel):
         if self.detected_from and self.detected_to and self.detected_from > self.detected_to:
             raise ValueError("detected_from must be on or before detected_to")
         return self
+
+
+class SupplyChainPreview(BaseModel):
+    """Vulnerability intelligence a report will include (2026-12-10). Informational: these are SBOM / container image
+    vulnerability matches, NOT formal findings, and are listed independently of Finding Management."""
+
+    sbom_documents: int
+    container_images: int
+    components: int
+    sbom_vulnerability_matches: int
+    container_vulnerability_matches: int
+    combined_records: int          # sum of the two record sets, not a count of unique vulnerabilities
+    analysis_available: bool
+    severity_filter_applies: bool  # True: the PDF lists only records in the selected severity bands
 
 
 class ReportScopePreview(BaseModel):
@@ -84,6 +104,10 @@ class ReportScopePreview(BaseModel):
     completed_scan_jobs: int
     scan_period_start: datetime | None
     scan_period_end: datetime | None
+    # Phase 3 (2026-12-10): findings matching every other option but outside the selected categories (0 = none).
+    excluded_by_category: int = 0
+    # None when the software supply chain category is not selected.
+    supply_chain: SupplyChainPreview | None = None
 
 
 class ReportRecord(BaseModel):

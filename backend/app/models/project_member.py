@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from app.models.user import User
 
 MEMBER_ROLES = ("analyst", "viewer")
-MEMBER_ORIGINS = ("backfill", "manual")
+MEMBER_ORIGINS = ("backfill", "manual", "invitation")   # = the origin_values CHECK constraint
 
 
 class ProjectMember(UUIDPrimaryKeyMixin, Base):
