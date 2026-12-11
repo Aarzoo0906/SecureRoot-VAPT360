@@ -96,7 +96,7 @@ export function Sidebar({
       <aside
         aria-label="Primary navigation"
         onKeyDown={onKeyDown}
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-border bg-surface-sidebar transition-[transform,width] duration-200 motion-reduce:transition-none lg:static lg:translate-x-0 ${width} ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-border bg-surface-sidebar transition-[transform,width] duration-200 motion-reduce:transition-none lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${width} ${
           mobileOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -119,7 +119,7 @@ export function Sidebar({
           </button>
         </div>
 
-        <nav aria-label="Main" className="flex-1 overflow-y-auto overscroll-contain px-3 py-3">
+        <nav aria-label="Main" className="scrollbar-subtle min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3">
           {/* Full navigation: dropdown groups (always on mobile; on desktop unless the rail is collapsed). */}
           <ul className={`space-y-0.5 ${collapsed ? "lg:hidden" : ""}`}>
             {groups.map((group) =>
