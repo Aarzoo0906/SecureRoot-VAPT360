@@ -66,6 +66,10 @@ INVITE_CREATE = Limit("invite-create", 30, 60 * 60)       # per administrator
 INVITE_RESEND = Limit("invite-resend", 20, 60 * 60)       # per administrator (2026-11-25)
 INVITE_RESEND_ONE = Limit("invite-resend-one", 5, 60 * 60)  # per invitation (2026-11-25)
 TOKEN_REFRESH = Limit("token-refresh", 60, 5 * 60)        # per IP
+# 2026-12-11 AI assistant: every request may bill the Anthropic account, so it is budgeted per user and, as a
+# ceiling on shared spend, per organisation. Counted before the outbound call (refused requests cost nothing).
+AI_REQUEST = Limit("ai-request", 20, 10 * 60)             # per user
+AI_ORGANIZATION = Limit("ai-organization", 200, 60 * 60)  # per organisation
 
 
 class SlidingWindowLimiter:

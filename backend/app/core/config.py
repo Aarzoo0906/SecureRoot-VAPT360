@@ -135,6 +135,29 @@ class Settings(BaseSettings):
     # FEATURE_SBOM_VULNERABILITIES_ENABLED; needs migration e5a7c9b1d3f4. The scan profile it uses is seeded
     # DISABLED. Keep false.
     feature_container_scanning_enabled: bool = False
+    # --- AI assistant (Anthropic Claude, 2026-12-11) ------------------------------------------------------------
+    # FEATURE_AI_ASSISTANT_ENABLED: mounts /api/v1/ai/* (explanations, remediation, summaries). Default false: no
+    # route, no UI control, no outbound call. Every AI answer is advisory and labelled as such; the AI never
+    # changes findings, roles or scans (app/modules/ai_assistant).
+    feature_ai_assistant_enabled: bool = False
+    # Backend-only credentials. Prefer ANTHROPIC_API_KEY_FILE (a mounted Docker secret); ANTHROPIC_API_KEY is
+    # accepted for local development. The key is read lazily at request time, so a missing or unreadable key
+    # gives a clear "not configured" answer on the AI routes and never stops the API from starting. Never
+    # logged, never returned, never sent to the browser.
+    anthropic_api_key: str | None = Field(default=None, repr=False, exclude=True)
+    anthropic_api_key_file: str | None = None
+    # Model identifier, deliberately without a default: set it to a model your Anthropic account can use
+    # (verify with POST /api/v1/ai/status/verify, which calls the Models API and costs no tokens).
+    anthropic_model: str | None = None
+    # Optional output_config.effort (low|medium|high|xhigh|max). Unset: the model's own default. Leave unset for
+    # models that do not support effort.
+    anthropic_effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
+    # Worst case for one AI request is about timeout x (retries + 1) plus backoff. The production proxy waits
+    # VAPT360_PROXY_API_RESPONSE_TIMEOUT (180 s default, infra/proxy/Caddyfile) for response headers, so the
+    # defaults (75 s, 1 retry -> ~150 s) stay inside it; raise the proxy limit before raising these.
+    anthropic_timeout_seconds: int = Field(default=75, ge=5, le=600)
+    anthropic_max_retries: int = Field(default=1, ge=0, le=5)
+    anthropic_max_tokens: int = Field(default=8000, ge=256, le=32000)
     # --- Container image pulls (Phase 3; worker side, operator-only) ---------------------------------------
     # Registry names an organisation may register and the worker may pull from, e.g. "docker.io,ghcr.io".
     # Empty (default): no registry is allowed, so no image can be pulled (fail closed).
@@ -292,6 +315,15 @@ class Settings(BaseSettings):
         if len(set(value)) < 10:
             raise ValueError("JWT_SECRET_KEY has too little variety; generate a random value")
         return value
+
+    @field_validator("anthropic_api_key", "anthropic_api_key_file", "anthropic_model", "anthropic_effort", mode="before")
+    @classmethod
+    def _blank_ai_setting_is_unset(cls, value):
+        """Compose passes unset variables as empty strings; an empty AI setting means "not configured" and must
+        never stop the API from starting."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value.strip() if isinstance(value, str) else value
 
     @model_validator(mode="before")
     @classmethod

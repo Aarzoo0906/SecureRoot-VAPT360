@@ -13,7 +13,8 @@
 /** Every optional module the frontend knows about. */
 /** "sbom-vulnerabilities" (Phase 2A) is only ever reported together with "sbom"; "sbom-vex" (Phase 2B) only with both. */
 /** "container-scanning" (Phase 3) is only ever reported together with "sbom" and "sbom-vulnerabilities". */
-export const KNOWN_MODULE_KEYS = ["sbom", "sbom-vulnerabilities", "sbom-vex", "container-scanning"] as const;
+/** "ai-assistant" (2026-12-11) is independent of the other modules; it adds controls to existing pages, no navigation. */
+export const KNOWN_MODULE_KEYS = ["sbom", "sbom-vulnerabilities", "sbom-vex", "container-scanning", "ai-assistant"] as const;
 export type ModuleKey = (typeof KNOWN_MODULE_KEYS)[number];
 
 export interface ModuleInfo {

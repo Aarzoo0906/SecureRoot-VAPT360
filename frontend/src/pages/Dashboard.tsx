@@ -16,6 +16,7 @@ import { ScanActivityWidget } from "../components/dashboard/ScanActivityWidget";
 import { ScannerHealthList } from "../components/dashboard/ScannerHealthList";
 import { TopVulnerabilities } from "../components/dashboard/TopVulnerabilities";
 import { TrendWidget } from "../components/dashboard/TrendWidget";
+import { AiSummaryPanel } from "../components/ai/AiPanels";
 import { Widget } from "../components/dashboard/Widget";
 import { SkeletonRows } from "../components/ui/Skeleton";
 import { EmptyState, ErrorState } from "../components/ui/States";
@@ -90,6 +91,9 @@ export function Dashboard({ onNavigate }: DashboardProps) {
         )}
         {data && <KpiCards kpis={deriveKpis(data)} onOpen={onNavigate} />}
       </section>
+
+      {/* AI executive summary: rendered only while the ai-assistant module is enabled */}
+      <AiSummaryPanel key={projectId ?? "all"} feature="executive_summary" projectId={projectId} projectName={project?.name ?? null} />
 
       {/* Risk distribution + trend */}
       <div className="grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-3">

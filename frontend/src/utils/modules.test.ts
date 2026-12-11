@@ -47,7 +47,8 @@ describe("module list parsing (fail closed)", () => {
   it("knows the optional modules of this release", () => {
     // Phase 2A (2A.4): "sbom-vulnerabilities" is registered after "sbom" and needs it enabled on the backend.
     // Phase 2B: "sbom-vex" needs both of them. Phase 3: "container-scanning" needs "sbom" and "sbom-vulnerabilities".
-    assert.deepEqual([...KNOWN_MODULE_KEYS], ["sbom", "sbom-vulnerabilities", "sbom-vex", "container-scanning"]);
+    // 2026-12-11: "ai-assistant" is independent of the others.
+    assert.deepEqual([...KNOWN_MODULE_KEYS], ["sbom", "sbom-vulnerabilities", "sbom-vex", "container-scanning", "ai-assistant"]);
     assert.deepEqual([...enabledModuleKeys(parseModuleList({ modules: [SBOM] }))], ["sbom"]);
   });
 });

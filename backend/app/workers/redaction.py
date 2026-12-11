@@ -21,6 +21,7 @@ _PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?i)\b(pass(word|wd)?|secret|token|api[_-]?key|private[_-]?key|credential)s?\s*[=:]\s*\S+"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),
     re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9]{20,})\b"),
+    re.compile(r"\bsk-ant-[A-Za-z0-9_\-]{16,}"),                      # Anthropic API keys (2026-12-11)
     re.compile(r"://[^/\s:@]+:[^/\s@]+@"),                            # user:pass@ in URLs
 )
 

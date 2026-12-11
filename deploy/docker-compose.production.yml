@@ -169,10 +169,21 @@ services:
       FEATURE_SBOM_STATISTICS_MAINTENANCE_ENABLED: ${FEATURE_SBOM_STATISTICS_MAINTENANCE_ENABLED:-false}
       FEATURE_CONTAINER_SCANNING_ENABLED: ${FEATURE_CONTAINER_SCANNING_ENABLED:-false}
       CONTAINER_REGISTRY_ALLOWLIST: ${CONTAINER_REGISTRY_ALLOWLIST:-}
+      # AI assistant (2026-12-11): off by default. The Anthropic key exists only in this secret file and only in the
+      # api container (never the worker, never the frontend, never a VITE_ variable). An empty file = not configured:
+      # the AI routes answer 503 and everything else works. ANTHROPIC_MODEL has no default (verify it for your account).
+      FEATURE_AI_ASSISTANT_ENABLED: ${FEATURE_AI_ASSISTANT_ENABLED:-false}
+      ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+      ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-}
+      ANTHROPIC_TIMEOUT_SECONDS: ${ANTHROPIC_TIMEOUT_SECONDS:-75}
+      ANTHROPIC_MAX_RETRIES: ${ANTHROPIC_MAX_RETRIES:-1}
+      ANTHROPIC_MAX_TOKENS: ${ANTHROPIC_MAX_TOKENS:-8000}
     secrets:
       - api_db_password
       - jwt_secret_key
       - smtp_password
+      - anthropic_api_key
     read_only: true
     tmpfs:
       # Request bodies are spooled here (up to MOBILE_UPLOAD_MAX_BYTES) and fontconfig caches here.
@@ -518,6 +529,9 @@ secrets:
     file: ${VAPT360_SECRET_JWT_FILE:?Set VAPT360_SECRET_JWT_FILE}
   smtp_password:
     file: ${VAPT360_SECRET_SMTP_PASSWORD_FILE:?Set VAPT360_SECRET_SMTP_PASSWORD_FILE (may be an empty file if SMTP needs no password)}
+  # Anthropic API key for the AI assistant (api only). May be an empty file while the assistant is not used.
+  anthropic_api_key:
+    file: ${VAPT360_SECRET_ANTHROPIC_API_KEY_FILE:?Set VAPT360_SECRET_ANTHROPIC_API_KEY_FILE (may be an empty file if the AI assistant is not used)}
   tls_cert:
     file: ${VAPT360_SECRET_TLS_CERT_FILE:?Set VAPT360_SECRET_TLS_CERT_FILE (PEM chain; required by TLS mode files)}
   tls_key:
@@ -544,7 +558,8 @@ networks:
   db:
     name: vapt360_prod_db
     internal: true
-  # api only: outbound connections (SMTP). Remove the api from this network if SMTP is not used.
+  # api only: outbound connections (SMTP; HTTPS to api.anthropic.com when the AI assistant is enabled). Remove the api
+  # from this network if neither is used.
   api_egress:
     name: vapt360_prod_api_egress
   # Scanner networks (as in docker-compose.yml). All internal except scanner_egress (egress-proxy only).

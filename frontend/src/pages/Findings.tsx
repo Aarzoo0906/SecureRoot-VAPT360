@@ -12,6 +12,7 @@ import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { EvidencePanel } from "../components/findings/EvidencePanel";
 import { FindingComments } from "../components/findings/FindingComments";
 import { SbomFindingEvidence } from "../components/findings/SbomFindingEvidence";
+import { AiFindingAssist, AiSummaryPanel } from "../components/ai/AiPanels";
 import { useModules } from "../hooks/useModules";
 import { useAuth } from "../hooks/useAuth";
 import { useProject } from "../hooks/useProject";
@@ -257,6 +258,8 @@ export function FindingsPage({ initialFindingId = null, onSelect, query, onQuery
           Refresh
         </Button>
       </div>
+
+      <AiSummaryPanel key={projectId ?? "all"} feature="finding_summary" projectId={projectId} projectName={project?.name ?? null} />
 
       <Card>
         <div className="flex flex-wrap items-end gap-3 px-5 py-3">
@@ -639,6 +642,7 @@ function DetailBody({ data, canChange, canComment, onUpdated, onStale }: DetailB
           ) : <p className="text-xs italic text-text-dim">{NONE_RECORDED}</p>}
         </div>
         <EvidencePanel finding={f} occurrences={data.occurrences} />
+        <AiFindingAssist key={f.id} findingId={f.id} />
         {sbomVulnerabilities && <SbomFindingEvidence finding={f} canChange={canChange} onUpdated={onUpdated} />}
       </div>
 
