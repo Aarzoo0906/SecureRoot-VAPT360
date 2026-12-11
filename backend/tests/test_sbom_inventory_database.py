@@ -762,3 +762,35 @@ def test_filter_matrix_matches_an_independent_reference(db, inv, people, project
     assert listing(inv, people["viewer"], project_a, q="search-hit")["total"] == len(expected_keys["search"])
     for headers in (people["outsider"], other):
         assert inv.get(API, params={"project_id": str(project_a.id), "q": "search-hit"}, headers=headers).status_code == 404
+
+
+# ---------------------------------------------------------------- D-09: file entries are listed only on request
+
+def test_file_components_are_hidden_from_the_inventory_by_default_but_kept(db, inv, people, project_a):
+    """Syft lists every file of an image as a `file` component. The inventory lists packages unless file entries are
+    asked for; total and pages agree; the rows stay stored and visible in the document."""
+    doc = imported(inv, people["admin"], project_a, cdx(
+        comp("p1", "apt", "2.6.1", purl="pkg:deb/debian/apt@2.6.1?arch=amd64&distro=debian-12"),
+        comp("p2", "apt-utils", "2.6.1", purl="pkg:deb/debian/apt-utils@2.6.1?arch=amd64&distro=debian-12"),
+        *[comp(f"f{i}", f"/usr/lib/apt/methods/apt-file-{i}", ctype="file") for i in range(3)],
+        comp("f-etc", "/etc/apt/sources.list.d/debian.sources", ctype="file")))
+    default = listing(inv, people["viewer"], project_a, q="apt")
+    assert [i["name"] for i in default["items"]] == ["apt", "apt-utils"] and default["total"] == 2
+    every = listing(inv, people["viewer"], project_a, q="apt", include_files="true")
+    assert every["total"] == 6 and {i["component_type"] for i in every["items"]} == {"library", "file"}
+    explicit = listing(inv, people["viewer"], project_a, component_type="file")      # asking for files lists them
+    assert explicit["total"] == 4 and {i["component_type"] for i in explicit["items"]} == {"file"}
+    page1 = listing(inv, people["viewer"], project_a, q="apt", include_files="true", limit=4, offset=0)
+    page2 = listing(inv, people["viewer"], project_a, q="apt", include_files="true", limit=4, offset=4)
+    assert page1["total"] == page2["total"] == 6 and len(page1["items"]) == 4 and len(page2["items"]) == 2
+    assert not {i["identity_key"] for i in page1["items"]} & {i["identity_key"] for i in page2["items"]}
+    unfiltered = listing(inv, people["viewer"], project_a)
+    assert unfiltered["total"] == 2                                         # no search: packages only, too
+    stored = db.scalar(text("SELECT count(*) FROM sbom_components WHERE sbom_document_id = :d AND component_type = 'file'"),
+                       {"d": doc})
+    assert stored == 4                                                      # nothing deleted
+    r = inv.get(f"{DOCS}/{doc}/components", params={"limit": "200"}, headers=people["viewer"])
+    assert r.status_code == 200 and r.json()["total"] == 6                  # the document view still lists every component
+    file_key = next(i["identity_key"] for i in explicit["items"])
+    detail = inv.get(f"{API}/{file_key}", params={"project_id": str(project_a.id)}, headers=people["viewer"])
+    assert detail.status_code == 200                                        # a file entry is still reachable directly

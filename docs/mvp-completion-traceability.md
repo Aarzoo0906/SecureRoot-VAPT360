@@ -108,7 +108,7 @@
 | Backups | manual, verified procedure (two backups taken) | PARTIALLY IMPLEMENTED (no schedule, no restore test) |
 | Monitoring | `/health`, `/health/db`, worker status API and banner | PARTIALLY IMPLEMENTED |
 | CI | **none** (no `.github/`) | UNSUPPORTED |
-| Secrets hygiene | `.env` git-ignored; examples hold placeholders (`change_me_local_only`, `replace-me-…`) | COMPLETE (one stale comment in `backend/.env.example`: it says tests fall back to `DATABASE_URL`, which the guard forbids) |
+| Secrets hygiene | `.env` git-ignored; examples hold placeholders (`REPLACE_ME`, `replace-me-…`) | COMPLETE (one stale comment in `backend/.env.example`: it says tests fall back to `DATABASE_URL`, which the guard forbids) |
 
 ## 2. Security-critical defects (current)
 

@@ -11,7 +11,6 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from app.models.enums import UserRole
 from tests.test_multitenancy import MARK, tenant_b  # noqa: F401  (fixture)
 
 

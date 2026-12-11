@@ -25,6 +25,9 @@ published examples**:
 | `cyclonedx-1.4.json` | 1.4 legacy tools array, deprecated `author` |
 | `spdx-2.3.json` / `spdx-2.3.spdx` | the same document in JSON and tag-value: packages, a file, external document reference, document-level, external, NONE and unresolved relationships, extracted licence |
 | `spdx-2.2.json` | 2.2 `documentDescribes`, `hasFiles`, `PACKAGE_MANAGER` category |
+| `cyclonedx-1.4.xml` | the BOM of `cyclonedx-1.4.json` in XML: legacy `<tool>`, deprecated `<author>` (RW-13, 2026-12-09) |
+| `cyclonedx-1.5.json` | the BOM of `cyclonedx-1.5.xml` in JSON: object-form `tools`, `manufacture` (RW-13) |
+| `spdx-2.2.spdx` | the document of `spdx-2.2.json` in tag-value; `documentDescribes`/`hasFiles` become DESCRIBES/CONTAINS relationships (RW-13) |
 
 Edge cases (malformed, hostile, oversized, ambiguous documents) are built
 inline in the tests so each test shows exactly the input it checks.

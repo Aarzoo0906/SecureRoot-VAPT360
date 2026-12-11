@@ -10,7 +10,7 @@ from __future__ import annotations
 import threading
 import uuid
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi import APIRouter, FastAPI
@@ -29,7 +29,7 @@ from app.models.finding import Finding
 from app.models.sbom_finding_link import SbomFindingLink
 from app.models.sbom_vex import VexDecision, VexDocument
 from app.models.scan_job import ScanJob
-from app.models.vulnerability import VulnAlias, VulnEpssScore, VulnKevEntry, VulnSeverity, VulnSyncRun
+from app.models.vulnerability import VulnAlias, VulnEpssScore, VulnKevEntry, VulnSeverity, VulnSourceRecord, VulnSyncRun
 from app.modules import mount_enabled_modules
 from app.modules.sbom.catalogue import exploit
 from app.modules.sbom_vex import executor as vex_executor_module
@@ -182,6 +182,53 @@ def test_confirmed_promotion_uses_finding_management_and_is_idempotent(db, api, 
     assert audits(db, project_a, "sbom.finding_") == ["sbom.finding_promoted"]
 
 
+BSDUTILS = "pkg:deb/debian/bsdutils@1:2.38.1-5%2Bdeb12u3?arch=amd64&distro=debian-12&upstream=util-linux%402.38.1-5%2Bdeb12u3"
+
+
+def test_a_debian_source_version_match_is_promoted_with_the_binary_identity_in_the_title(db, api, people, project_a, asset_a):
+    """D-07: a Debian binary evaluated at its source package version. The finding title names the installed binary
+    package and version; the evidence records the source version used; the fingerprint is the documented one (rule id,
+    location, identity key; no version) and a repeated promotion or re-analysis does not duplicate the finding."""
+    _sbom(api, people["admin"], project_a, [("bsdutils", "1:2.38.1-5+deb12u3", BSDUTILS)], asset=asset_a)
+    key = _key(db, project_a, BSDUTILS)
+    rec = _vuln(db, "DEBIAN-CVE-2099-0401", "CVE-2099-0401")
+    note = "evaluated at source package util-linux 2.38.1-5+deb12u3 (binary bsdutils 1:2.38.1-5+deb12u3)"
+    finding_ids = []
+    for _ in range(2):                                                       # a second analysis: same link and finding
+        analysis = _analysis(db, project_a)
+        db.add(_result(analysis, key, ecosystem="deb", package_name="bsdutils", purl=BSDUTILS,
+                       evaluated_version="1:2.38.1-5+deb12u3"))
+        db.flush()
+        db.add(_match(analysis, key, rec, evaluated_version="2.38.1-5+deb12u3", fixed_versions=["2.38.1-5+deb12u4"],
+                      evidence={"evaluated_version": "2.38.1-5+deb12u3", "notes": [note]}))
+        db.commit()
+        # P1-6 (2026-12-11): the fixture record carries no CVSS data, so promotion needs the analyst's explicit
+        # confirmation and a reason (severity_undetermined). This test is about the D-07 title/identity, not severity.
+        r = promote(api, people["analyst"], project_a, "CVE-2099-0401", key, confirm_uncertain=True,
+                    reason="Severity reviewed manually: no CVSS data in the catalogue record")
+        assert r.status_code in (200, 201), r.text
+        finding_ids.append(r.json()["link"]["finding_id"])
+        assert r.json()["link"]["component_version"] == "1:2.38.1-5+deb12u3"
+        m = api.get(f"{API}/components/{key}/vulnerabilities", params={"project_id": str(project_a.id)},
+                    headers=people["analyst"]).json()["matches"]
+        assert [(x["evaluated_version"], x["component_version"]) for x in m] == [("2.38.1-5+deb12u3", "1:2.38.1-5+deb12u3")]
+    assert finding_ids[0] == finding_ids[1]
+    finding = db.get(Finding, uuid.UUID(finding_ids[0]))
+    db.refresh(finding)
+    assert finding.title == "CVE-2099-0401 in bsdutils 1:2.38.1-5+deb12u3"           # binary name and installed version
+    excerpts = db.scalars(text("SELECT evidence_excerpt FROM finding_occurrences WHERE finding_id = :f"), {"f": finding.id}).all()
+    assert len(excerpts) == 1 and all(   # the repeat returns the existing link; no new occurrence
+           "bsdutils 1:2.38.1-5+deb12u3 matched" in e for e in excerpts)
+    assert all("Evaluated at version 2.38.1-5+deb12u3" in e and "source package util-linux" in e for e in excerpts)
+    from app.scanners.identity import compute_finding_fingerprint
+    expected = compute_finding_fingerprint(asset_id=asset_a.id, scanner="sbom-analysis", rule_id="CVE-2099-0401",
+                                           title="any title", location=BSDUTILS, identity_extra=key,
+                                           asset_type=asset_a.asset_type, asset_target=asset_a.target)
+    assert finding.fingerprint == expected                                   # the title is not part of the identity
+    assert db.scalar(text("SELECT count(*) FROM findings WHERE project_id = :p AND cve_ids @> CAST(:c AS jsonb)"),
+                     {"p": project_a.id, "c": '["CVE-2099-0401"]'}) == 1
+
+
 def test_the_same_component_under_an_alias_is_not_promoted_twice(db, api, people, project_a, world):
     key = world["keys"][LODASH]
     assert promote(api, people["analyst"], project_a, CVE1, key).status_code == 201
@@ -191,6 +238,22 @@ def test_the_same_component_under_an_alias_is_not_promoted_twice(db, api, people
     db.commit()
     again = promote(api, people["analyst"], project_a, CVE1, key)
     assert again.status_code == 200 and again.json()["created"] is False and again.json()["link"]["canonical_id"] == GHSA1
+
+
+def test_linking_is_alias_aware_like_promotion(db, api, people, project_a, asset_a, world):
+    """D-04: a pair already linked under an alias id (GHSA) is not linked a second time under the CVE id; before the
+    fix only the exact-canonical-id unique constraint was checked and a second link was created."""
+    key = world["keys"][LODASH]
+    assert promote(api, people["analyst"], project_a, CVE1, key).status_code == 201
+    link = db.scalar(select(SbomFindingLink).where(SbomFindingLink.identity_key == key))
+    link.canonical_id = GHSA1                                                  # the existing link uses the alias id
+    db.commit()
+    other = make_finding(db, asset_a, make_job(db, asset_a, scanner="nuclei-api"), rule="lodash-cve", cve_ids=[CVE1])
+    r = api.post(f"{API}/vulnerabilities/{CVE1}/links", params={"project_id": str(project_a.id)},
+                 json={"identity_key": key, "finding_id": str(other.id)}, headers=people["analyst"])
+    assert r.status_code == 409 and r.json()["detail"] == "already_linked"
+    assert db.scalar(text("SELECT count(*) FROM sbom_finding_links WHERE project_id = :p AND identity_key = :k"),
+                     {"p": project_a.id, "k": key}) == 1
 
 
 def test_uncertain_matches_need_explicit_confirmation_and_a_reason(db, api, people, project_a, world):
@@ -492,11 +555,11 @@ class _Engine:
 
 
 def test_kev_and_epss_imports_record_runs_and_history(db):
-    kev = exploit.parse_kev(b'{"catalogVersion": "1", "vulnerabilities": [{"cveID": "CVE-2099-0201", "dateAdded": "2026-11-01"},'
+    kev = exploit.parse_kev(b'{"catalogVersion": "1", "count": 2, "vulnerabilities": [{"cveID": "CVE-2099-0201", "dateAdded": "2026-11-01"},'
                             b'{"cveID": "CVE-2099-0202", "dateAdded": "2026-11-02"}]}')
     counts = exploit.store_kev(_Engine(db), kev, file_label="kev.json", file_sha256="a" * 64, file_size=10)
     assert (counts["inserted"], counts["removed"]) == (2, 0)
-    newer = exploit.parse_kev(b'{"catalogVersion": "2", "vulnerabilities": [{"cveID": "CVE-2099-0202", "dateAdded": "2026-11-02"}]}')
+    newer = exploit.parse_kev(b'{"catalogVersion": "2", "count": 1, "vulnerabilities": [{"cveID": "CVE-2099-0202", "dateAdded": "2026-11-02"}]}')
     counts = exploit.store_kev(_Engine(db), newer, file_label="kev.json", file_sha256="b" * 64, file_size=10)
     assert (counts["updated"], counts["removed"]) == (1, 1)
     gone = db.scalar(select(VulnKevEntry).where(VulnKevEntry.cve_id == "CVE-2099-0201"))
@@ -509,6 +572,79 @@ def test_kev_and_epss_imports_record_runs_and_history(db):
     assert float(row.epss) == 0.5 and row.score_date == date(2026, 12, 2)  # an older file never overwrites a newer score
     runs = db.scalars(select(VulnSyncRun.source).where(VulnSyncRun.source.in_(("kev", "epss")))).all()
     assert sorted(runs) == ["epss", "epss", "kev", "kev"]
+
+
+def test_kev1_an_older_catalogue_is_refused_atomically_and_force_is_recorded(db):
+    """KEV-1 (2026-12-09): an older catalogue never marks the current listings removed unless explicitly forced."""
+    current = exploit.parse_kev(b'{"catalogVersion": "5", "count": 1, "vulnerabilities": '
+                                b'[{"cveID": "CVE-2099-0301", "dateAdded": "2026-11-01"}]}')
+    exploit.store_kev(_Engine(db), current, file_label="kev.json", file_sha256="e" * 64, file_size=10)
+    older = exploit.parse_kev(b'{"catalogVersion": "4", "count": 1, "vulnerabilities": '
+                              b'[{"cveID": "CVE-2099-0302", "dateAdded": "2026-11-02"}]}')
+    runs_before = len(db.scalars(select(VulnSyncRun.id)).all())
+    with pytest.raises(exploit.ExploitFileRejected) as exc:
+        exploit.store_kev(_Engine(db), older, file_label="kev.json", file_sha256="f" * 64, file_size=10)
+    assert exc.value.code == "kev_catalogue_older"
+    listed = db.scalar(select(VulnKevEntry).where(VulnKevEntry.cve_id == "CVE-2099-0301"))
+    assert listed.removed_at is None                                       # nothing removed
+    assert db.scalar(select(VulnKevEntry).where(VulnKevEntry.cve_id == "CVE-2099-0302")) is None
+    assert len(db.scalars(select(VulnSyncRun.id)).all()) == runs_before          # no run row either
+    exploit.store_kev(_Engine(db), older, file_label="kev.json", file_sha256="f" * 64, file_size=10, force=True)
+    run = db.scalar(select(VulnSyncRun).where(VulnSyncRun.source == "kev", VulnSyncRun.file_sha256 == "f" * 64))
+    assert "forced:kev_catalogue_older" in run.error_codes
+
+
+def _intelligence(api, people):
+    r = api.get(f"{API}/vulnerability-intelligence/status", headers=people["viewer"])
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_intelligence_status_in_every_import_state_including_kev_and_epss_runs(db, api, people):
+    """Regression for the 500 (KeyError 'epss'): completed KEV/EPSS runs are recorded in vuln_sync_runs, which the
+    status grouped by source and looked up in a dict holding only osv/nvd. Unstubbed: real repository, real route."""
+    base = _intelligence(api, people)                                       # whatever the catalogue holds now
+    # 2026-12-10 the response gained the ADDITIVE fields kev, epss and latest_runs (consumed by the frontend's
+    # intelligence-sources panel); every original field keeps its meaning. P0-03 (2026-12-11): assert the full
+    # contract instead of the pre-12-10 key set, and compare the OSV/NVD catalogue fields, which a KEV/EPSS
+    # import must not change.
+    core = {"osv", "nvd", "total_active", "sufficient_for_analysis", "live_synchronisation"}
+    assert set(base) == core | {"kev", "epss", "latest_runs"}
+    assert set(vuln_repo.intelligence_status(db)) == {"osv", "nvd"}
+
+    def catalogue(status):
+        return {k: status[k] for k in core}
+
+    kev = exploit.parse_kev(b'{"catalogVersion": "1", "count": 1, "vulnerabilities": [{"cveID": "CVE-2099-0211", "dateAdded": "2026-11-01"}]}')
+    exploit.store_kev(_Engine(db), kev, file_label="kev.json", file_sha256="1" * 64, file_size=10)
+    after_kev = _intelligence(api, people)
+    assert catalogue(after_kev) == catalogue(base)                          # KEV only: no 500, catalogue unchanged
+    assert after_kev["kev"]["active"] >= 1 and "kev" in after_kev["latest_runs"]   # and the KEV import is reported
+    epss = exploit.parse_epss(b"#model_version:v1,score_date:2026-12-02\ncve,epss,percentile\nCVE-2099-0211,0.5,0.9\n")
+    exploit.store_epss(_Engine(db), epss, file_label="e.csv", file_sha256="2" * 64, file_size=5)
+    after_epss = _intelligence(api, people)
+    assert catalogue(after_epss) == catalogue(base)                         # KEV and EPSS: no 500, catalogue unchanged
+    assert after_epss["epss"]["scores"] >= 1 and "epss" in after_epss["latest_runs"]
+
+    far = datetime(2099, 1, 1, tzinfo=UTC)
+    run = dict(file_label="f.json", file_sha256="3" * 64, file_size=1, finished_at=far)
+    db.add_all([VulnSyncRun(source="osv", status="failed", **run),         # a failed run is not an import
+                VulnSyncRun(source="nvd", status="completed", **run),
+                VulnSyncRun(source="epss", status="completed", **run | {"finished_at": far + timedelta(days=1)})])
+    db.flush()
+    st = _intelligence(api, people)
+    assert st["osv"]["last_import_at"] == base["osv"]["last_import_at"]
+    assert st["nvd"]["last_import_at"].startswith("2099-01-01")             # the later EPSS run is not an NVD import
+
+    _record(db, source="osv", source_id="GHSA-2345-cfgh-jmpq")
+    db.add(VulnSourceRecord(source="osv", source_id="GHSA-3456-cfgh-jmpq", canonical_id="GHSA-3456-cfgh-jmpq",
+                            status="withdrawn", withdrawn_at=far, modified_at=far, raw_sha256="0" * 64))
+    _record(db, source="nvd", source_id="CVE-2099-0212", status="rejected")
+    db.flush()
+    st = _intelligence(api, people)
+    assert (st["osv"]["active"], st["osv"]["withdrawn"], st["nvd"]["rejected"]) == (
+        base["osv"]["active"] + 1, base["osv"]["withdrawn"] + 1, base["nvd"]["rejected"] + 1)
+    assert st["total_active"] == base["total_active"] + 1 and st["sufficient_for_analysis"] is True
 
 
 def test_rescore_fills_calculated_scores_and_keeps_source_scores(db):

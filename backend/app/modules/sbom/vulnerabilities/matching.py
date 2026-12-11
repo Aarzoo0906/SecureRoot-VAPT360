@@ -9,6 +9,11 @@ rejected record).
 Rules (see classification.py):
 * OSV matches on (ecosystem, normalised name) from the purl only; CONFIRMED
   needs a supported ecosystem comparator.
+* Debian/Ubuntu (deb) advisories name SOURCE packages and state SOURCE versions. An advisory entry naming the
+  package's source package is evaluated at the source version Syft states in the `upstream` qualifier (the binary
+  version when no source version is stated, as dpkg omits it only when equal); an entry naming the binary package
+  is evaluated at the binary version. A stated source version that is not a valid Debian version is never
+  replaced or guessed: such an entry is INSUFFICIENT_INFORMATION (`source_metadata_invalid`).
 * NVD matches on the component's own CPE (part, vendor, product): every NVD
   result is at most PROBABLE, because the SBOM's CPE is unverified. NVD
   configurations are evaluated node by node and never flattened; a
@@ -22,14 +27,17 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.modules.sbom.vulnerabilities.classification import PROBABLE_WHEN_UNDETERMINED, MatchClass, Reason
-from app.modules.sbom.vulnerabilities.cpe import Comparison, Cpe, CpeError, Kind, compare_attribute, parse_cpe
+from app.modules.sbom.vulnerabilities.cpe import (
+    Comparison, Cpe, CpeError, Kind, compare_attribute, lenient_identity, parse_cpe,
+)
 from app.modules.sbom.vulnerabilities.evidence import build_evidence
 from app.modules.sbom.vulnerabilities.identifiers import canonical_id, normalise_aliases
 from app.modules.sbom.vulnerabilities.purl import (
-    IdentityError, PackageIdentity, PackageURL, PurlError, normalise_name, package_identity, parse_purl,
+    IdentityError, PackageIdentity, PackageURL, PurlError, comparison_key, deb_source, normalise_name, package_identity,
+    parse_purl,
 )
 from app.modules.sbom.vulnerabilities.ranges import (
-    NvdBounds, OsvAffected, Outcome, Status, evaluate_nvd_bounds, evaluate_osv_affected, numeric_dotted,
+    NvdBounds, OsvAffected, OsvRange, Outcome, Status, evaluate_nvd_bounds, evaluate_osv_affected, numeric_dotted,
 )
 from app.modules.sbom.vulnerabilities.versions import InvalidVersion, scheme_for_ecosystem
 
@@ -103,6 +111,10 @@ class Identification:
     version_source: str | None = None
     version_conflict: bool = False
     reasons: list[Reason] = field(default_factory=list)
+    # deb only (Phase 3 correction): the source package and the version its advisories are evaluated at
+    source_name: str | None = None
+    source_version: str | None = None
+    source_problem: bool = False
 
     @property
     def identified(self) -> bool:
@@ -168,7 +180,69 @@ def identify_component(component: ComponentInput) -> Identification:
             ident.version = None
     elif ident.package is not None:
         ident.reasons.append(Reason.MISSING_VERSION)
+    if ident.package is not None and ident.purl is not None and ident.purl.type == "deb":
+        _identify_deb_source(ident)
+    if ident.package is not None and ident.purl is not None and ident.purl.type == "rpm":
+        _identify_rpm_source(ident)
     return ident
+
+
+def _identify_rpm_source(ident: Identification) -> None:
+    """Source RPM name and evaluation version of an rpm package (D-06, never invented).
+
+    Syft states the source RPM file in `upstream` ("openssl-3.0.7-25.el9_3.src.rpm"). Its version-release is the
+    source's; the epoch is not in the file name, and every subpackage of a spec shares the spec's epoch, so the
+    binary's `epoch` qualifier is applied. No `upstream` means the source is unknown (not assumed): only entries
+    naming the binary match then. A file name that does not parse as name-version-release is reported, not guessed.
+    """
+    assert ident.purl is not None and ident.package is not None
+    upstream = (ident.purl.qualifier("upstream") or "").strip()
+    if not upstream:
+        return
+    base = upstream[:-len(".src.rpm")] if upstream.endswith(".src.rpm") else upstream
+    pieces = base.rsplit("-", 2)
+    if len(pieces) != 3 or not all(pieces):
+        ident.source_problem = True
+        ident.reasons.append(Reason.SOURCE_METADATA_INVALID)
+        return
+    name, version, release = pieces
+    epoch = (ident.purl.qualifier("epoch") or "").strip()
+    stated = f"{epoch}:{version}-{release}" if epoch.isdigit() and epoch != "0" else f"{version}-{release}"
+    scheme = scheme_for_ecosystem(ident.package.ecosystem)
+    try:
+        if scheme is None:
+            raise InvalidVersion("no comparator")
+        scheme.parse(stated)
+    except InvalidVersion:
+        ident.source_problem = True
+        ident.reasons.append(Reason.SOURCE_METADATA_INVALID)
+        return
+    ident.source_name, ident.source_version = name, stated
+
+
+def _identify_deb_source(ident: Identification) -> None:
+    """Source package name and evaluation version of a deb package (never invented)."""
+    assert ident.purl is not None and ident.package is not None
+    name, stated, malformed = deb_source(ident.purl)
+    if ident.purl.qualifier("upstream") is None:
+        ident.source_name, ident.source_version = ident.package.name, ident.version   # source = binary
+        return
+    ident.source_name = name
+    if malformed:
+        ident.source_problem = True
+    elif stated is None:
+        ident.source_version = ident.version          # dpkg states a source version only when it differs
+    else:
+        scheme = scheme_for_ecosystem(ident.package.ecosystem)
+        try:
+            if scheme is None:
+                raise InvalidVersion("no comparator")
+            scheme.parse(stated)
+            ident.source_version = stated
+        except InvalidVersion:
+            ident.source_problem = True
+    if ident.source_problem:
+        ident.reasons.append(Reason.SOURCE_METADATA_INVALID)
 
 
 # ---------------------------------------------------------------- results
@@ -213,9 +287,12 @@ def match_osv(ident: Identification, record: OsvRecord) -> MatchResult | None:
     pkg = ident.package
     if record.withdrawn or pkg is None:
         return None
-    names = {pkg.name, *pkg.alt_names}           # Phase 3: distribution advisories name the source package
+    # Phase 3: distribution advisories name the source package. P1-6 B: both sides in the ecosystem's comparison
+    # form (NuGet / Packagist case-insensitive; every other ecosystem exact or PEP 503).
+    names = {comparison_key(pkg.ecosystem, n) for n in (pkg.name, *pkg.alt_names)}
     entries = [a for a in record.affected
-               if a.ecosystem == pkg.ecosystem and normalise_name(a.ecosystem, a.name) in names]
+               if a.ecosystem == pkg.ecosystem and comparison_key(a.ecosystem, a.name) in names]
+    entries = [a for a in entries if not _other_rpm_variant(ident, a)]
     if not entries:
         return None
     canonical = _canonical(record.id, record.aliases)
@@ -230,22 +307,118 @@ def match_osv(ident: Identification, record: OsvRecord) -> MatchResult | None:
         return _result(ident, cls=MatchClass.INSUFFICIENT_INFORMATION, reasons=[why], evaluated_version=None,
                        outcome=None, **common)
 
-    outcomes = [evaluate_osv_affected(ident.version, a) for a in entries]
-    hit = next((o for o in outcomes if o.status is Status.AFFECTED), None)
+    evaluated: list[tuple[str | None, Outcome, list[str]]] = []
+    epoch_repaired: set[int] = set()
+    for entry in entries:
+        version, notes = _version_for_entry(ident, normalise_name(entry.ecosystem, entry.name))
+        if version is not None:
+            repaired, note = _repair_truncated_rocky_epochs(ident, entry, version)
+            if repaired is not None:
+                entry, notes = repaired, [*notes, note]
+                epoch_repaired.add(len(evaluated))
+        outcome = (evaluate_osv_affected(version, entry) if version is not None
+                   else Outcome(Status.UNDETERMINED, [Reason.SOURCE_METADATA_INVALID]))
+        evaluated.append((version, outcome, notes))
+    hit_index = next((i for i, e in enumerate(evaluated) if e[1].status is Status.AFFECTED), None)
+    hit = evaluated[hit_index] if hit_index is not None else None
     if hit is not None:
-        if hit.reliable and pkg.comparable:
-            return _result(ident, cls=MatchClass.CONFIRMED, reasons=hit.reasons, evaluated_version=ident.version,
-                           outcome=hit, **common)
-        extra = [Reason.LIST_ONLY_ECOSYSTEM] if not hit.reliable else [Reason.UNSUPPORTED_ECOSYSTEM_SEMANTICS]
-        return _result(ident, cls=MatchClass.PROBABLE, reasons=hit.reasons + extra, evaluated_version=ident.version,
-                       outcome=hit, **common)
-    undetermined = [o for o in outcomes if o.status is Status.UNDETERMINED]
+        version, outcome, notes = hit
+        if hit_index in epoch_repaired:
+            # the feed's stated epoch was not usable as written: never CONFIRMED on a repaired bound
+            return _result(ident, cls=MatchClass.PROBABLE, reasons=[*outcome.reasons, Reason.SOURCE_EPOCH_UNRELIABLE],
+                           evaluated_version=version, outcome=outcome, notes=notes, **common)
+        if outcome.reliable and pkg.comparable:
+            return _result(ident, cls=MatchClass.CONFIRMED, reasons=outcome.reasons, evaluated_version=version,
+                           outcome=outcome, notes=notes, **common)
+        extra = [Reason.LIST_ONLY_ECOSYSTEM] if not outcome.reliable else [Reason.UNSUPPORTED_ECOSYSTEM_SEMANTICS]
+        return _result(ident, cls=MatchClass.PROBABLE, reasons=outcome.reasons + extra, evaluated_version=version,
+                       outcome=outcome, notes=notes, **common)
+    undetermined = [e for e in evaluated if e[1].status is Status.UNDETERMINED]
     if undetermined:
-        reasons = [r for o in undetermined for r in o.reasons]
+        reasons = [r for e in undetermined for r in e[1].reasons]
         cls = MatchClass.PROBABLE if PROBABLE_WHEN_UNDETERMINED.intersection(reasons) else MatchClass.INSUFFICIENT_INFORMATION
-        return _result(ident, cls=cls, reasons=reasons, evaluated_version=ident.version, outcome=undetermined[0], **common)
+        version, outcome, notes = undetermined[0]
+        return _result(ident, cls=cls, reasons=reasons, evaluated_version=version, outcome=outcome, notes=notes, **common)
+    version, outcome, notes = evaluated[0]
     return _result(ident, cls=MatchClass.NO_MATCH, reasons=[Reason.VERSION_OUTSIDE_RANGES],
-                   evaluated_version=ident.version, outcome=outcomes[0], **common)
+                   evaluated_version=version, outcome=outcome, notes=notes, **common)
+
+
+def _version_for_entry(ident: Identification, entry_name: str) -> tuple[str | None, list[str]]:
+    """The version an OSV `affected` entry is evaluated at, with an evidence note when it is not the binary's.
+
+    Only deb and rpm packages differ: an entry naming the source package uses the source version (None when the stated
+    source version is unusable); any other entry uses the package's own version, exactly as before.
+    """
+    if ident.purl is None or ident.purl.type not in ("deb", "rpm") or ident.package is None:
+        return ident.version, []
+    binary = f"{ident.package.name} {ident.version}"
+    if ident.source_problem and entry_name != ident.package.name:
+        return None, [f"source package metadata (purl upstream qualifier) is not usable; binary {binary} was not "
+                      "substituted for the source version"]
+    if ident.source_name is None or entry_name != ident.source_name:
+        return ident.version, []
+    if ident.source_problem:
+        return None, [f"source package metadata (purl upstream qualifier) is not usable; binary {binary} was not "
+                      "substituted for the source version"]
+    if ident.source_version != ident.version:
+        return ident.source_version, [f"evaluated at source package {ident.source_name} {ident.source_version} "
+                                      f"(binary {binary})"]
+    return ident.version, []
+
+
+# Release markers of Rocky Linux SIG variant builds. The Rocky OSV feed publishes the SIG/Cloud kernel advisories
+# (RXSA-*, entry purl distro=rocky-linux-<n>-sig-cloud) in the plain "Rocky Linux:<n>" ecosystem; their fixed
+# releases carry ".cloud." (e.g. 5.14.0-687.61.1.el9_8.cloud.1.0). They do not apply to the standard build (D-06).
+_ROCKY_VARIANT_MARKERS = (".cloud.",)
+
+
+def _fixed_versions(entry: OsvAffected) -> list[str]:
+    return [v for r in entry.ranges for kind, v in r.events if kind == "fixed"]
+
+
+def _other_rpm_variant(ident: Identification, entry: OsvAffected) -> bool:
+    """True when a Rocky Linux entry belongs to a SIG variant build the component is not (all its fixes say so)."""
+    if ident.purl is None or ident.purl.type != "rpm" or not entry.ecosystem.startswith("Rocky Linux:"):
+        return False
+    fixed = _fixed_versions(entry)
+    own = ident.version or ""
+    return any(all(m in v for v in fixed) and m not in own for m in _ROCKY_VARIANT_MARKERS) if fixed else False
+
+
+def _repair_truncated_rocky_epochs(ident: Identification, entry: OsvAffected,
+                                   version: str) -> tuple[OsvAffected | None, str]:
+    """The Rocky Linux OSV feed states epochs >= 10 as their last digit (bind 32 -> "2:", tcpdump 14 -> "4:"; the
+    AlmaLinux feed states the same builds correctly; D-06, 2026-12-07). A component with epoch E >= 10 would then be
+    compared with a bound E orders below, a silent false negative. Bounds whose stated epoch is exactly E % 10 are
+    evaluated at epoch E instead; the caller never reports such a match as CONFIRMED. Returns (None, "") otherwise."""
+    if ident.purl is None or ident.purl.type != "rpm" or not entry.ecosystem.startswith("Rocky Linux:"):
+        return None, ""
+    scheme = scheme_for_ecosystem(entry.ecosystem)
+    try:
+        own_epoch = scheme.parse(version).epoch if scheme else 0
+    except InvalidVersion:
+        return None, ""
+    if own_epoch < 10:
+        return None, ""
+    changed: list[str] = []
+    ranges = []
+    for r in entry.ranges:
+        events = []
+        for kind, v in r.events:
+            head, sep, rest = v.partition(":")
+            if sep and head.isdigit() and int(head) == own_epoch % 10 and int(head) != own_epoch:
+                events.append((kind, f"{own_epoch}:{rest}"))
+                changed.append(v)
+            else:
+                events.append((kind, v))
+        ranges.append(OsvRange(r.type, tuple(events), r.repo))
+    if not changed:
+        return None, ""
+    note = (f"Rocky Linux advisory states epoch {changed[0].partition(':')[0]} ({', '.join(changed[:3])}) for a "
+            f"package with epoch {own_epoch}; the Rocky feed truncates epochs of 10 and above, so the bound was "
+            f"evaluated at epoch {own_epoch} and the result is not confirmed")
+    return OsvAffected(entry.ecosystem, entry.name, tuple(ranges), entry.versions, entry.versions_truncated), note
 
 
 # ---------------------------------------------------------------- NVD
@@ -309,10 +482,18 @@ def match_nvd(ident: Identification, record: NvdRecord) -> MatchResult | None:
                 try:
                     crit = parse_cpe(m.criteria)
                 except CpeError:
-                    continue
-                if any(compare_attribute(crit.attr(a), cpe.attr(a)) is not Comparison.MATCH for a in _IDENTITY_ATTRIBUTES):
-                    continue
-                status, reasons, outcome = _evaluate_cpe_match(cpe, crit, m)
+                    # RW-16: the criteria cannot be evaluated; if its literal part/vendor/product are this component's,
+                    # report insufficient information instead of silently skipping the source statement
+                    identity = lenient_identity(m.criteria)
+                    if identity is None or any(cpe.attr(a).kind is not Kind.VALUE or cpe.attr(a).folded() != v
+                                               for a, v in zip(_IDENTITY_ATTRIBUTES, identity)):
+                        continue
+                    status, reasons = Status.UNDETERMINED, [Reason.NVD_MATCH_CRITERIA_UNPARSEABLE]
+                    outcome = Outcome(Status.UNDETERMINED, [Reason.NVD_MATCH_CRITERIA_UNPARSEABLE])
+                else:
+                    if any(compare_attribute(crit.attr(a), cpe.attr(a)) is not Comparison.MATCH for a in _IDENTITY_ATTRIBUTES):
+                        continue
+                    status, reasons, outcome = _evaluate_cpe_match(cpe, crit, m)
                 if not simple:
                     reasons = reasons + [Reason.NVD_CONFIGURATION_REQUIRES_ADDITIONAL_CONDITIONS]
                 if negated:
@@ -352,7 +533,8 @@ def match_nvd(ident: Identification, record: NvdRecord) -> MatchResult | None:
                        matched=chosen.matched, notes=notes, **common)
     chosen = pick(Status.UNDETERMINED)
     if chosen is not None:
-        insufficient = Reason.CPE_VERSION_UNSPECIFIED in chosen.reasons or Reason.CPE_WILDCARD_PATTERN_NOT_SUPPORTED in chosen.reasons
+        insufficient = any(r in chosen.reasons for r in (Reason.CPE_VERSION_UNSPECIFIED, Reason.CPE_WILDCARD_PATTERN_NOT_SUPPORTED,
+                                                         Reason.NVD_MATCH_CRITERIA_UNPARSEABLE))
         cls = MatchClass.INSUFFICIENT_INFORMATION if insufficient else MatchClass.PROBABLE
         return _result(ident, cls=cls, reasons=base + chosen.reasons, outcome=chosen.outcome, matched=chosen.matched, **common)
     chosen = candidates[0]

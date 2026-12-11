@@ -46,7 +46,7 @@ from app.models.sbom import SbomComponent, SbomDocument
 from app.models.sbom_finding_link import SbomFindingLink as L
 from app.models.scan_job import ScanJob
 from app.models.user import User
-from app.modules.sbom.vulnerabilities.cvss import severity_band
+from app.modules.sbom.vulnerabilities.cvss import resolve_severity, severity_band
 from app.modules.sbom_vulnerabilities import repository as repo
 from app.scanners.identity import compute_finding_fingerprint
 from app.scanners.schemas import AdapterResult, CvssInfo, EvidenceReference, ExecutionStatus, NormalizedFinding
@@ -61,6 +61,13 @@ MAX_RELATED = 20
 _RANK = {"confirmed": 0, "probable": 1, "insufficient_information": 2}
 _BAND_TO_SEVERITY = {"critical": Severity.CRITICAL, "high": Severity.HIGH, "medium": Severity.MEDIUM, "low": Severity.LOW}
 _CONFIDENCE = {"confirmed": Confidence.FIRM, "probable": Confidence.TENTATIVE, "insufficient_information": Confidence.TENTATIVE}
+# P1-6 A: a vulnerability without a usable CVSS score (e.g. a CVSS v4.0 vector without a source score) has an
+# UNDETERMINED severity. The findings table has no "undetermined" severity value (adding one needs a migration of the
+# severity enum), so such a finding keeps the documented placeholder MEDIUM ("never low") but only after an analyst
+# explicitly confirms it with a reason, and it is flagged on the finding itself: severity_source 'default' and
+# scanner_severity UNDETERMINED_LABEL (both shown by the Findings UI and the PDF report), plus an evidence note.
+UNDETERMINED_LABEL = "undetermined - needs review"
+UNDETERMINED_PLACEHOLDER = Severity.MEDIUM
 # Suggested finding transition for an effective analyst VEX decision (shown, never applied automatically).
 VEX_SUGGESTION = {"not_affected": FindingStatus.FALSE_POSITIVE, "fixed": FindingStatus.RESOLVED}
 
@@ -126,10 +133,16 @@ def related_findings(db: Session, project_id: uuid.UUID, cves: list[str], *, ass
     return [f for f in db.scalars(stmt.order_by(Finding.last_seen_at.desc(), Finding.id).limit(MAX_RELATED)) if f.id not in exclude]
 
 
-def links_for_pair(db: Session, project_id: uuid.UUID, canonical_id: str, identity_key: str) -> list[tuple[L, Finding]]:
-    return list(db.execute(select(L, Finding).join(Finding, Finding.id == L.finding_id)
-                           .where(L.project_id == project_id, L.canonical_id == canonical_id, L.identity_key == identity_key)
-                           .order_by(L.created_at, L.id)).all())
+def links_for_pair(db: Session, project_id: uuid.UUID, canonical_id: str, identity_key: str,
+                   ids: set[str] | None = None) -> list[tuple[L, Finding]]:
+    """Links of the pair. With `ids` (vulnerability_identifiers) also the links stored under an alias / former key of
+    this vulnerability (P1-6 C: a key that moved on re-import stays attached; the same D-04 alias rule as promotion)."""
+    keys = {canonical_id} | {i for i in (ids or ())}
+    rows = db.execute(select(L, Finding).join(Finding, Finding.id == L.finding_id)
+                      .where(L.project_id == project_id, L.identity_key == identity_key)
+                      .order_by(L.created_at, L.id)).all()
+    upper = {k.upper() for k in keys}
+    return [(link, f) for link, f in rows if link.canonical_id == canonical_id or link.canonical_id.upper() in upper]
 
 
 def effective_vex(db: Session, project_id: uuid.UUID, analysis, canonical_id: str, identity_key: str) -> dict[str, Any] | None:
@@ -154,14 +167,16 @@ def eligibility(db: Session, project: Project, analysis, canonical_id: str, iden
         raise PromotionRefused("pair_not_found", 404)
     best = _best_class(matches)
     assets = candidate_assets(db, project.id, identity_key)
-    links = links_for_pair(db, project.id, canonical_id, identity_key)
-    cves, _ = vulnerability_identifiers(db, analysis, canonical_id)
+    cves, ids = vulnerability_identifiers(db, analysis, canonical_id)
+    links = links_for_pair(db, project.id, canonical_id, identity_key, ids)
     related = related_findings(db, project.id, cves, exclude={f.id for _, f in links})
     vex = effective_vex(db, project.id, analysis, canonical_id, identity_key)
     blocked = vex is not None and vex["effective_status"] in VEX_SUGGESTION
+    sev = resolved_severity(db, analysis, canonical_id, identity_key)
     return {"canonical_id": canonical_id, "identity_key": identity_key, "match_class": best,
             "promotable": best == "confirmed" and not blocked,
-            "requires_confirmation": best != "confirmed", "blocked_by_vex": blocked,
+            "requires_confirmation": best != "confirmed" or sev.undetermined, "blocked_by_vex": blocked,
+            "severity_undetermined": sev.undetermined, "severity_undetermined_reason": sev.undetermined_reason,
             "candidate_assets": assets, "links": links, "related_findings": related, "vex": vex, "cve_ids": cves}
 
 
@@ -183,16 +198,26 @@ def _evidence_job(db: Session, project: Project, asset: Asset, analysis, user: U
     return job
 
 
+def _installed_version(match: dict[str, Any]) -> str | None:
+    """The component's installed version (the binary version for an OS package); the per-advisory evaluated version
+    only when the component result has none."""
+    return match.get("component_version") or match.get("evaluated_version")
+
+
 def _normalized(asset: Asset, canonical_id: str, identity_key: str, matches: list[dict[str, Any]], analysis,
                 cves: list[str], best: str, reason: str | None) -> NormalizedFinding:
     m0 = sorted(matches, key=lambda m: (_RANK[m["match_class"]], m["source"], m["source_id"]))[0]
     package = m0.get("package_name") or m0.get("package_name_original") or "component"
-    version = m0.get("evaluated_version")
+    version = _installed_version(m0)                     # the title names the installed binary package and version
+    evaluated = m0.get("evaluated_version")
     fixed = sorted({str(v) for m in matches for v in (m.get("fixed_versions") or [])})[:10]
     title = f"{canonical_id} in {package}{' ' + version if version else ''}"[:300]
     excerpt = (f"SBOM analysis {analysis.id}: {m0.get('ecosystem') or 'component'} {package} "
                f"{version or '(no version)'} matched {canonical_id} as {best.replace('_', ' ')} "
                f"(sources: {', '.join(sorted({m['source'] + ' ' + m['source_id'] for m in matches}))[:400]}).")
+    if evaluated and evaluated != version:
+        notes = [str(n) for n in ((m0.get("evidence") or {}).get("notes") or [])][:3]
+        excerpt += f" Evaluated at version {evaluated}" + (f": {'; '.join(notes)[:400]}." if notes else ".")
     if reason:
         excerpt += f" Promoted by an analyst: {reason}"
     return NormalizedFinding(
@@ -203,26 +228,33 @@ def _normalized(asset: Asset, canonical_id: str, identity_key: str, matches: lis
         evidence=[EvidenceReference(kind="excerpt", reference=f"sbom-analysis:{analysis.id}"[:300], excerpt=excerpt[:2000])])
 
 
-def _severity(db: Session, analysis, canonical_id: str, identity_key: str) -> tuple[Severity, str, CvssInfo | None]:
-    """Finding severity from the vulnerability's CVSS (documented rule): source score first, else calculated; band ->
-    platform severity (severity_source 'cvss'). No score at all -> MEDIUM with severity_source 'default' (never low)."""
-    from app.modules.sbom_vulnerabilities.prioritisation import pair_rows
-    rows = pair_rows(db, analysis, vex=False, canonical_id=canonical_id, identity_key=identity_key, limit=1)
-    score = float(rows[0]["sev_score"]) if rows and rows[0]["sev_score"] is not None else None
-    if score is None:
-        return Severity.MEDIUM, "default", None
-    vector, version = _best_vector(db, analysis, canonical_id, score)
-    cvss = CvssInfo(version=version, base_score=score, vector=vector) if version else None
-    return _BAND_TO_SEVERITY[severity_band(score)], "cvss", cvss
+def resolved_severity(db: Session, analysis, canonical_id: str, identity_key: str):
+    """The pair's resolved severity (cvss.resolve_severity) over the severities of the records matched for the pair:
+    the same records and the same rule (source score, else calculated, else none) as the list SQL's sev_score."""
+    ids = list({m["source_record_id"] for m in _pair_matches(db, analysis, canonical_id, identity_key)})
+    rows = [s for record in repo.records_detail(db, ids) for s in record["severities"]]
+    return resolve_severity(rows)
 
 
-def _best_vector(db: Session, analysis, canonical_id: str, score: float) -> tuple[str | None, str | None]:
-    ids = list({m["source_record_id"] for m in repo.matches_for(db, analysis, canonical_id=canonical_id)})
-    for record in repo.records_detail(db, ids):
-        for s in record["severities"]:
-            if s["kind"] == "cvss" and score in (s["base_score"], s["calculated_base_score"]):
-                return (s["vector"] or None) and s["vector"][:200], s["cvss_version"]
-    return None, None
+def promotion_severity(resolved) -> tuple[Severity, str, CvssInfo | None, str | None]:
+    """(severity, severity_source, cvss, scanner_severity) of a promoted finding from a ResolvedSeverity (pure).
+
+    Scored -> the CVSS band (severity_source 'cvss', the score's own version and vector kept). Undetermined -> the
+    placeholder with severity_source 'default' and scanner_severity UNDETERMINED_LABEL, never a silent band."""
+    if resolved.score is None:
+        return UNDETERMINED_PLACEHOLDER, "default", None, UNDETERMINED_LABEL
+    vector = resolved.vector[:200] if resolved.vector else None
+    cvss = CvssInfo(version=resolved.version, base_score=resolved.score, vector=vector) if resolved.version else None
+    if cvss is None:                                   # cannot happen for a cvss row; never claim 'cvss' without it
+        return _BAND_TO_SEVERITY[severity_band(resolved.score)], "default", None, None
+    return _BAND_TO_SEVERITY[severity_band(resolved.score)], "cvss", cvss, None
+
+
+def _severity(db: Session, analysis, canonical_id: str, identity_key: str) -> tuple[Severity, str, CvssInfo | None, str | None]:
+    """Finding severity from the vulnerability's CVSS (documented rule): source score first (any CVSS version,
+    v4.0 included), else calculated; band -> platform severity (severity_source 'cvss'). No usable score ->
+    UNDETERMINED (see UNDETERMINED_LABEL); promote() only gets here after the analyst confirmed it."""
+    return promotion_severity(resolved_severity(db, analysis, canonical_id, identity_key))
 
 
 def _audit(db: Session, event: str, user: User, project: Project, detail: str, **meta: Any) -> None:
@@ -261,7 +293,10 @@ def promote(db: Session, user: User, project: Project, *, canonical_id: str, ide
     best = _best_class(matches)
     if best != "confirmed" and not confirm_uncertain:
         raise PromotionRefused("match_not_confirmed", 422, match_class=best)
-    reason = _clean_reason(reason, required=best != "confirmed")
+    sev = resolved_severity(db, analysis, canonical_id, identity_key)
+    if sev.undetermined and not confirm_uncertain:     # P1-6 A: never a silent substitute severity
+        raise PromotionRefused("severity_undetermined", 422, reason=sev.undetermined_reason)
+    reason = _clean_reason(reason, required=best != "confirmed" or sev.undetermined)
 
     candidates = candidate_assets(db, project.id, identity_key)
     if asset_id is not None:
@@ -289,8 +324,14 @@ def promote(db: Session, user: User, project: Project, *, canonical_id: str, ide
     now = datetime.now(UTC)
     job = _evidence_job(db, project, asset, analysis, user, now)
     nf = _normalized(asset, canonical_id, identity_key, matches, analysis, cves, best, reason)
-    severity, source, cvss = _severity(db, analysis, canonical_id, identity_key)
-    nf = nf.model_copy(update={"severity": severity, "severity_source": source, "cvss": cvss})
+    severity, source, cvss, label = promotion_severity(sev)
+    update: dict[str, Any] = {"severity": severity, "severity_source": source, "cvss": cvss, "scanner_severity": label}
+    if sev.undetermined:
+        note = (f"Severity undetermined ({sev.undetermined_reason}): no source CVSS score and none calculable; "
+                f"{severity.value} is a placeholder - set the severity after review. ")
+        evidence = [e.model_copy(update={"excerpt": (note + (e.excerpt or ""))[:2000]}) for e in nf.evidence]
+        update["evidence"] = evidence
+    nf = nf.model_copy(update=update)
     result = AdapterResult(job_id=job.id, scanner_id=SCANNER_ID, status=ExecutionStatus.SUCCEEDED, started_at=now,
                            finished_at=now, findings=[nf], metadata={"analysis_id": str(analysis.id)})
     stats = finding_service.ingest_result(db, job, result, asset=asset)
@@ -307,7 +348,7 @@ def promote(db: Session, user: User, project: Project, *, canonical_id: str, ide
     link_id = db.execute(pg_insert(L).values(
         organization_id=project.organization_id, project_id=project.id, finding_id=finding.id, asset_id=asset.id,
         canonical_id=canonical_id, identity_key=identity_key, link_kind="promoted", match_class=best,
-        purl=(m0.get("purl") or None), component_version=m0.get("evaluated_version"), reason=reason,
+        purl=(m0.get("purl") or None), component_version=_installed_version(m0), reason=reason,
         analysis_id=analysis.id, sbom_document_id=document_id, scan_job_id=job.id, created_by_id=user.id)
         .on_conflict_do_nothing(constraint="uq_sbom_finding_links_pair_asset").returning(L.id)).scalar_one_or_none()
     created = link_id is not None
@@ -332,10 +373,15 @@ def link_existing(db: Session, user: User, project: Project, *, canonical_id: st
     if finding is None or finding.project_id != project.id:
         raise PromotionRefused("finding_not_found", 404)
     reason = _clean_reason(reason, required=False)
+    # D-04: the same vulnerability under an alias id (CVE <-> GHSA/OSV) is the same pair, exactly as for promotion;
+    # the unique constraint alone only sees identical canonical ids.
+    _, ids = vulnerability_identifiers(db, analysis, canonical_id)
+    if _existing_alias_link(db, project.id, finding.asset_id, identity_key, ids) is not None:
+        raise PromotionRefused("already_linked", 409)
     link_id = db.execute(pg_insert(L).values(
         organization_id=project.organization_id, project_id=project.id, finding_id=finding.id, asset_id=finding.asset_id,
         canonical_id=canonical_id, identity_key=identity_key, link_kind="linked", match_class=_best_class(matches),
-        purl=matches[0].get("purl"), component_version=matches[0].get("evaluated_version"), reason=reason,
+        purl=matches[0].get("purl"), component_version=_installed_version(matches[0]), reason=reason,
         analysis_id=analysis.id, created_by_id=user.id)
         .on_conflict_do_nothing(constraint="uq_sbom_finding_links_pair_asset").returning(L.id)).scalar_one_or_none()
     if link_id is None:
@@ -364,8 +410,17 @@ def finding_links(db: Session, finding: Finding) -> list[dict[str, Any]]:
     analysis = repo.latest_analysis(db, finding.project_id, completed=True)
     out = []
     for link in db.scalars(select(L).where(L.finding_id == finding.id, L.project_id == finding.project_id).order_by(L.created_at)):
-        matches = _pair_matches(db, analysis, link.canonical_id, link.identity_key)
-        vex = effective_vex(db, finding.project_id, analysis, link.canonical_id, link.identity_key)
+        key = link.canonical_id
+        matches = _pair_matches(db, analysis, key, link.identity_key)
+        if not matches and analysis is not None:
+            # P1-6 C: the link's key may have moved on a catalogue re-import (e.g. GHSA -> its newly assigned CVE);
+            # follow it only through explicit identifiers, to exactly one current vulnerability.
+            current = repo.resolve_vulnerability_key(db, key)
+            if current and current != key:
+                moved = _pair_matches(db, analysis, current, link.identity_key)
+                if moved:
+                    key, matches = current, moved
+        vex = effective_vex(db, finding.project_id, analysis, key, link.identity_key)
         suggestion = None
         if vex and vex["effective_status"] in VEX_SUGGESTION and finding.status in OPEN_STATUSES:
             target = VEX_SUGGESTION[vex["effective_status"]]
@@ -378,5 +433,5 @@ def finding_links(db: Session, finding: Finding) -> list[dict[str, Any]]:
             suggestion = {"to_status": FindingStatus.OPEN.value,
                           "reason": f"VEX decision {vex['review_state']}: re-assess this finding"}
         out.append({"link": link, "current_match_class": _best_class(matches) if matches else None,
-                    "still_matched": bool(matches), "vex": vex, "suggestion": suggestion})
+                    "still_matched": bool(matches), "vex": vex, "suggestion": suggestion, "current_canonical_id": key})
     return out

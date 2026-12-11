@@ -20,22 +20,26 @@ from app.modules.sbom.parsers.base import MappingContext, decode_document
 from app.modules.sbom.parsers.detector import Detection, detect
 from app.modules.sbom.parsers.registry import ParserRegistry, registry as default_registry
 from app.modules.sbom.validation.errors import IssueCollector, SbomParseError
-from app.modules.sbom.validation.limits import DEFAULT_LIMITS, ParserLimits
+from app.modules.sbom.validation.limits import DEFAULT_LIMITS, ParseDeadline, ParserLimits
 
 
 def parse_sbom(content: bytes, *, limits: ParserLimits = DEFAULT_LIMITS,
                parsers: ParserRegistry | None = None) -> ParseOutcome:
+    # The wall-clock budget covers everything after the bytes arrive:
+    # decoding, detection (JSON/XML loading), parsing and mapping.
+    deadline = ParseDeadline(limits.max_parse_seconds)
     issues = IssueCollector(limits.max_issues)
-    reader = FieldReader(issues, limits)
+    reader = FieldReader(issues, limits, deadline)
     detection: Detection | None = None
     try:
         text = decode_document(content, limits)
-        detection = detect(text, limits)
+        detection = detect(text, limits, deadline)
         entry = (parsers or default_registry).resolve(detection.format, detection.serialization,
                                                       detection.specification_version)
         ctx = MappingContext(reader=reader, serialization=detection.serialization,
                              specification_version=detection.specification_version)
         sbom = entry.parse(detection.payload, ctx)
+        deadline.check_now()
     except SbomParseError as exc:
         errors, warnings = issues.finalised()
         return ParseOutcome(result=ValidationResult(

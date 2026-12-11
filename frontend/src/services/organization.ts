@@ -170,7 +170,7 @@ export interface UserProjectAssignment {
   project_role: "analyst" | "viewer";
   /** What the user can actually do there: never more than the account role. */
   effective_role: "admin" | "analyst" | "viewer";
-  origin: "manual" | "backfill";
+  origin: "manual" | "backfill" | "invitation";
   assigned_at: string;
 }
 

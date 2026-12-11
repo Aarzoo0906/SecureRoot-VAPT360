@@ -97,13 +97,16 @@ export interface InventoryFilters {
   order: InventoryOrder | "";
   limit: number;
   offset: number;
+  /** URL `files=1`; sent as `include_files`. Off: packages only (Syft lists every file of an image as a `file`
+   *  component); choosing the `file` type lists files either way. */
+  files: boolean;
 }
 
 export const DEFAULT_INVENTORY_FILTERS: Readonly<InventoryFilters> = {
-  q: "", type: "", asset: "", document: "", sort: "name", order: "", limit: INVENTORY_DEFAULT_LIMIT, offset: 0,
+  q: "", type: "", asset: "", document: "", sort: "name", order: "", limit: INVENTORY_DEFAULT_LIMIT, offset: 0, files: false,
 };
 
-const URL_KEYS = ["q", "type", "asset", "document", "sort", "order", "limit", "offset"] as const;
+const URL_KEYS = ["q", "type", "asset", "document", "files", "sort", "order", "limit", "offset"] as const;
 const DIGITS = /^\d{1,7}$/;
 
 function parseInteger(raw: string | null): number | null {
@@ -139,6 +142,7 @@ export function parseInventoryFilters(query: string | null | undefined): Invento
   if (limit !== null && INVENTORY_PAGE_SIZES.includes(limit)) out.limit = limit;
   const offset = parseInteger(params.get("offset"));
   if (offset !== null && offset <= INVENTORY_MAX_OFFSET && offset % out.limit === 0) out.offset = offset;
+  out.files = params.get("files") === "1";
   return out;
 }
 
@@ -146,7 +150,7 @@ export function parseInventoryFilters(query: string | null | undefined): Invento
 export function serialiseInventoryFilters(filters: InventoryFilters): string {
   const f = sanitiseInventoryFilters(filters);
   const values: Record<(typeof URL_KEYS)[number], string> = {
-    q: f.q, type: f.type, asset: f.asset, document: f.document,
+    q: f.q, type: f.type, asset: f.asset, document: f.document, files: f.files ? "1" : "",
     sort: f.sort === DEFAULT_INVENTORY_FILTERS.sort ? "" : f.sort,
     order: f.order === "" || f.order === DEFAULT_ORDER[f.sort] ? "" : f.order,
     limit: f.limit === DEFAULT_INVENTORY_FILTERS.limit ? "" : String(f.limit),
@@ -164,6 +168,7 @@ export function sanitiseInventoryFilters(filters: InventoryFilters): InventoryFi
   params.set("type", filters.type);
   params.set("asset", filters.asset);
   params.set("document", filters.document);
+  if (filters.files) params.set("files", "1");
   params.set("sort", filters.sort);
   params.set("order", filters.order);
   params.set("limit", String(filters.limit));
@@ -184,7 +189,7 @@ export function updateInventoryFilters(current: InventoryFilters, patch: Partial
   return sanitiseInventoryFilters(next);
 }
 
-export const hasActiveInventoryFilters = (f: InventoryFilters): boolean => !!(f.q || f.type || f.asset || f.document);
+export const hasActiveInventoryFilters = (f: InventoryFilters): boolean => !!(f.q || f.type || f.asset || f.document || f.files);
 
 /** The order actually applied (explicit, or the backend default for the sort). */
 export const effectiveOrder = (f: Pick<InventoryFilters, "sort" | "order">): InventoryOrder => f.order || DEFAULT_ORDER[f.sort];
@@ -198,7 +203,7 @@ export function inventoryListParams(projectId: string, filters: InventoryFilters
   const f = sanitiseInventoryFilters(filters);
   return {
     projectId, q: f.q || null, componentType: f.type || null, assetId: f.asset || null, documentId: f.document || null,
-    sort: f.sort, order: f.order || null, limit: f.limit, offset: f.offset,
+    sort: f.sort, order: f.order || null, limit: f.limit, offset: f.offset, includeFiles: f.files,
   };
 }
 

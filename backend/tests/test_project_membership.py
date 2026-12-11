@@ -12,7 +12,6 @@ import pytest
 from sqlalchemy import select, text
 
 from app.core.config import get_settings
-from app.models.api_specification import ApiSpecification
 from app.models.asset import Asset
 from app.models.audit_event import AuditEvent
 from app.models.enums import AssetType, ScanStatus, ScopeDecision, UserRole

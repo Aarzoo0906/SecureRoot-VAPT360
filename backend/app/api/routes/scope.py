@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.access import WRITE, ensure_project, ensure_resource
+from app.api.access import WRITE, ensure_resource
 from app.models.authorization import Authorization
 from app.models.asset import Asset
 from app.api.deps import require_tenant_member, require_admin

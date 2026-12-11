@@ -74,3 +74,18 @@ export function modulesInNavigation(groups: ReadonlyArray<{ items: ReadonlyArray
   for (const g of groups) for (const item of g.items) if (item.module !== undefined) keys.add(item.module);
   return [...keys].sort();
 }
+
+/**
+ * What a module page shows (2026-12-10 defect fix): discovery FAILING (backend unreachable, 5xx, timeout) is not
+ * the same as the module being disabled (the documented 404 / a list without it). Before the fix a failure rendered
+ * "This module is not enabled", which sent users looking for a configuration problem during an outage.
+ */
+export type ModuleGate = "render" | "loading" | "error" | "not-enabled";
+
+export function moduleGate(pageModule: ModuleKey | undefined, enabled: EnabledModules,
+                           status: "idle" | "loading" | "ready" | "error"): ModuleGate {
+  if (pageModule === undefined || enabled.has(pageModule)) return "render";
+  if (status === "loading") return "loading";
+  if (status === "error") return "error";
+  return "not-enabled";
+}

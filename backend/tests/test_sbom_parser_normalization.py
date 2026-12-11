@@ -18,8 +18,8 @@ from app.modules.sbom.validation.errors import IssueCollector
 from app.modules.sbom.validation.limits import DEFAULT_LIMITS, FIELD_MAX_CHARS
 from tests.sbom_parser_support import as_json, cyclonedx, fixture_bytes, isolated_parse, spdx
 
-FIXTURES = ["cyclonedx-1.6.json", "cyclonedx-1.6.xml", "cyclonedx-1.5.xml", "cyclonedx-1.4.json",
-            "spdx-2.3.json", "spdx-2.3.spdx", "spdx-2.2.json"]
+FIXTURES = ["cyclonedx-1.6.json", "cyclonedx-1.6.xml", "cyclonedx-1.5.xml", "cyclonedx-1.5.json", "cyclonedx-1.4.json",
+            "cyclonedx-1.4.xml", "spdx-2.3.json", "spdx-2.3.spdx", "spdx-2.2.json", "spdx-2.2.spdx"]
 
 
 def _reader():

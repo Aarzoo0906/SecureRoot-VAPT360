@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { parseCollapsed, SIDEBAR_COLLAPSED_STORAGE_KEY } from "../../utils/sidebarState";
 import type { PageKey } from "../../types";
 import { findNavItem } from "../navigation/navigation";
 import { useBackendHealth } from "../../hooks/useBackendHealth";
@@ -15,7 +16,21 @@ interface DashboardLayoutProps {
 
 /** Application shell: sidebar + topbar + scrollable content area. */
 export function DashboardLayout({ currentPage, onNavigate, children }: DashboardLayoutProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  // The desktop rail choice is remembered between visits (utils/sidebarState.ts).
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return parseCollapsed(window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY));
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(collapsed));
+    } catch {
+      /* storage unavailable: the choice lasts for this page load only */
+    }
+  }, [collapsed]);
   const [mobileOpen, setMobileOpen] = useState(false);
   const health = useBackendHealth();
   const worker = useWorkerStatus();

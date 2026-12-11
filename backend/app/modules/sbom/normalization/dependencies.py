@@ -67,6 +67,7 @@ class DependencyAccumulator:
     def add(self, *, source: str | None, target: str | None, original_type: str, vocabulary: frozenset[str],
             path: str, metadata: dict[str, Any] | None = None) -> None:
         issues, limits = self.reader.issues, self.reader.limits
+        self.reader.deadline.check()
         if source is None or target is None:
             issues.error("incomplete_relationship", "relationship without a source or a target", path)
             return

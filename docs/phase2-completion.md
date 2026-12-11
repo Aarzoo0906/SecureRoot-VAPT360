@@ -250,7 +250,9 @@ under an approved procedure as well. Never bypass the existing database safety c
 | Hex, Pub, Hackage, CRAN, SwiftURL | explicit version lists only | no (probable at most) |
 | deb, rpm, apk, alpm, qpkg, oci, docker | not supported | no - **Phase 3 prerequisite** |
 
-Package names are compared exactly as stored (not case-folded). A NuGet id with different casing is a missed match,
+Package names are compared exactly as stored, except NuGet and Packagist (Composer), whose ids are
+case-insensitive in their registries: since 2026-12-11 (P1-6) those are compared case-folded. Other ecosystems
+(including RubyGems and crates.io) are still compared exactly; a differently cased name there is a missed match,
 never a false positive. Branch versions (`dev-main`), wildcards and constraints are not versions and are never
 CONFIRMED.
 
@@ -275,7 +277,7 @@ CONFIRMED.
 * An unexplained ~1,400 s SBOM import was observed once on 2026-12-04 in a test harness. Four faithful reproductions
   (fresh, vacuumed-while-empty, the exact original state, and SBOMs with 5,000 dependencies) took 5-13 s; the cause is
   NOT established (host disk contention is a hypothesis). See [known-limitations.md](known-limitations.md), F15.
-* Name case is not folded for NuGet/RubyGems/crates.io matching.
+* Name case is not folded for RubyGems/crates.io matching (NuGet and Packagist are folded since 2026-12-11, P1-6).
 * Distribution packages and container images are Phase 3.
 
 ## 13. Statistics maintenance (migration `d3f5b7c9e1a2`, 2026-12-04)

@@ -67,7 +67,7 @@ class SbomRepository(Protocol):
     # scoped by project_id and answers from ONE SQL statement per response part.
     def list_inventory(self, project_id: uuid.UUID, *, q: str | None, component_type: str | None,
                        asset_id: uuid.UUID | None, document_id: uuid.UUID | None, sort: InventorySort,
-                       order: SortOrder, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]: ...
+                       order: SortOrder, limit: int, offset: int, include_files: bool = True) -> tuple[list[dict[str, Any]], int]: ...
     def component_detail(self, project_id: uuid.UUID, identity_key: str, *, limit: int,
                          offset: int) -> dict[str, Any] | None: ...
     def list_component_relationships(self, project_id: uuid.UUID, identity_key: str, *, direction: Direction,
@@ -162,9 +162,12 @@ def matching_keys_query(project_id: uuid.UUID, conditions: list) -> Select:
     return stmt
 
 
+FILE_COMPONENT_TYPE = "file"
+
+
 def inventory_query(project_id: uuid.UUID, *, q: str | None = None, component_type: str | None = None,
                     asset_id: uuid.UUID | None = None, document_id: uuid.UUID | None = None,
-                    identity_key: str | None = None, detail: bool = False) -> Select:
+                    identity_key: str | None = None, detail: bool = False, include_files: bool = True) -> Select:
     """One row per identity_key. Filters decide WHICH entries are listed (an entry
     qualifies when, for every filter, some active occurrence satisfies it); the
     counts, dates and licences always cover ALL of the entry's active
@@ -200,6 +203,11 @@ def inventory_query(project_id: uuid.UUID, *, q: str | None = None, component_ty
             .group_by(SbomComponent.identity_key))
     if identity_key is not None:
         stmt = stmt.where(SbomComponent.identity_key == identity_key)
+    if not include_files and component_type is None:
+        # D-09: Syft lists every file of an image as a `file` component; the inventory lists packages unless file
+        # entries are asked for (include_files, or component_type=file). The rows stay stored and are shown in the
+        # document view. Applied to the aggregated entry (its current type), so the total and the page agree.
+        stmt = stmt.having(_latest(SbomComponent.component_type).is_distinct_from(FILE_COMPONENT_TYPE))
     prefilters = []
     if q:
         pattern = f"%{escape_like(q)}%"
@@ -252,12 +260,12 @@ def json_values_lateral(project_id: uuid.UUID, key_column, column_name: str, ali
 
 def inventory_page_statement(project_id: uuid.UUID, *, q: str | None, component_type: str | None,
                              asset_id: uuid.UUID | None, document_id: uuid.UUID | None, sort: str, order: str,
-                             limit: int, offset: int) -> Select:
+                             limit: int, offset: int, include_files: bool = True) -> Select:
     """ONE statement for a list response: the total, the page and the page's
     licences all read the same snapshot. It always returns at least one row
     (the total); page columns are NULL when the page is empty."""
     inventory = inventory_query(project_id, q=q, component_type=component_type, asset_id=asset_id,
-                                document_id=document_id).cte("inventory")
+                                document_id=document_id, include_files=include_files).cte("inventory")
     total = select(func.count().label("total")).select_from(inventory).subquery("total")
     page = select(inventory).order_by(*inventory_order(inventory, sort, order)).limit(limit).offset(offset).subquery("page")
     licenses = json_values_lateral(project_id, page.c.identity_key, "licenses", "lic")
@@ -495,11 +503,12 @@ class SqlAlchemySbomRepository:
         return list(rows), total
 
     # ------------------------------------------------------------ project-wide inventory (reads only)
-    def list_inventory(self, project_id, *, q, component_type, asset_id, document_id, sort, order, limit, offset):
+    def list_inventory(self, project_id, *, q, component_type, asset_id, document_id, sort, order, limit, offset,
+                       include_files=True):
         """One statement: total, page and the page's licences from one snapshot."""
         rows = [dict(r) for r in self.db.execute(inventory_page_statement(
             project_id, q=q, component_type=component_type, asset_id=asset_id, document_id=document_id,
-            sort=sort, order=order, limit=limit, offset=offset)).mappings()]
+            sort=sort, order=order, limit=limit, offset=offset, include_files=include_files)).mappings()]
         total = int(rows[0]["total"]) if rows else 0
         items = []
         for r in rows:

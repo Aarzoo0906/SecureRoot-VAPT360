@@ -255,9 +255,23 @@ npm run build     # tsc -b && vite build
 npm run e2e       # Playwright
 ```
 
-pytest uses `TEST_DATABASE_URL` when set (migrated to head automatically),
-otherwise `DATABASE_URL`; every test rolls back its own transaction. Full
-details: [testing.md](testing.md).
+pytest requires `TEST_DATABASE_URL` and migrates that database to head
+automatically; `tests/db_guard.py` refuses to start without it (there is no
+fallback to `DATABASE_URL`). Point it only at a dedicated, disposable test
+database. Every test rolls back its own transaction. Full details:
+[testing.md](testing.md).
+
+Database-free unit tests can run without any database with
+`python -m pytest --noconftest <test files>`; the conftest (and its automatic
+migration) is then not loaded.
+
+On a host with little free memory, set `VAPT360_TEST_ARGON2_LOW_MEMORY=1` for
+the test process only. The test session then hashes passwords with a cheap
+Argon2id (`t=1`, 8 MiB, `p=1`) instead of the production policy (`t=3`, 64 MiB,
+`p=4`), which otherwise can fail with `Memory allocation error` when many login
+fixtures run. It is off by default, only the exact value `1` enables it, it
+never affects the application, and `tests/test_password_hasher_policy.py`
+asserts the production policy is unchanged.
 
 ## 9. Troubleshooting
 

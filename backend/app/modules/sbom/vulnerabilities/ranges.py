@@ -70,6 +70,12 @@ class Outcome:
     reliable: bool = True                          # False: matched without an ecosystem comparator
 
 
+# RW-16: the importer stores a malformed OSV range under this type instead of rejecting the whole record. It never
+# yields AFFECTED or NOT_AFFECTED: the entry is UNDETERMINED (insufficient information) unless another range or the
+# explicit version list of the same entry gives AFFECTED.
+MALFORMED_RANGE_TYPE = "MALFORMED"
+
+
 def _scheme_for_range(range_type: str, ecosystem: str) -> tuple[VersionScheme | None, Reason | None]:
     t = (range_type or "").upper()
     if t == "SEMVER":
@@ -79,6 +85,8 @@ def _scheme_for_range(range_type: str, ecosystem: str) -> tuple[VersionScheme | 
         return (scheme, None) if scheme else (None, Reason.UNSUPPORTED_ECOSYSTEM_SEMANTICS)
     if t == "GIT":
         return None, Reason.GIT_RANGE_NOT_EVALUATED
+    if t == MALFORMED_RANGE_TYPE:
+        return None, Reason.SOURCE_RANGE_MALFORMED
     return None, Reason.UNSUPPORTED_RANGE_TYPE
 
 
@@ -155,6 +163,7 @@ def evaluate_osv_affected(version: str, affected: OsvAffected) -> Outcome:
     outcomes = [evaluate_osv_range(version, affected.ecosystem, r) for r in affected.ranges]
 
     listed = None
+    version_unparseable = False
     if version in affected.versions:
         listed = version
     elif scheme is not None:
@@ -162,6 +171,7 @@ def evaluate_osv_affected(version: str, affected: OsvAffected) -> Outcome:
             current = scheme.parse(version)
         except InvalidVersion:
             current = None
+            version_unparseable = True   # MATCH-1: a list miss proves nothing when the component version cannot be compared
         if current is not None:
             for item in affected.versions:
                 try:
@@ -187,6 +197,8 @@ def evaluate_osv_affected(version: str, affected: OsvAffected) -> Outcome:
         reasons.append(Reason.NO_APPLICABILITY_DATA)
     if scheme is None and affected.versions and not affected.ranges:
         reasons.append(Reason.UNSUPPORTED_ECOSYSTEM_SEMANTICS)   # a list miss proves nothing without a comparator
+    if version_unparseable and affected.versions:
+        reasons.append(Reason.UNPARSEABLE_VERSION)               # never NOT_AFFECTED from an uncomparable list miss
     if reasons:
         return Outcome(Status.UNDETERMINED, list(dict.fromkeys(reasons)), scheme.name if scheme else None)
     return Outcome(Status.NOT_AFFECTED, [Reason.VERSION_OUTSIDE_RANGES], scheme.name if scheme else None,

@@ -1,6 +1,5 @@
 """Persisted reports (2026-11-23): history, download by id, viewers, tenants, retention."""
 import hashlib
-import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest

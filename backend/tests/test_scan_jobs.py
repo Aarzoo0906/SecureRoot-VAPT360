@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app.models.asset import Asset
-from app.models.enums import AssetType, ScanModule, ScanStatus, ScopeDecision
+from app.models.enums import ScanModule, ScanStatus, ScopeDecision
 from app.models.finding import Finding
 from app.models.scan_job import ScanJob
 from app.models.scan_profile import ScanProfile

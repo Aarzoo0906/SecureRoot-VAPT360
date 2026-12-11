@@ -4,7 +4,7 @@ import { registrableAssetTypes, ASSET_TYPES, isRegistrableAssetType } from "../s
 import type { ImageScanResult } from "../services/container.ts";
 import { validateImageReference, validateTarget } from "./assets.ts";
 import {
-  canImport, CREDENTIAL_REF, driftNote, imageTab, validateRegistryForm, exportFileName, filenameFromDisposition, formatBytes, imageState, normaliseRegistryHost, shortDigest,
+  canImport, CREDENTIAL_REF, driftNote, pullErrorHint, registryErrorMessage, imageTab, validateRegistryForm, exportFileName, filenameFromDisposition, formatBytes, imageState, normaliseRegistryHost, shortDigest,
 } from "./container.ts";
 import { parseModuleList } from "./modules.ts";
 
@@ -106,5 +106,28 @@ describe("image state and formatting", () => {
     assert.equal(exportFileName(D, "csv"), "image-vulnerabilities-aaaaaaaaaaaa.csv");
     assert.equal(filenameFromDisposition('attachment; filename="image-vulnerabilities-abc.csv"'), "image-vulnerabilities-abc.csv");
     assert.equal(filenameFromDisposition('attachment; filename="../../etc/passwd"'), null);
+  });
+});
+
+describe("registry error messages (2026-12-10)", () => {
+  it("maps fixed registry API codes and client validation messages", () => {
+    assert.match(registryErrorMessage("registry_not_allowed_by_operator", "x"), /operator has not allowed/);
+    assert.match(registryErrorMessage("registry_already_registered", "x"), /already registered/);
+    assert.match(registryErrorMessage("invalid registry host", "x"), /public registry host/);
+  });
+
+  it("falls back for unknown or missing codes instead of inventing one", () => {
+    assert.equal(registryErrorMessage("something_else", "fallback"), "fallback");
+    assert.equal(registryErrorMessage(null, "fallback"), "fallback");
+    assert.equal(registryErrorMessage(undefined, "fallback"), "fallback");
+  });
+
+  it("explains pull and credential codes found in a sanitised job message", () => {
+    assert.match(pullErrorHint("authentication_failed: the registry refused the credentials") ?? "", /wrong, expired or revoked/);
+    assert.match(pullErrorHint("credential_registry_mismatch") ?? "", /different registry host/);
+    assert.match(pullErrorHint("registry_rate_limited: retry") ?? "", /rate limit/);
+    assert.equal(pullErrorHint("syft exceeded its time limit"), null);
+    assert.equal(pullErrorHint(null), null);
+    assert.equal(pullErrorHint(""), null);
   });
 });

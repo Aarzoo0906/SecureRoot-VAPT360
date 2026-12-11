@@ -195,6 +195,28 @@ def parse_cpe(text: object) -> Cpe:
     raise CpeError("neither a CPE 2.3 formatted string nor a CPE 2.2 URI")
 
 
+def lenient_identity(text: object) -> tuple[str, str, str] | None:
+    """RW-16: (part, vendor, product), folded, of a CPE 2.3 formatted string that parse_cpe REFUSES (e.g. wrong field
+    count or an invalid later attribute), when those three leading attributes are literal and valid on their own.
+    Only identifies; it never evaluates a version. Anything else -> None."""
+    if not isinstance(text, str):
+        return None
+    value = text.strip()
+    if not value or len(value) > MAX_CPE_LENGTH or any(c.isspace() for c in value) or not value.lower().startswith("cpe:2.3:"):
+        return None
+    fields = _split_fs(value)
+    if len(fields) < 5:
+        return None
+    try:
+        part, vendor, product = (_fs_value(fields[2 + i], ATTRIBUTES[i]) for i in range(3))
+        _check_part(part)
+    except CpeError:
+        return None
+    if any(v.kind is not Kind.VALUE for v in (part, vendor, product)):
+        return None
+    return part.folded(), vendor.folded(), product.folded()
+
+
 class Comparison(str, enum.Enum):
     MATCH = "match"
     MISMATCH = "mismatch"

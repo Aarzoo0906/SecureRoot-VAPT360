@@ -132,6 +132,19 @@ def test_unparseable_component_version_is_insufficient():
     assert m.match_class is MatchClass.INSUFFICIENT_INFORMATION and Reason.UNPARSEABLE_VERSION in m.reasons
 
 
+def test_match1_unparseable_component_against_a_versions_only_record_is_insufficient_not_no_match():
+    """MATCH-1 (2026-12-09): a versions-only advisory used to classify an uncomparable version as NO_MATCH."""
+    m = match_osv(comp(purl="pkg:pypi/demo@1.0.x"), osv("PyPI", "demo", versions=["1.0"]))
+    assert m.match_class is MatchClass.INSUFFICIENT_INFORMATION and Reason.UNPARSEABLE_VERSION in m.reasons
+    assert m.match_class is not MatchClass.NO_MATCH
+
+
+def test_match1_versions_only_record_still_confirms_and_still_rules_out_comparable_versions():
+    record = osv("PyPI", "demo", versions=["1.0"])
+    assert match_osv(comp(purl="pkg:pypi/demo@1.0"), record).match_class is MatchClass.CONFIRMED
+    assert match_osv(comp(purl="pkg:pypi/demo@1.1"), record).match_class is MatchClass.NO_MATCH
+
+
 def test_git_and_unsupported_range_types_are_probable_never_confirmed():
     git = osv("npm", "lodash", ranges=[OsvRange("GIT", (("introduced", "0"), ("fixed", "deadbeef")))])
     m = match_osv(comp(purl="pkg:npm/lodash@1.0.0"), git)

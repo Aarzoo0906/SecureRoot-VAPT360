@@ -122,6 +122,27 @@ def test_cyclonedx_1_5_xml_tools_object_and_manufacture():
     assert outcome.sbom.components[1].component_type == "operating-system"
 
 
+def test_cyclonedx_1_4_xml_matches_the_1_4_json_fixture():
+    """RW-13 (2026-12-09): CycloneDX 1.4 XML (legacy <tool>, deprecated <author>) parses like its JSON twin."""
+    xml, js = isolated_parse(fixture_bytes("cyclonedx-1.4.xml")), isolated_parse(fixture_bytes("cyclonedx-1.4.json"))
+    assert xml.result.status == js.result.status == "valid"
+    assert (xml.sbom.metadata.specification_version, xml.sbom.metadata.serialization) == ("1.4", "xml")
+    assert xml.sbom.components == js.sbom.components
+    assert xml.sbom.dependencies == js.sbom.dependencies
+    assert [(t.vendor, t.name, t.version) for t in xml.sbom.metadata.tools] == [("Example", "legacy-generator", "0.5.0")]
+
+
+def test_cyclonedx_1_5_json_matches_the_1_5_xml_fixture():
+    """RW-13 (2026-12-09): CycloneDX 1.5 JSON (object-form tools, manufacture) parses like its XML twin."""
+    js, xml = isolated_parse(fixture_bytes("cyclonedx-1.5.json")), isolated_parse(fixture_bytes("cyclonedx-1.5.xml"))
+    assert js.result.status == xml.result.status == "valid"
+    assert (js.sbom.metadata.specification_version, js.sbom.metadata.serialization) == ("1.5", "json")
+    assert js.sbom.components == xml.sbom.components
+    assert js.sbom.dependencies == xml.sbom.dependencies
+    assert [(t.name, t.vendor) for t in js.sbom.metadata.tools] == [("example-scanner", None), ("example-sbom-service", "Example SaaS")]
+    assert js.sbom.metadata.provenance["manufacture"] == {"name": "Example Devices Ltd", "kind": "organization"}
+
+
 def test_duplicate_component_references_make_the_document_invalid():
     doc = cyclonedx(components=[{"type": "library", "bom-ref": "a", "name": "one"},
                                 {"type": "library", "bom-ref": "a", "name": "two"}], dependencies=[])

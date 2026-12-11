@@ -15,7 +15,7 @@
  * checkpoint).
  */
 import { expect as baseExpect, test, type Page, type Route } from "@playwright/test";
-import { API, fakeAccessToken, health, mockApi, type MockApi } from "./fixtures";
+import { API, fakeAccessToken, health, mockApi, type MockApi, expandSidebarGroups } from "./fixtures";
 
 type Handlers = Parameters<typeof mockApi>[1];
 
@@ -327,6 +327,7 @@ const noUnexpected = (state: Server) => expect(state.api.unexpected).toEqual([])
 
 test("navigation entry opens the inventory, which renders the backend's rows", async ({ page: p }) => {
   const s = await open(p, { hash: "#/sbom-documents" });
+  await expandSidebarGroups(p);
   const nav = p.getByRole("navigation").first();
   await nav.getByText("Component Inventory").click();
   await expect(p).toHaveURL(/#\/sbom-inventory$/);

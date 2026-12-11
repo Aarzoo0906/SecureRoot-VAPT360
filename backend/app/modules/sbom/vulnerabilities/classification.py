@@ -47,6 +47,8 @@ class Reason(str, enum.Enum):
     WILDCARD_VERSION = "wildcard_version"
     VERSION_CONFLICT = "version_conflict"                       # purl version vs component version
     UNPARSEABLE_VERSION = "unparseable_version"
+    SOURCE_METADATA_INVALID = "source_metadata_invalid"           # deb/rpm `upstream` qualifier unusable
+    SOURCE_EPOCH_UNRELIABLE = "source_epoch_unreliable"           # D-06: Rocky feed truncates epochs >= 10
     # OSV evaluation
     VERSION_IN_RANGE = "version_in_range"
     VERSION_IN_EXPLICIT_LIST = "version_in_explicit_list"
@@ -57,6 +59,7 @@ class Reason(str, enum.Enum):
     UNSUPPORTED_RANGE_TYPE = "unsupported_range_type"
     RANGE_BOUND_UNPARSEABLE = "range_bound_unparseable"
     VERSIONS_LIST_TRUNCATED = "versions_list_truncated"
+    SOURCE_RANGE_MALFORMED = "source_range_malformed"              # RW-16: malformed OSV range kept as unknown
     NO_APPLICABILITY_DATA = "no_applicability_data"
     # NVD / CPE evaluation
     CPE_SOURCE_UNVERIFIED = "cpe_source_unverified"
@@ -72,6 +75,7 @@ class Reason(str, enum.Enum):
     NVD_CONFIGURATION_REQUIRES_ADDITIONAL_CONDITIONS = "nvd_configuration_requires_additional_conditions"
     NVD_NEGATED_CONFIGURATION = "nvd_negated_configuration"
     NVD_MATCH_CRITERIA_UNSUPPORTED = "nvd_match_criteria_unsupported"
+    NVD_MATCH_CRITERIA_UNPARSEABLE = "nvd_match_criteria_unparseable"  # RW-16: identity known, criteria not parseable
     # record state
     RECORD_WITHDRAWN = "record_withdrawn"
 

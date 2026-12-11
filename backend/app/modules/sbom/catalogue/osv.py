@@ -22,6 +22,23 @@ references. The structures are validated, never rewritten:
 
 Not imported (documented): related, upstream, credits, ecosystem_specific and
 other database_specific fields.
+
+Malformed-element policy (RW-16, 2026-12-09). One malformed element no longer
+rejects the whole record (which made every package it lists invisible to
+matching, a silent false negative). Instead:
+
+* a malformed severity entry (shape or CVSS vector) is skipped;
+* a malformed range is KEPT as {"type": "MALFORMED", "events": [], "malformed":
+  <code>}; the matcher evaluates it as UNDETERMINED (insufficient information),
+  never as "not affected" (ranges.MALFORMED_RANGE_TYPE);
+* malformed items of an explicit `versions` list are dropped and the list is
+  marked truncated, so a miss in the remaining list is never a proof;
+* an `affected` entry without a usable package ecosystem/name (it cannot match
+  any component) and a malformed reference are skipped.
+
+Each case adds a fixed warning code (counted in the import summary) plus
+"osv_record_partial". Still rejected as a whole: not an object, id, schema
+version, timestamps, aliases, and every size limit (resource bounds).
 """
 from __future__ import annotations
 
@@ -35,6 +52,7 @@ from app.modules.sbom.catalogue.records import (
 )
 from app.modules.sbom.vulnerabilities.identifiers import canonical_id, normalise_aliases
 from app.modules.sbom.vulnerabilities.purl import normalise_name
+from app.modules.sbom.vulnerabilities.ranges import MALFORMED_RANGE_TYPE
 
 _ID = re.compile(r"^[A-Za-z0-9:_.-]{1,100}$")
 _SCHEMA_VERSION = re.compile(r"^(\d{1,3})\.(\d{1,3})\.(\d{1,3})$")
@@ -73,18 +91,23 @@ def _cvss_version(kind: str, vector: str) -> str | None:
 def _severities(items: list, limits: ImportLimits, start: int, affected_ordinal: int | None,
                 warnings: list[str]) -> list[SeverityRow]:
     rows: list[SeverityRow] = []
+    if len(items) > limits.max_severities * 4:
+        raise RecordRejected("osv_too_many_severities")     # resource bound before any per-item work
     for item in items:
         if not isinstance(item, dict):
-            raise RecordRejected("osv_invalid_severity")
+            warnings += ["osv_invalid_severity_skipped", "osv_record_partial"]
+            continue
         kind, score, label = item.get("type"), item.get("score"), item.get("source")
         if not isinstance(kind, str) or not isinstance(score, str) or not score.strip():
-            raise RecordRejected("osv_invalid_severity")
+            warnings += ["osv_invalid_severity_skipped", "osv_record_partial"]
+            continue
         label = label if isinstance(label, str) and label in ("NVD", "CNA", "SELF") else None
         score = score.strip()
         if kind in _CVSS_TYPES:
             version = _cvss_version(kind, score)
             if version is None or not _VECTOR.match(score):
-                raise RecordRejected("osv_invalid_cvss_vector")
+                warnings += ["osv_invalid_cvss_vector_skipped", "osv_record_partial"]
+                continue
             rows.append(SeverityRow(start + len(rows), "cvss", version, score, None, None, label, None, affected_ordinal))
         elif kind == "Ubuntu":
             rows.append(SeverityRow(start + len(rows), "qualitative", None, None, None, score[:30], label or "Ubuntu",
@@ -127,6 +150,15 @@ def _range(item: object, limits: ImportLimits) -> dict[str, Any]:
     return out
 
 
+def _range_or_marker(item: object, limits: ImportLimits, warnings: list[str]) -> dict[str, Any]:
+    """RW-16: a malformed range is kept as an explicit MALFORMED marker (evaluated as UNDETERMINED), never dropped."""
+    try:
+        return _range(item, limits)
+    except RecordRejected as exc:
+        warnings += ["osv_malformed_range_kept_undetermined", "osv_record_partial"]
+        return {"type": MALFORMED_RANGE_TYPE, "events": [], "malformed": exc.code}
+
+
 def parse_osv_record(obj: object, limits: ImportLimits) -> CatalogueRecord:
     if not isinstance(obj, dict):
         raise RecordRejected("osv_not_an_object")
@@ -165,22 +197,33 @@ def parse_osv_record(obj: object, limits: ImportLimits) -> CatalogueRecord:
     if len(affected_items) > limits.max_affected:
         raise RecordRejected("osv_too_many_affected")
     affected: list[AffectedRow] = []
-    for index, item in enumerate(affected_items):
+    for item in affected_items:
+        index = len(affected)
         if not isinstance(item, dict) or not isinstance(item.get("package"), dict):
-            raise RecordRejected("osv_invalid_affected")
+            warnings += ["osv_invalid_affected_skipped", "osv_record_partial"]
+            continue
         package = item["package"]
-        ecosystem = _str(package.get("ecosystem"), "osv_invalid_package", limit=100)
-        name = _str(package.get("name"), "osv_invalid_package", limit=1000)
+        try:
+            ecosystem = _str(package.get("ecosystem"), "osv_invalid_package", limit=100)
+            name = _str(package.get("name"), "osv_invalid_package", limit=1000)
+        except RecordRejected:
+            warnings += ["osv_invalid_affected_skipped", "osv_record_partial"]    # cannot match any component
+            continue
         purl = package.get("purl")
         purl = purl.strip() if isinstance(purl, str) and purl.strip() and len(purl) <= 2000 else None
         ranges_raw = _list(item.get("ranges"), "osv_invalid_range")
         if len(ranges_raw) > limits.max_ranges:
             raise RecordRejected("osv_too_many_ranges")
-        ranges = [_range(r, limits) for r in ranges_raw]
-        versions = _list(item.get("versions"), "osv_invalid_versions")
-        if not all(isinstance(v, str) and v and len(v) <= 200 for v in versions):
-            raise RecordRejected("osv_invalid_versions")
-        truncated = len(versions) > limits.max_versions
+        ranges = [_range_or_marker(r, limits, warnings) for r in ranges_raw]
+        versions_raw = _list(item.get("versions"), "osv_invalid_versions")
+        if len(versions_raw) > limits.max_versions * 4:
+            raise RecordRejected("osv_invalid_versions")             # resource bound
+        versions = [v for v in versions_raw if isinstance(v, str) and v and len(v) <= 200]
+        dropped = len(versions) != len(versions_raw)
+        if dropped:
+            warnings += ["osv_invalid_versions_dropped", "osv_record_partial"]
+        # an incomplete list (cut at the limit, or with malformed items removed) never proves "not affected"
+        truncated = len(versions) > limits.max_versions or dropped
         affected.append(AffectedRow(index, "osv", ecosystem, normalise_name(ecosystem, name), name, purl,
                                     ranges=ranges, versions=versions[:limits.max_versions], versions_truncated=truncated))
         severities += _severities(_list(item.get("severity"), "osv_invalid_severity"), limits, len(severities), index, warnings)
@@ -195,7 +238,8 @@ def parse_osv_record(obj: object, limits: ImportLimits) -> CatalogueRecord:
             warnings.append("osv_references_truncated")
             break
         if not isinstance(item, dict):
-            raise RecordRejected("osv_invalid_references")
+            warnings += ["osv_invalid_reference_skipped", "osv_record_partial"]
+            continue
         url = safe_url(item.get("url"))
         if url is None:
             warnings.append("osv_reference_url_skipped")

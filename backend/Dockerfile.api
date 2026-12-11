@@ -1,0 +1,97 @@
+# SecureRoot VAPT360 API image (FastAPI + uvicorn, PDF rendering with WeasyPrint).
+#
+#   docker build -f backend/Dockerfile.api -t vapt360-api:<version> backend
+#
+# Build context: backend/ (backend/.dockerignore keeps .env, venv/ and tests/ out of the context).
+#
+# Base image pinned by TAG for review. RELEASE BUILDS MUST PIN BY DIGEST, e.g.
+#   FROM python:3.12.12-slim-bookworm@sha256:<digest verified with `docker buildx imagetools inspect`>
+# (docker-compose.yml already pins python:3.12-slim by digest for the lab services). Both stages must use the
+# same base so the virtual environment's interpreter path and ABI match.
+#
+# Nothing secret is baked in: settings come from the environment at run time, and DATABASE_URL's password and
+# JWT_SECRET_KEY can be read from Docker secret files through docker/secret_env.py (see
+# docs/production-deployment.md). The image runs as an unprivileged user and works with a read-only root file
+# system: the only writable path it needs is /tmp (mount a tmpfs there).
+
+ARG PYTHON_IMAGE=python:3.12.12-slim-bookworm
+
+# --- Stage 1: build the virtual environment ------------------------------------------------------------------
+FROM ${PYTHON_IMAGE} AS build
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /build
+COPY requirements.txt ./
+# requirements.txt also lists the test tooling (pytest, pypdf and their helpers). Those are dropped here; every
+# other pin is installed exactly as listed. All pinned packages ship manylinux wheels, so no compiler is needed.
+RUN python -m venv /opt/venv \
+    && grep -v -E '^(pytest|pypdf|iniconfig|pluggy)==' requirements.txt > requirements.runtime.txt \
+    && /opt/venv/bin/pip install --no-cache-dir -r requirements.runtime.txt \
+    && /opt/venv/bin/pip check
+
+# --- Stage 2: runtime ----------------------------------------------------------------------------------------
+FROM ${PYTHON_IMAGE} AS runtime
+
+LABEL org.opencontainers.image.title="vapt360-api" \
+      org.opencontainers.image.description="SecureRoot VAPT360 API (FastAPI/uvicorn)"
+
+# WeasyPrint's native libraries (Pango, PangoFT2, HarfBuzz incl. its subsetter for font embedding) and the
+# DejaVu fonts named in app/reports/templates/report.css. fontconfig comes in as a dependency of Pango.
+# No compilers, no curl, no recommends; apt lists removed in the same layer.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libpango-1.0-0 \
+        libpangoft2-1.0-0 \
+        libharfbuzz0b \
+        libharfbuzz-subset0 \
+        fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+
+# Fixed, non-root identity (no shell, no home). Secret files mounted by compose must be readable by uid 10001.
+RUN groupadd --system --gid 10001 vapt360 \
+    && useradd --system --uid 10001 --gid vapt360 --no-create-home --home-dir /nonexistent \
+               --shell /usr/sbin/nologin vapt360
+
+COPY --from=build /opt/venv /opt/venv
+
+WORKDIR /srv/vapt360
+# Application code, migrations (for the one-shot `migrate` service) and the secret-file entrypoint helper.
+COPY --chown=root:root app ./app
+COPY --chown=root:root alembic ./alembic
+COPY --chown=root:root alembic.ini ./
+COPY --chown=root:root docker/secret_env.py ./docker/secret_env.py
+# Byte-compile at build time: at run time the root file system is read-only and nothing is written.
+RUN /opt/venv/bin/python -m compileall -q app alembic docker \
+    && chmod -R a-w /srv/vapt360
+
+# HOME/TMPDIR/XDG_CACHE_HOME point at /tmp (tmpfs): fontconfig keeps its cache there and request bodies spooled
+# by Starlette land there. Size the tmpfs above MOBILE_UPLOAD_MAX_BYTES.
+# FORWARDED_ALLOW_IPS is read by uvicorn itself (--proxy-headers trusts X-Forwarded-For/-Proto only from these
+# addresses). Safe default: loopback only. Compose sets it to the reverse proxy's fixed address.
+# UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN: uvicorn reads UVICORN_* variables for its CLI options. 60 s lets an
+# in-flight PDF render (a 115-page report took 42 s) finish after SIGTERM; compose stop_grace_period is longer.
+ENV PATH=/opt/venv/bin:$PATH \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HOME=/tmp \
+    TMPDIR=/tmp \
+    XDG_CACHE_HOME=/tmp/.cache \
+    APP_ENV=production \
+    FORWARDED_ALLOW_IPS=127.0.0.1 \
+    UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN=60 \
+    UVICORN_TIMEOUT_KEEP_ALIVE=75
+
+USER 10001:10001
+EXPOSE 8000
+
+# Liveness only (/health does not touch the database). /health/db is for readiness checks by the operator.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+    CMD ["python", "-I", "-c", "import sys, urllib.request as u; sys.exit(0 if u.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"]
+
+# No --reload, no dev server. One process: rate limits and the PDF render limit are per process
+# (app/core/rate_limit.py, REPORT_RENDER_CONCURRENCY); scale with care (see docs/production-deployment.md).
+ENTRYPOINT ["python", "-I", "/srv/vapt360/docker/secret_env.py", "--"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--no-server-header", "--workers", "1"]

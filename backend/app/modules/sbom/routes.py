@@ -58,7 +58,7 @@ from app.modules.sbom.schemas import (
     SbomInventoryComponentDetail, SbomInventoryItem, SbomInventoryPage, SbomInventoryRelationship,
     SbomInventoryRelationshipPage,
 )
-from app.modules.sbom.validation.limits import ParserLimits
+from app.modules.sbom.validation.limits import limits_from_settings
 from app.services.access_service import Need
 
 router = APIRouter(prefix="/sbom", tags=["sbom"])
@@ -129,7 +129,7 @@ async def upload_document(
         await _refuse_duplicate(repo, current_user, project.id, asset_id, upload, existing)
     try:
         result = await executor.run(service.parse_and_store, repo, user=current_user, project_id=project.id,
-                                    asset_id=asset_id, upload=upload, limits=ParserLimits(max_document_bytes=max_bytes))
+                                    asset_id=asset_id, upload=upload, limits=limits_from_settings(max_bytes))
     except ParserBusy:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "SBOM import capacity is busy; try again shortly",
                             headers={"Retry-After": "30"}) from None
@@ -246,12 +246,15 @@ def list_inventory(
     order: SortOrder | None = Query(default=None, description="Default: asc for name, desc for counts"),
     limit: int = Query(default=50, ge=1, le=MAX_PAGE),
     offset: int = Query(default=0, ge=0, le=MAX_INVENTORY_OFFSET),
+    include_files: bool = Query(default=False, description="List `file` components (Syft lists every file of an "
+                                "image). Off: packages only, unless component_type=file is asked for."),
     current_user: User = Depends(require_tenant_member),
     repo: SbomRepository = Depends(get_repository),
     access: ProjectAccess = Depends(get_access),
 ):
     """One entry per component version (identity_key) across the project's completed, non-archived SBOMs.
-    An entry is listed when any of its occurrences matches the filters; its counts cover all occurrences."""
+    An entry is listed when any of its occurrences matches the filters; its counts cover all occurrences.
+    File entries are listed only on request (include_files, or component_type=file); they stay stored."""
     project = access.project(current_user, project_id, Need.READ)          # authorisation before any data access
     if asset_id is not None:
         access.asset_in_project(project, asset_id)
@@ -259,7 +262,8 @@ def list_inventory(
         _document_in_project(document_id, project.id, repo)
     rows, total = repo.list_inventory(project.id, q=(q or "").strip() or None, component_type=component_type,
                                       asset_id=asset_id, document_id=document_id, sort=sort,
-                                      order=order or DEFAULT_ORDER[sort], limit=limit, offset=offset)
+                                      order=order or DEFAULT_ORDER[sort], limit=limit, offset=offset,
+                                      include_files=include_files)
     return SbomInventoryPage(items=[SbomInventoryItem.model_validate(r) for r in rows], total=total, limit=limit, offset=offset)
 
 

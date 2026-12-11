@@ -164,6 +164,7 @@ export function SbomUploadDrawer({ open, projectId, projectName, onClose, onStor
           <p className="text-xs text-text-muted">
             CycloneDX 1.4–1.6 (JSON, XML) or SPDX 2.2–2.3 (JSON, Tag-Value). Default limit {formatBytes(SBOM_DEFAULT_MAX_BYTES)},
             never more than {formatBytes(SBOM_ABSOLUTE_MAX_BYTES)}. The format is detected from the content, not the file name.
+            Not supported: SPDX YAML, SPDX RDF/XML, SPDX 3 and CycloneDX 1.3 or earlier.
           </p>
           <input ref={inputRef} type="file" className="sr-only" data-testid="sbom-file-input"
                  accept=".json,.xml,.spdx,.txt,application/json,application/xml,text/plain"

@@ -20,7 +20,7 @@ import math
 from typing import Any
 
 from app.modules.sbom.validation.errors import LimitExceeded, SbomParseError, quote
-from app.modules.sbom.validation.limits import ParserLimits
+from app.modules.sbom.validation.limits import ParseDeadline, ParserLimits
 
 _MAX_NUMBER_CHARS = 64
 
@@ -53,7 +53,8 @@ def _float(literal: str) -> float:
     return value
 
 
-def load_json(text: str, limits: ParserLimits) -> Any:
+def load_json(text: str, limits: ParserLimits, deadline: ParseDeadline | None = None) -> Any:
+    deadline = deadline if deadline is not None else ParseDeadline.unlimited()
     upper_bound = text.count("{") + text.count("[") + text.count(",") + 1
     if upper_bound > limits.max_nodes:
         raise LimitExceeded("too_many_nodes", f"the JSON document has more than {limits.max_nodes} values")
@@ -63,14 +64,16 @@ def load_json(text: str, limits: ParserLimits) -> Any:
         raise LimitExceeded("too_deep", f"the JSON document nests deeper than {limits.max_json_depth} levels") from None
     except json.JSONDecodeError as exc:
         raise SbomParseError("malformed_json", f"invalid JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}") from None
-    _check_structure(data, limits)
+    deadline.check_now()
+    _check_structure(data, limits, deadline)
     return data
 
 
-def _check_structure(data: Any, limits: ParserLimits) -> None:
+def _check_structure(data: Any, limits: ParserLimits, deadline: ParseDeadline) -> None:
     nodes = 0
     stack: list[tuple[Any, int]] = [(data, 1)]
     while stack:
+        deadline.check()
         node, depth = stack.pop()
         nodes += 1
         if nodes > limits.max_nodes:

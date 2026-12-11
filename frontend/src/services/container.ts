@@ -37,6 +37,29 @@ export interface ContainerRegistry {
   updated_at: string;
 }
 
+/** 2026-12-10: a container scan job against one registry (sanitised message only). */
+export interface RegistryActivityJob {
+  id: string;
+  project_id: string;
+  image_reference: string;
+  status: string;
+  outcome: string | null;
+  error_message: string | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
+/** GET /container/registries/{id}: ownership, effective status and derived activity; never credential material. */
+export interface RegistryDetail extends ContainerRegistry {
+  organization_id: string;
+  status: "ok" | "disabled" | "not_allowed_by_operator";
+  image_count: number;
+  successful_scan_count: number;
+  last_successful_access_at: string | null;
+  latest_job: RegistryActivityJob | null;
+  latest_failure: RegistryActivityJob | null;
+}
+
 export interface RegistryInput {
   name: string;
   host: string;
@@ -110,6 +133,17 @@ export interface ImageSummary {
   component_count: number | null;
   latest_result: ImageScanResult | null;
   latest_job: ImageJob | null;
+  /** Active findings (open, confirmed, in progress) of the image in Finding Management, by severity. */
+  findings?: ImageFindings | null;
+}
+
+export interface ImageFindings {
+  open: number;
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  informational: number;
 }
 
 export interface ImageDetail extends ImageSummary {
@@ -121,6 +155,8 @@ export interface ImageDetail extends ImageSummary {
 export interface ImageList {
   items: ImageSummary[];
   total: number;
+  limit: number;
+  offset: number;
   feature: { enabled: boolean; operator_registries: boolean };
 }
 
@@ -148,6 +184,12 @@ const id = (value: string) => encodeURIComponent(value);
 // ---------------------------------------------------------------- registries
 
 export const listRegistries = (signal?: AbortSignal) => request<ContainerRegistry[]>(`${BASE}/registries`, { signal });
+
+export const getRegistry = (registryId: string, signal?: AbortSignal) =>
+  guard(() => {
+    check(isUuid(registryId), "invalid registry id");
+    return request<RegistryDetail>(`${BASE}/registries/${id(registryId)}`, { signal });
+  });
 
 function registryBody(input: RegistryInput) {
   const host = normaliseRegistryHost(input.host);
@@ -177,10 +219,38 @@ export const deleteRegistry = (registryId: string) =>
 
 // ---------------------------------------------------------------- images
 
-export const listImages = (projectId: string, signal?: AbortSignal) =>
+export const IMAGE_SORTS = ["name", "last_scanned", "open_findings", "criticality"] as const;
+export type ImageSort = (typeof IMAGE_SORTS)[number];
+export const IMAGE_SCAN_STATES = ["scanned", "never_scanned"] as const;
+export type ImageScanState = (typeof IMAGE_SCAN_STATES)[number];
+export const IMAGE_CRITICALITIES = ["critical", "high", "medium", "low"] as const;
+export type ImageCriticality = (typeof IMAGE_CRITICALITIES)[number];
+export const IMAGE_PAGE_MAX = 100;
+
+export interface ImageListParams {
+  q?: string | null;
+  scanState?: ImageScanState | "" | null;
+  criticality?: ImageCriticality | "" | null;
+  sort?: ImageSort;
+  order?: "asc" | "desc";
+  limit?: number;
+  offset?: number;
+}
+
+/** A page of the project's container images (the backend bounds it to 100 and never queries per image). */
+export const listImages = (projectId: string, params: ImageListParams = {}, signal?: AbortSignal) =>
   guard(() => {
     check(isUuid(projectId), "invalid project id");
-    return request<ImageList>(`${BASE}/images`, { signal, query: { project_id: projectId } });
+    const { scanState, criticality, sort = "name", order = "asc", limit = 50, offset = 0 } = params;
+    const q = params.q?.trim() || null;
+    check(q === null || q.length <= 200, "search is limited to 200 characters");
+    check(!scanState || (IMAGE_SCAN_STATES as readonly string[]).includes(scanState), "invalid scan state");
+    check(!criticality || (IMAGE_CRITICALITIES as readonly string[]).includes(criticality), "invalid criticality");
+    check((IMAGE_SORTS as readonly string[]).includes(sort) && (order === "asc" || order === "desc"), "invalid sort");
+    check(Number.isInteger(limit) && limit >= 1 && limit <= IMAGE_PAGE_MAX && Number.isInteger(offset) && offset >= 0, "invalid page");
+    return request<ImageList>(`${BASE}/images`, { signal, query: {
+      project_id: projectId, q, scan_state: scanState || null, criticality: criticality || null, sort, order, limit, offset,
+    } });
   });
 
 export const getImage = (assetId: string, projectId: string, signal?: AbortSignal) =>

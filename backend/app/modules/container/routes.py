@@ -41,7 +41,7 @@ from app.modules.sbom import service as sbom_service
 from app.modules.sbom.access import ProjectAccess
 from app.modules.sbom.execution import ParserBusy, executor
 from app.modules.sbom.repository import DuplicateDocument, SqlAlchemySbomRepository
-from app.modules.sbom.validation.limits import ParserLimits
+from app.modules.sbom.validation.limits import limits_from_settings
 from app.services import audit_service
 from app.services.access_service import Need
 
@@ -78,6 +78,18 @@ def create_registry(payload: s.RegistryCreate, current_user: User = Depends(requ
         raise _http(exc) from None
 
 
+@router.get("/registries/{registry_id}", response_model=s.RegistryDetail)
+def registry_detail(registry_id: uuid.UUID, current_user: User = Depends(require_tenant_member),
+                    db: Session = Depends(get_db)):
+    """2026-12-10: one registry of the caller's organisation (another organisation's id is 404, never 403).
+    P1-3 (2026-12-11): its images, jobs, failures and counts cover only projects the caller may see."""
+    _org(current_user)
+    try:
+        return service.registry_detail(db, current_user, registry_id)
+    except service.ContainerError as exc:
+        raise _http(exc) from None
+
+
 @router.patch("/registries/{registry_id}", response_model=s.RegistryOut)
 def update_registry(registry_id: uuid.UUID, payload: s.RegistryUpdate, current_user: User = Depends(require_admin),
                     db: Session = Depends(get_db)):
@@ -101,10 +113,20 @@ def delete_registry(registry_id: uuid.UUID, current_user: User = Depends(require
 # ---------------------------------------------------------------- images
 
 @router.get("/images", response_model=s.ImageList)
-def list_images(project_id: uuid.UUID = Query(), current_user: User = Depends(require_tenant_member),
+def list_images(project_id: uuid.UUID = Query(),
+                q: str | None = Query(default=None, max_length=200, description="Name or image reference contains"),
+                scan_state: Literal["scanned", "never_scanned"] | None = Query(default=None),
+                criticality: Literal["critical", "high", "medium", "low"] | None = Query(default=None),
+                sort: Literal["name", "last_scanned", "open_findings", "criticality"] = Query(default="name"),
+                order: Literal["asc", "desc"] = Query(default="asc"),
+                limit: int = Query(default=service.IMAGE_PAGE_DEFAULT, ge=1, le=service.IMAGE_PAGE_MAX),
+                offset: int = Query(default=0, ge=0, le=100_000),
+                current_user: User = Depends(require_tenant_member),
                 db: Session = Depends(get_db), access: ProjectAccess = Depends(get_access)):
+    """A page of the project's container images (bounded; a fixed number of queries per page)."""
     project = access.project(current_user, project_id, Need.READ)
-    return service.list_images(db, project)
+    return service.list_images(db, project, q=(q or "").strip() or None, scan_state=scan_state, criticality=criticality,
+                               sort=sort, order=order, limit=limit, offset=offset)
 
 
 @router.get("/images/{asset_id}", response_model=s.ImageDetail)
@@ -151,7 +173,7 @@ async def import_result(result_id: uuid.UUID, project_id: uuid.UUID = Query(), a
                 try:
                     result = await executor.run(sbom_service.parse_and_store, repo, user=current_user,
                                                 project_id=project.id, asset_id=row.asset_id, upload=upload,
-                                                limits=ParserLimits(max_document_bytes=max_bytes))
+                                                limits=limits_from_settings(max_bytes))
                 except ParserBusy:
                     raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "sbom_import_busy",
                                         headers={"Retry-After": "30"}) from None

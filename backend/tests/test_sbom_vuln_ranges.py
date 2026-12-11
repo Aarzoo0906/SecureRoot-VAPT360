@@ -7,6 +7,7 @@ from app.modules.sbom.vulnerabilities.classification import Reason
 from app.modules.sbom.vulnerabilities.ranges import (
     NvdBounds, OsvAffected, OsvRange, Status, evaluate_nvd_bounds, evaluate_osv_affected, evaluate_osv_range, numeric_dotted,
 )
+from app.modules.sbom.vulnerabilities.versions import InvalidVersion, scheme_for_ecosystem
 
 A, N, U = Status.AFFECTED, Status.NOT_AFFECTED, Status.UNDETERMINED
 
@@ -141,6 +142,74 @@ def test_truncated_version_list_leaves_a_miss_undetermined():
 def test_entry_without_ranges_or_versions_has_no_applicability_data():
     out = evaluate_osv_affected("1.0.0", OsvAffected("npm", "demo"))
     assert out.status is U and out.reasons == [Reason.NO_APPLICABILITY_DATA]
+
+
+# ---------------------------------------------------------------- MATCH-1 (2026-12-09): uncomparable list misses
+
+def _unparseable(ecosystem, value):
+    """Guard: the test value really is refused by the ecosystem's comparator (no accidental pass)."""
+    with pytest.raises(InvalidVersion):
+        scheme_for_ecosystem(ecosystem).parse(value)
+    return value
+
+
+def test_match1_unparseable_component_against_a_versions_only_entry_is_undetermined_not_not_affected():
+    version = _unparseable("PyPI", "1.0.x")
+    out = evaluate_osv_affected(version, OsvAffected("PyPI", "demo", versions=("1.0",)))
+    assert out.status is U and out.reasons == [Reason.UNPARSEABLE_VERSION]
+
+
+def test_match1_exact_string_in_the_list_still_matches_even_when_unparseable():
+    version = _unparseable("PyPI", "1.0.x")
+    out = evaluate_osv_affected(version, OsvAffected("PyPI", "demo", versions=("1.0.x", "2.0")))
+    assert out.status is A and out.reasons == [Reason.VERSION_IN_EXPLICIT_LIST]
+
+
+def test_match1_valid_versions_list_hit_and_miss_are_unchanged():
+    entry = OsvAffected("PyPI", "demo", versions=("1.0", "1.0.1"))
+    assert evaluate_osv_affected("1.0.1", entry).status is A
+    miss = evaluate_osv_affected("1.2", entry)
+    assert miss.status is N and miss.reasons == [Reason.VERSION_OUTSIDE_RANGES]
+
+
+def test_match1_unparseable_component_with_empty_list_keeps_the_no_applicability_reason():
+    version = _unparseable("PyPI", "1.0.x")
+    out = evaluate_osv_affected(version, OsvAffected("PyPI", "demo"))
+    assert out.status is U and out.reasons == [Reason.NO_APPLICABILITY_DATA]
+
+
+def test_match1_unsupported_ecosystem_keeps_its_own_reason():
+    out = evaluate_osv_affected("7.0.x", OsvAffected("Hex", "phoenix", versions=("7.0.4",)))
+    assert out.status is U and out.reasons == [Reason.UNSUPPORTED_ECOSYSTEM_SEMANTICS]
+
+
+def test_match1_unparseable_component_with_ranges_and_list_reports_the_reason_once():
+    version = _unparseable("npm", "4.17.x")
+    entry = OsvAffected("npm", "lodash", (semver(("introduced", "0"), ("fixed", "4.17.21")),), versions=("4.17.20",))
+    out = evaluate_osv_affected(version, entry)
+    assert out.status is U and out.reasons == [Reason.UNPARSEABLE_VERSION]
+
+
+def test_match1_malformed_list_items_are_skipped_without_inventing_a_match():
+    entry = OsvAffected("PyPI", "demo", versions=(_unparseable("PyPI", "not a version!"), "1.0"))
+    assert evaluate_osv_affected("1.0.0", entry).status is A            # the parseable item still matches (1.0.0 == 1.0)
+    assert evaluate_osv_affected("1.1", entry).status is N              # a parseable component is still comparable
+
+
+@pytest.mark.parametrize("ecosystem,listed,hit,miss", [
+    ("Debian:12", "1:2.38.1-5+deb12u3", "1:2.38.1-5+deb12u3", "1:2.38.1-5+deb12u4"),
+    ("Rocky Linux:9", "3.2.2-6.el9_5", "3.2.2-6.el9_5", "3.2.2-7.el9_5"),
+])
+def test_match1_distribution_versions_lists_are_unchanged(ecosystem, listed, hit, miss):
+    entry = OsvAffected(ecosystem, "pkg", versions=(listed,))
+    assert evaluate_osv_affected(hit, entry).status is A
+    assert evaluate_osv_affected(miss, entry).status is N
+
+
+def test_match1_unparseable_debian_version_against_a_list_is_undetermined():
+    version = _unparseable("Debian:12", ":1.0")
+    out = evaluate_osv_affected(version, OsvAffected("Debian:12", "pkg", versions=("1.0-1",)))
+    assert out.status is U and out.reasons == [Reason.UNPARSEABLE_VERSION]
 
 
 def test_an_affecting_range_wins_over_an_undetermined_git_range():

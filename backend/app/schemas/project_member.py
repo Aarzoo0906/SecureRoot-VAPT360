@@ -34,7 +34,9 @@ class ProjectMemberResponse(BaseModel):
     role: MemberRole
     # min(global role, membership role): what the user can actually do here.
     effective_role: MemberRole
-    origin: Literal["backfill", "manual"]
+    # Must match the origin_values CHECK constraint (migration e6a8c0b2d4f7 added 'invitation'); a missing
+    # value made GET /projects/{id}/members fail with HTTP 500 (found by the P0-1 tenant matrix, 2026-12-11).
+    origin: Literal["backfill", "manual", "invitation"]
     created_by_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime

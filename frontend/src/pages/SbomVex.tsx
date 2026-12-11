@@ -35,6 +35,7 @@ import { Table, type Column } from "../components/ui/Table";
 import { useAuth } from "../hooks/useAuth";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useProject } from "../hooks/useProject";
+import { projectWritable } from "../utils/permissions";
 import { useResource, type LoadState } from "../hooks/useResource";
 import { ApiError } from "../services/api";
 import {
@@ -67,9 +68,9 @@ const CORRELATION_OPTIONS = CORRELATION_STATUSES.map((s) => ({ value: s, label: 
 const REVIEW_STATE_OPTIONS = REVIEW_STATES.map((s) => ({ value: s, label: REVIEW_STATE_VIEW[s].label }));
 
 export function SbomVexPage({ query, onQueryChange, onOpenProjects, onOpenVulnerability }: Props) {
-  const { projectId, select } = useProject();
+  const { projectId, project, select } = useProject();
   const { user } = useAuth();
-  const canWrite = canWriteVex(user?.role);
+  const canWrite = canWriteVex(user?.role) && projectWritable(project);
   const parsed = useMemo(() => parseVexQuery(query), [query]);
   const filters = parsed.filters;
 

@@ -166,7 +166,11 @@ def test_composer_branch_version_component_is_insufficient_not_confirmed():
     assert Reason.UNPARSEABLE_VERSION in hit.reasons
 
 
-def test_nuget_name_case_is_not_folded_so_no_false_positive_on_other_casing():
-    """Names are compared exactly as stored (documented limitation: a casing difference is a missed match)."""
-    assert match_osv(_comp("pkg:nuget/newtonsoft.json@12.0.0"),
-                     _osv("NuGet", "Newtonsoft.Json", ranges=[eco(("introduced", "0"), ("fixed", "13.0.1"))])) is None
+def test_nuget_name_case_is_folded_as_nuget_defines_and_other_names_never_match():
+    """P1-6 B: NuGet package IDs are case-insensitive, so a casing difference is the same package (the former
+    documented limitation - a missed match - is fixed); a different name still never matches."""
+    rng = [eco(("introduced", "0"), ("fixed", "13.0.1"))]
+    hit = match_osv(_comp("pkg:nuget/newtonsoft.json@12.0.0"), _osv("NuGet", "Newtonsoft.Json", ranges=rng))
+    assert hit is not None and hit.match_class is MatchClass.CONFIRMED
+    assert match_osv(_comp("pkg:nuget/newtonsoft.json@13.0.1"), _osv("NuGet", "Newtonsoft.Json", ranges=rng)).match_class is MatchClass.NO_MATCH
+    assert match_osv(_comp("pkg:nuget/newtonsoft.json.bson@12.0.0"), _osv("NuGet", "Newtonsoft.Json", ranges=rng)) is None

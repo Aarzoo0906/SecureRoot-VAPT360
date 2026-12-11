@@ -82,6 +82,30 @@ class RegistryOut(BaseModel):
     updated_at: datetime
 
 
+class RegistryActivityJob(BaseModel):
+    """A container scan job against this registry, as the registry detail shows it (sanitised message only)."""
+    id: uuid.UUID
+    project_id: uuid.UUID
+    image_reference: str
+    status: str
+    outcome: str | None
+    error_message: str | None
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class RegistryDetail(RegistryOut):
+    """2026-12-10: one registry with ownership, effective status and derived activity (no credential material)."""
+    organization_id: uuid.UUID
+    status: Literal["ok", "disabled", "not_allowed_by_operator"]
+    image_count: int = 0
+    successful_scan_count: int = 0
+    # The newest scan result stored for this host in the organisation: a result exists only after a verified pull.
+    last_successful_access_at: datetime | None = None
+    latest_job: RegistryActivityJob | None = None
+    latest_failure: RegistryActivityJob | None = None
+
+
 class ScanResultOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -135,6 +159,16 @@ class JobOut(BaseModel):
     finished_at: datetime | None
 
 
+class ImageFindings(BaseModel):
+    """Active findings (open, confirmed, in progress) of the image asset in Finding Management, by severity."""
+    open: int = 0
+    critical: int = 0
+    high: int = 0
+    medium: int = 0
+    low: int = 0
+    informational: int = 0
+
+
 class ImageSummary(BaseModel):
     asset_id: uuid.UUID
     name: str
@@ -151,6 +185,7 @@ class ImageSummary(BaseModel):
     component_count: int | None
     latest_result: ScanResultOut | None
     latest_job: JobOut | None
+    findings: ImageFindings | None = None
 
 
 class ImageDetail(ImageSummary):
@@ -162,6 +197,8 @@ class ImageDetail(ImageSummary):
 class ImageList(BaseModel):
     items: list[ImageSummary]
     total: int
+    limit: int
+    offset: int
     feature: dict[str, bool]
 
 

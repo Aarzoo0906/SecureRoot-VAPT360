@@ -99,6 +99,35 @@ def check_cyclonedx(content: bytes) -> dict[str, Any]:
     return {"spec_version": doc["specVersion"][:10], "component_count": len(components)}
 
 
+WORK_DIR_PREFIX = "vapt360-image-"
+
+
+def sweep_stale_work_dirs(base: str | os.PathLike, *, older_than_seconds: float, now: float | None = None) -> int:
+    """P1-4: remove image work directories a crashed run left behind (pulled layers can be GiBs).
+
+    Only direct children of `base` named WORK_DIR_PREFIX* that are real directories (never symlinks or
+    junctions) and untouched for `older_than_seconds` are removed; anything else is left alone. Returns the
+    number removed. Called once at worker start, before any job is claimed."""
+    root = Path(base)
+    if not root.is_absolute() or not root.is_dir():
+        return 0
+    now = time.time() if now is None else now
+    removed = 0
+    for entry in os.scandir(root):
+        if not entry.name.startswith(WORK_DIR_PREFIX) or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+            continue
+        if hasattr(os.path, "isjunction") and os.path.isjunction(entry.path):
+            continue
+        try:
+            if now - entry.stat(follow_symlinks=False).st_mtime < older_than_seconds:
+                continue
+            shutil.rmtree(entry.path)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 class SyftImageAdapter(ScannerAdapter):
     capabilities: ClassVar[AdapterCapabilities] = AdapterCapabilities(
         scanner_id="syft-image",
@@ -179,12 +208,23 @@ class SyftImageAdapter(ScannerAdapter):
 
     def execute(self, request: ExecutionRequest) -> RawOutput:
         settings = self._cfg()
+        # P1-4 (2026-12-11): the feature flags are re-checked at execution time, not only when the job was
+        # created, so turning container scanning off also stops jobs that were already queued.
+        if not (settings.feature_sbom_enabled and settings.feature_sbom_vulnerabilities_enabled
+                and settings.feature_container_scanning_enabled):
+            raise AdapterUnavailable("container scanning is disabled (feature flags)")
         ref = parse_reference(request.target.target)
         attrs = request.target.attributes
         credentials = None
         if attrs.get("registry_auth") == "secret_ref":
             try:
-                credentials = load_credentials(settings.container_registry_secrets_dir, str(attrs.get("registry_auth_ref") or ""))
+                # SEC-1: the registry record the worker resolved must be the image's own registry, and the secret is
+                # read only from that record's organisation directory and only if it was issued for that registry.
+                if str(attrs.get("registry_auth_host") or "") != ref.registry:
+                    raise CredentialUnavailable("credential_registry_mismatch")
+                credentials = load_credentials(settings.container_registry_secrets_dir,
+                                               str(attrs.get("registry_auth_ref") or ""),
+                                               organization_id=attrs.get("registry_auth_org"), registry=ref.registry)
             except CredentialUnavailable as exc:
                 raise AdapterUnavailable(f"registry credentials unavailable ({exc.code})") from None
         try:
@@ -203,7 +243,7 @@ class SyftImageAdapter(ScannerAdapter):
             raise AdapterUnavailable("not enough free scratch space for the configured image limits")
         runner = self._get_runner()
         token = cancellation.current_token()
-        work = tempfile.mkdtemp(prefix="vapt360-image-", dir=str(base))
+        work = tempfile.mkdtemp(prefix=WORK_DIR_PREFIX, dir=str(base))
         os.chmod(work, 0o700)
         started = time.monotonic()
         try:

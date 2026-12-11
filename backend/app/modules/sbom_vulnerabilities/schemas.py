@@ -152,6 +152,8 @@ class MatchOut(BaseModel):
     match_class: MatchClassValue
     matched_identifier: str | None
     evaluated_version: str | None
+    # the installed (binary) version: differs from evaluated_version when a deb advisory names the source package (D-07)
+    component_version: str | None = None
     comparator: str | None
     matched_range: dict[str, Any] | None
     fixed_versions: list[str]               # OSV `fixed` events only; NVD never states a fix
@@ -332,12 +334,43 @@ class SourceStatus(BaseModel):
     last_import_at: datetime | None
 
 
+class ImportRunSummary(BaseModel):
+    """The latest import run of a source (any status). No file name or path."""
+    status: str
+    started_at: datetime
+    finished_at: datetime | None
+    records_seen: int
+    inserted: int
+    updated: int
+    unchanged: int
+    rejected: int
+
+
+class KevStatus(BaseModel):
+    active: int = 0
+    removed: int = 0
+    latest_date_added: date | None = None
+    catalog_version: str | None = None
+    last_import_at: datetime | None = None
+
+
+class EpssStatus(BaseModel):
+    scores: int = 0
+    score_date: date | None = None
+    model_version: str | None = None
+    last_import_at: datetime | None = None
+
+
 class IntelligenceStatus(BaseModel):
     osv: SourceStatus
     nvd: SourceStatus
     total_active: int
     sufficient_for_analysis: bool
     live_synchronisation: Literal[False] = False
+    # 2026-12-10 (additive): exploitation intelligence and the latest run of every source, including failures.
+    kev: KevStatus = KevStatus()
+    epss: EpssStatus = EpssStatus()
+    latest_runs: dict[str, ImportRunSummary] = {}
 
 
 class AnalysisAccepted(BaseModel):
@@ -414,8 +447,12 @@ class PromotionEligibility(BaseModel):
     identity_key: str
     match_class: MatchClassValue
     promotable: bool                         # confirmed and not blocked by an analyst VEX decision
-    requires_confirmation: bool              # probable / insufficient: explicit confirmation and a reason needed
+    requires_confirmation: bool              # probable / insufficient, or severity undetermined: confirmation + reason needed
     blocked_by_vex: bool
+    # P1-6 A: no usable CVSS score (e.g. a CVSS v4.0 vector without a source score); the finding would carry a
+    # placeholder severity flagged as undetermined, so explicit confirmation and a reason are required.
+    severity_undetermined: bool = False
+    severity_undetermined_reason: str | None = None
     candidate_assets: list[AssetRef]
     links: list[FindingLinkOut]
     related_findings: list[FindingRef]

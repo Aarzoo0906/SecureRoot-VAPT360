@@ -1,0 +1,31 @@
+# Synthetic fixture: the document of spdx-2.2.json, in SPDX 2.2 tag-value. Tag-value has no documentDescribes or
+# hasFiles fields; the same facts are stated as DESCRIBES and CONTAINS relationships.
+SPDXVersion: SPDX-2.2
+DataLicense: CC0-1.0
+SPDXID: SPDXRef-DOCUMENT
+DocumentName: example-tool-1.4
+DocumentNamespace: https://example.org/spdx/example-tool-1.4-0a1b2c3d
+Creator: Person: Alex Maintainer
+Created: 2021-08-20T09:15:00Z
+
+## Packages
+PackageName: example-tool
+SPDXID: SPDXRef-Package-example-tool
+PackageVersion: 1.4
+PackageDownloadLocation: git+https://example.org/example-tool.git@v1.4
+FilesAnalyzed: true
+PackageLicenseConcluded: BSD-3-Clause
+PackageLicenseDeclared: BSD-3-Clause
+PackageCopyrightText: NOASSERTION
+ExternalRef: PACKAGE-MANAGER purl pkg:github/example/example-tool@v1.4
+
+## Files
+FileName: ./cli.c
+SPDXID: SPDXRef-File-cli
+FileChecksum: SHA1: 2fd4e1c67a2d28fced849ee1bb76e7391b93eb12
+LicenseConcluded: BSD-3-Clause
+FileCopyrightText: NOASSERTION
+
+## Relationships
+Relationship: SPDXRef-DOCUMENT DESCRIBES SPDXRef-Package-example-tool
+Relationship: SPDXRef-Package-example-tool CONTAINS SPDXRef-File-cli

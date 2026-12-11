@@ -52,6 +52,13 @@ describe("inventory list", () => {
     assert.deepEqual(query(1), { project_id: PROJECT, limit: "50", offset: "0" });
   });
 
+  it("asks for file entries only when told to (D-09)", async () => {
+    await inv.listSbomInventory({ projectId: PROJECT, includeFiles: true });
+    assert.equal(url().searchParams.get("include_files"), "true");
+    await inv.listSbomInventory({ projectId: PROJECT, includeFiles: false });
+    assert.equal(url(1).searchParams.has("include_files"), false);        // the backend default: packages only
+  });
+
   it("trims the search and keeps special characters literal in the query string", async () => {
     await inv.listSbomInventory({ projectId: PROJECT, q: "  100%_done\\x & y=z  " });
     assert.equal(url().searchParams.get("q"), "100%_done\\x & y=z");

@@ -21,6 +21,10 @@ from dataclasses import dataclass
 from typing import Any
 
 PROTECTED_DATABASES = frozenset({"vapt360", "vapt360_test"})
+# Protected-database override (2026-12-10): ONLY the original application database may be written by an operator,
+# and only with --allow-protected-database AND --confirm-database naming it again AND the expected cluster system
+# identifier. `vapt360_test` is never overridable (the test suite migrates and empties it).
+OVERRIDABLE_DATABASES = frozenset({"vapt360"})
 CATALOGUE_TABLES = ("vuln_sync_runs", "vuln_source_records", "vuln_aliases", "vuln_affected_packages",
                     "vuln_severities", "vuln_references")
 _NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
@@ -41,12 +45,29 @@ class ServerIdentity:
     system_identifier: str | None
 
 
-def check_requested_database(name: object) -> str:
+def check_requested_database(name: object, *, allow_protected: bool = False, confirm: object = None) -> str:
+    """Refuse protected names unless the explicit, typed override is given (default: refuse).
+
+    The override needs BOTH `allow_protected` and `confirm` equal to the requested name, and only for a database in
+    OVERRIDABLE_DATABASES. Override flags on an unprotected name are refused too, so a mistyped target never
+    silently "works" with a dangerous flag attached.
+    """
     if not isinstance(name, str) or not _NAME.match(name):
         raise TargetRefused("invalid_database_name")
     if name in PROTECTED_DATABASES:
-        raise TargetRefused("protected_database")
+        if not allow_protected:
+            raise TargetRefused("protected_database")
+        if name not in OVERRIDABLE_DATABASES:
+            raise TargetRefused("protected_database_not_overridable")
+        if confirm != name:
+            raise TargetRefused("protected_database_confirmation_mismatch")
+    elif allow_protected or confirm is not None:
+        raise TargetRefused("protected_override_not_applicable")
     return name
+
+
+def is_protected_override(name: str, allow_protected: bool) -> bool:
+    return bool(allow_protected) and name in OVERRIDABLE_DATABASES
 
 
 def check_expected_system_id(value: object) -> str:
@@ -55,8 +76,10 @@ def check_expected_system_id(value: object) -> str:
     return value
 
 
-def verify_identity(requested: str, expected_system_id: str, observed: ServerIdentity) -> None:
-    if observed.database in PROTECTED_DATABASES:
+def verify_identity(requested: str, expected_system_id: str, observed: ServerIdentity, *,
+                    allow_protected: bool = False) -> None:
+    if observed.database in PROTECTED_DATABASES and not (
+            allow_protected and observed.database == requested and requested in OVERRIDABLE_DATABASES):
         raise TargetRefused("protected_database")
     if observed.database != requested:
         raise TargetRefused("database_mismatch")

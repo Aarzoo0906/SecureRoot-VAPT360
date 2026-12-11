@@ -14,15 +14,19 @@ import { RiskBadge } from "../components/sbom/SbomRiskCommon";
 import { MatchClassBadge, SourceSeverity } from "../components/sbom/SbomVulnerabilityCommon";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
+import { FormField, Input, Select } from "../components/ui/FormField";
+import { Pagination } from "../components/ui/Pagination";
 import { EmptyState, ResourceState } from "../components/ui/States";
 import { Table, type Column } from "../components/ui/Table";
 import { useAuth } from "../hooks/useAuth";
+import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useProject } from "../hooks/useProject";
 import { useResource } from "../hooks/useResource";
 import { useToast } from "../hooks/useToast";
 import { ApiError } from "../services/api";
 import {
-  exportImageVulnerabilities, getImage, imageReport, importScanResult, listImages, type ImageDetail, type ImageScanResult, type ImageSummary,
+  exportImageVulnerabilities, getImage, imageReport, importScanResult, listImages, type ImageCriticality, type ImageDetail,
+  type ImageFindings, type ImageListParams, type ImageScanResult, type ImageScanState, type ImageSort, type ImageSummary,
 } from "../services/container";
 import { createScanJob } from "../services/scanJobs";
 import { listScanProfiles } from "../services/scanProfiles";
@@ -32,7 +36,7 @@ import {
   IMPORT_STATUS_LABEL, REGISTRY_STATUS_HINT, REGISTRY_STATUS_LABEL, shortDigest, type ImageState, type ImageTab,
 } from "../utils/container";
 import { saveBlob } from "../utils/download";
-import { can } from "../utils/permissions";
+import { can, canInProject } from "../utils/permissions";
 
 const TAB_LABELS: Record<ImageTab, string> = { overview: "Overview", vulnerabilities: "Vulnerabilities", history: "Scan history", digests: "Digests" };
 
@@ -83,10 +87,23 @@ export function ContainerImagesPage({ selectedId, section, onOpen, onOpenProject
   const { projectId, project } = useProject();
   const { user } = useAuth();
   const toast = useToast();
-  const canScan = can(user?.role, "runScans");
+  const canScan = canInProject(user?.role, "runScans", project);           // scan and import need project write
+  const canReport = can(user?.role, "generateReports");                     // the PDF needs project read only
   const [busy, setBusy] = useState<string | null>(null);
-  const images = useResource(`container-images:${projectId ?? ""}`, (signal) => listImages(projectId ?? "", signal),
+  // D-08: the list is a server-side page; search, filters and sort run in the backend.
+  const [searchText, setSearchText] = useState("");
+  const search = useDebouncedValue(searchText.trim());
+  const [chosen, setChosen] = useState<Required<Omit<ImageListParams, "q">> & { offsetFor: string }>(
+    { scanState: "", criticality: "", sort: "name", order: "asc", limit: 50, offset: 0, offsetFor: "" });
+  // Any change except the page returns to the first page; a page chosen for another search does not apply.
+  const patch = (change: Partial<Omit<typeof chosen, "offsetFor">>) =>
+    setChosen((current) => ({ ...current, ...change, offset: "offset" in change ? change.offset ?? 0 : 0, offsetFor: search }));
+  const { offsetFor, ...rest } = chosen;
+  const listParams = { ...rest, offset: offsetFor === search ? rest.offset : 0 };
+  const listKey = JSON.stringify({ projectId, search, ...listParams });
+  const images = useResource(`container-images:${listKey}`, (signal) => listImages(projectId ?? "", { ...listParams, q: search }, signal),
                              { enabled: projectId !== null && !selectedId, keepPreviousOnReload: true });
+  const filtered = Boolean(search || listParams.scanState || listParams.criticality);
 
   const scan = async (assetId: string, reload: () => void) => {
     if (!projectId) return;
@@ -103,7 +120,7 @@ export function ContainerImagesPage({ selectedId, section, onOpen, onOpenProject
   };
 
   if (selectedId && projectId) {
-    return <ContainerImageDetail key={selectedId} assetId={selectedId} projectId={projectId} tab={imageTab(section)} canScan={canScan}
+    return <ContainerImageDetail key={selectedId} assetId={selectedId} projectId={projectId} tab={imageTab(section)} canScan={canScan} canReport={canReport}
                                  onTab={(tab) => onOpen(selectedId, tab)} onBack={() => onOpen(null)} onScan={scan}
                                  onOpenVulnerability={onOpenVulnerability} onOpenDocument={onOpenDocument} busy={busy === selectedId} />;
   }
@@ -135,6 +152,7 @@ export function ContainerImagesPage({ selectedId, section, onOpen, onOpenProject
     { key: "state", header: "Status", render: (i) => <StatePill image={i} /> },
     { key: "digest", header: "Current digest", render: (i) => <span className="font-mono text-xs" title={i.current_digest ?? undefined}>{shortDigest(i.current_digest)}</span>, hideBelow: "md" },
     { key: "components", header: "Components", align: "right", render: (i) => i.component_count ?? "—", hideBelow: "md" },
+    { key: "findings", header: "Active findings", align: "right", render: (i) => <FindingsCell findings={i.findings} />, hideBelow: "md" },
     { key: "scanned", header: "Last scan", render: (i) => (i.latest_result ? new Date(i.latest_result.created_at).toLocaleString() : "—"), hideBelow: "xl" },
     { key: "actions", header: <span className="sr-only">Actions</span>, align: "right", render: (i) => (
       <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
@@ -149,11 +167,34 @@ export function ContainerImagesPage({ selectedId, section, onOpen, onOpenProject
     <div className="space-y-4">
       {header}
       <Card className="overflow-hidden">
+        <div className="flex flex-col gap-3 border-b border-border px-5 py-3 md:flex-row md:flex-wrap md:items-end" data-testid="image-list-controls">
+          <FormField label="Search">
+            {(field) => <Input {...field} type="search" value={searchText} maxLength={200} placeholder="Name or image reference"
+                               onChange={(e) => setSearchText(e.target.value)} className="md:w-64" />}
+          </FormField>
+          <FormField label="Scan state">
+            {(field) => <Select {...field} value={listParams.scanState} placeholder="All images" options={SCAN_STATE_OPTIONS}
+                                onChange={(v) => patch({ scanState: v as ImageScanState | "" })} className="md:w-40" />}
+          </FormField>
+          <FormField label="Criticality">
+            {(field) => <Select {...field} value={listParams.criticality} placeholder="Any criticality" options={CRITICALITY_OPTIONS}
+                                onChange={(v) => patch({ criticality: v as ImageCriticality | "" })} className="md:w-40" />}
+          </FormField>
+          <FormField label="Sort by">
+            {(field) => <Select {...field} value={listParams.sort} options={SORT_OPTIONS} onChange={(v) => v && patch({ sort: v as ImageSort })} className="md:w-44" />}
+          </FormField>
+          <FormField label="Order">
+            {(field) => <Select {...field} value={listParams.order} options={ORDER_OPTIONS} onChange={(v) => v && patch({ order: v as "asc" | "desc" })} className="md:w-36" />}
+          </FormField>
+          {filtered && <Button size="sm" variant="ghost" onClick={() => { setSearchText(""); patch({ scanState: "", criticality: "" }); }}>Clear filters</Button>}
+        </div>
         <ResourceState state={images.state} onRetry={images.reload} isEmpty={(p) => p.total === 0}
-                       empty={<EmptyState title="No container images yet"
-                                          action={<Button size="sm" variant="primary" onClick={onOpenAssets}>Open Assets</Button>}>
-                         Register an asset of type "Container image" (e.g. ghcr.io/org/app:1.4.2), approve it in an authorization, then scan it here.
-                       </EmptyState>}>
+                       empty={filtered
+                         ? <EmptyState title="No images match these filters">Change or clear the search and filters.</EmptyState>
+                         : <EmptyState title="No container images yet"
+                                       action={<Button size="sm" variant="primary" onClick={onOpenAssets}>Open Assets</Button>}>
+                             Register an asset of type "Container image" (e.g. ghcr.io/org/app:1.4.2), approve it in an authorization, then scan it here.
+                           </EmptyState>}>
           {(page) => (
             <>
               {!page.feature.operator_registries && (
@@ -162,12 +203,27 @@ export function ContainerImagesPage({ selectedId, section, onOpen, onOpenProject
                 </p>
               )}
               <Table rows={page.items} rowKey={(i) => i.asset_id} columns={columns} onRowClick={(i) => onOpen(i.asset_id)} caption="Container images" />
+              <Pagination total={page.total} limit={page.limit} offset={page.offset} onOffsetChange={(offset) => patch({ offset })} noun="images" />
             </>
           )}
         </ResourceState>
       </Card>
     </div>
   );
+}
+
+const SCAN_STATE_OPTIONS = [{ value: "scanned", label: "Scanned" }, { value: "never_scanned", label: "Never scanned" }];
+const CRITICALITY_OPTIONS = [{ value: "critical", label: "Critical" }, { value: "high", label: "High" },
+                             { value: "medium", label: "Medium" }, { value: "low", label: "Low" }];
+const SORT_OPTIONS = [{ value: "name", label: "Name" }, { value: "last_scanned", label: "Last scanned" },
+                      { value: "open_findings", label: "Active findings" }, { value: "criticality", label: "Criticality" }];
+const ORDER_OPTIONS = [{ value: "asc", label: "Ascending" }, { value: "desc", label: "Descending" }];
+
+/** Active findings of the image in Finding Management; the critical and high counts are spelled out. */
+function FindingsCell({ findings }: { findings?: ImageFindings | null }) {
+  if (!findings || findings.open === 0) return <span className="text-text-dim">0</span>;
+  const urgent = [findings.critical ? `${findings.critical} critical` : "", findings.high ? `${findings.high} high` : ""].filter(Boolean);
+  return <span title={urgent.join(", ") || undefined}>{findings.open}{urgent.length ? <span className="text-xs text-text-muted"> ({urgent.join(", ")})</span> : null}</span>;
 }
 
 // ---------------------------------------------------------------- detail
@@ -177,6 +233,7 @@ interface DetailProps {
   projectId: string;
   tab: ImageTab;
   canScan: boolean;
+  canReport: boolean;
   busy: boolean;
   onTab: (tab: ImageTab) => void;
   onBack: () => void;
@@ -194,7 +251,7 @@ function Field({ label, children, mono = false }: { label: string; children: Rea
   );
 }
 
-function ContainerImageDetail({ assetId, projectId, tab, canScan, busy, onTab, onBack, onScan, onOpenVulnerability, onOpenDocument }: DetailProps) {
+function ContainerImageDetail({ assetId, projectId, tab, canScan, canReport, busy, onTab, onBack, onScan, onOpenVulnerability, onOpenDocument }: DetailProps) {
   const toast = useToast();
   const [working, setWorking] = useState(false);
   const detail = useResource(`container-image:${projectId}:${assetId}`, (signal) => getImage(assetId, projectId, signal),
@@ -261,7 +318,7 @@ function ContainerImageDetail({ assetId, projectId, tab, canScan, busy, onTab, o
                             icon={<Download className="h-3.5 w-3.5" aria-hidden="true" />}>CSV</Button>
                     <Button size="sm" variant="ghost" disabled={working} onClick={() => runExport(image, "json")}
                             icon={<Download className="h-3.5 w-3.5" aria-hidden="true" />}>JSON</Button>
-                    {canScan && <Button size="sm" variant="ghost" disabled={working} onClick={() => runExport(image, "pdf")}
+                    {canReport && <Button size="sm" variant="ghost" disabled={working} onClick={() => runExport(image, "pdf")}
                                         icon={<Download className="h-3.5 w-3.5" aria-hidden="true" />}>PDF report</Button>}
                   </>
                 )}
@@ -324,10 +381,16 @@ function ContainerImageDetail({ assetId, projectId, tab, canScan, busy, onTab, o
   );
 }
 
+/** Per-image vulnerability page size (RW-12, 2026-12-09): paged on the server instead of a fixed first 200 rows. */
+const IMAGE_VULN_PAGE_SIZE = 50;
+
 function ImageVulnerabilities({ image, projectId, onOpenVulnerability }: { image: ImageDetail; projectId: string; onOpenVulnerability: (id: string) => void }) {
   const documentId = image.sbom_document_id;
-  const page = useResource(`container-image-vulns:${projectId}:${documentId ?? ""}`,
-                           (signal) => listSbomVulnerabilities({ projectId, documentId, sort: "risk", limit: 200 }, signal),
+  // The offset belongs to one image SBOM: another document (a rescan) starts again at the first page.
+  const [paging, setPaging] = useState({ offset: 0, forDocument: documentId });
+  const offset = paging.forDocument === documentId ? paging.offset : 0;
+  const page = useResource(`container-image-vulns:${projectId}:${documentId ?? ""}:${offset}`,
+                           (signal) => listSbomVulnerabilities({ projectId, documentId, sort: "risk", limit: IMAGE_VULN_PAGE_SIZE, offset }, signal),
                            { enabled: documentId !== null, keepPreviousOnReload: true });
   if (!documentId) return <EmptyState compact title="No image SBOM yet">Scan the image and import its SBOM to see its vulnerabilities.</EmptyState>;
   const columns: Column<VulnerabilityListItem>[] = [
@@ -353,6 +416,8 @@ function ImageVulnerabilities({ image, projectId, onOpenVulnerability }: { image
             {" "}{p.analysis?.completed_at ? new Date(p.analysis.completed_at).toLocaleString() : "—"}. Open one to review evidence, record VEX decisions or promote it to a finding.
           </p>
           <Table rows={p.items} rowKey={(v) => v.canonical_id} columns={columns} onRowClick={(v) => onOpenVulnerability(v.canonical_id)} caption="Image vulnerabilities" />
+          <Pagination total={p.total} limit={p.limit} offset={p.offset} noun="vulnerabilities"
+                      onOffsetChange={(next) => setPaging({ offset: next, forDocument: documentId })} />
         </>
       )}
     </ResourceState>

@@ -128,6 +128,8 @@ def run_import(*, source: str, items: Iterator[Item | NvdHeader], parse: Parser,
             summary.valid += 1
             for w in record.warnings:
                 summary.warnings_by_code[w] += 1
+            if any(w.endswith("_record_partial") for w in record.warnings):
+                note(position, "record_partial")    # RW-16: kept with invalid parts skipped; locate it for review
             previous = batch.get(record.source_id)
             if previous is not None:
                 summary.duplicates_in_file += 1

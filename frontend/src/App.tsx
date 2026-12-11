@@ -3,10 +3,11 @@ import { NotAvailableForRole } from "./components/admin/AdminUi";
 import { DashboardLayout } from "./components/layout/DashboardLayout";
 import { ModuleNotEnabled } from "./components/modules/ModuleNotEnabled";
 import { moduleForPage } from "./components/navigation/navigation";
+import { moduleGate } from "./utils/modules";
 import { AuthProvider } from "./components/auth/AuthProvider";
 import { ModulesProvider } from "./components/modules/ModulesProvider";
 import { ProjectProvider } from "./components/project/ProjectProvider";
-import { LoadingState } from "./components/ui/States";
+import { ErrorState, LoadingState } from "./components/ui/States";
 import { ToastProvider } from "./components/ui/Toast";
 import { useAuth } from "./hooks/useAuth";
 import { useModules } from "./hooks/useModules";
@@ -161,9 +162,15 @@ function Shell() {
       <Suspense fallback={<LoadingState>Loading page…</LoadingState>}>
         {!canAccessPage(role, currentPage) ? (
           <NotAvailableForRole roleName={roleLabel(role)} />
-        ) : pageModule && !modules.enabled.has(pageModule) ? (
+        ) : moduleGate(pageModule, modules.enabled, modules.status) !== "render" ? (
           // A module page renders (and calls its API) only once discovery reports the module enabled.
-          modules.status === "loading" ? <LoadingState>Checking available modules…</LoadingState> : <ModuleNotEnabled />
+          // A failed discovery is reported as such, never as "not enabled" (utils/modules.ts moduleGate).
+          modules.status === "loading" ? <LoadingState>Checking available modules…</LoadingState>
+            : modules.status === "error" ? (
+              <ErrorState title="Could not check which modules are enabled"
+                          message={`${modules.error ?? "Unable to reach the backend API"}. The module may be enabled; check that the backend is running, then retry.`}
+                          onRetry={modules.retry} />
+            ) : <ModuleNotEnabled />
         ) : currentPage === "sbom-overview" ? (
           <SbomOverviewPage onOpenProjects={() => navigate("projects")} onOpenDocuments={() => navigate("sbom-documents")}
                             onOpenDocument={(id) => navigateTo({ page: "sbom-documents", id })} />

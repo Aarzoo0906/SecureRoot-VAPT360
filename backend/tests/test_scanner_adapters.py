@@ -15,7 +15,6 @@ from app.scanners import (
     AdapterCapabilities,
     AdapterRegistry,
     AdapterResult,
-    AdapterUnavailable,
     DuplicateAdapter,
     ErrorCategory,
     ErrorInfo,

@@ -186,6 +186,7 @@ class ComponentAccumulator:
             checksums: list[Checksum] | None = None, external_references: list[ExternalReference] | None = None,
             metadata: dict[str, Any] | None = None) -> CanonicalComponent | None:
         limits = self.reader.limits
+        self.reader.deadline.check()
         if len(self.components) >= limits.max_components:
             raise LimitExceeded("too_many_components", f"the document has more than {limits.max_components} components", path)
         if name is None:

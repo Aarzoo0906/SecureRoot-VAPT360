@@ -46,7 +46,44 @@ export const REGISTRY_STATUS_HINT: Record<RegistryStatus, string> = {
   invalid_reference: "The asset's image reference cannot be parsed; edit the asset.",
 };
 
-export const IMPORT_STATUS_LABEL = { pending: "SBOM not imported", imported: "SBOM imported", failed: "Import failed" } as const;
+/** Fixed registry API codes (container/service.py, routes.py) → messages; unknown codes fall back, never raw text. */
+export const REGISTRY_ERROR_MESSAGE: Record<string, string> = {
+  registry_not_allowed_by_operator: "The platform operator has not allowed this registry host. Ask the operator to add it to the allowlist.",
+  registry_already_registered: "This registry host is already registered for your organisation.",
+  registry_not_found: "The registry no longer exists or belongs to another organisation.",
+  credential_ref_required: "Operator-managed secret authentication needs a secret name.",
+  "invalid registry host": "Enter a public registry host name such as ghcr.io or registry.example.com:5000.",
+  "invalid credential reference": "The secret name may use lower-case letters, digits, '-' and '_' only.",
+  "invalid name": "Enter a name of 1 to 100 characters.",
+};
+
+export function registryErrorMessage(code: string | null | undefined, fallback: string): string {
+  return (code && REGISTRY_ERROR_MESSAGE[code]) || fallback;
+}
+
+/** Fixed pull and credential codes the worker stores in a failed job's sanitised message (registry_client.py). */
+export const PULL_ERROR_HINT: Record<string, string> = {
+  authentication_required: "The registry requires credentials; set the registry to an operator-managed secret.",
+  authentication_failed: "The registry refused the credential (wrong, expired or revoked). The operator must replace the secret file.",
+  access_denied: "The credential has no pull access to this repository.",
+  credential_registry_mismatch: "The secret was issued for a different registry host.",
+  registry_secrets_not_configured: "The operator has not configured registry secrets on the scanner worker.",
+  image_not_found: "The registry has no such image, tag or digest.",
+  registry_rate_limited: "The registry rate limit was reached; retry later.",
+  registry_timeout: "The registry did not answer in time.",
+  registry_unreachable: "The registry could not be reached through the scanner egress proxy.",
+  destination_refused: "The registry redirected to a host that is not allowed.",
+  egress_proxy_not_configured: "The scanner egress proxy is not configured; images are never pulled without it.",
+};
+
+/** The hint for the first known code found in a sanitised job message, or null. */
+export function pullErrorHint(message: string | null | undefined): string | null {
+  if (!message) return null;
+  const code = Object.keys(PULL_ERROR_HINT).find((c) => new RegExp(`\\b${c}\\b`).test(message));
+  return code ? PULL_ERROR_HINT[code] : null;
+}
+
+export const IMPORT_STATUS_LABEL ={ pending: "SBOM not imported", imported: "SBOM imported", failed: "Import failed" } as const;
 
 /** "sha256:abcdef…" shortened for tables; the full value stays available in titles and copy buttons. */
 export const shortDigest = (digest: string | null | undefined, length = 12): string =>

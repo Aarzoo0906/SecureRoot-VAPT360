@@ -86,10 +86,11 @@ class InventoryRepository(InMemorySbomRepository):
                          description=latest["description"], checksums=checksums, checksums_truncated=ctrunc)
         return entry
 
-    def list_inventory(self, project_id, *, q, component_type, asset_id, document_id, sort, order, limit, offset):
+    def list_inventory(self, project_id, *, q, component_type, asset_id, document_id, sort, order, limit, offset,
+                       include_files=True):
         self.calls.append("list_inventory")
         self.last_inventory_args = dict(q=q, component_type=component_type, asset_id=asset_id, document_id=document_id,
-                                        sort=sort, order=order, limit=limit, offset=offset)
+                                        sort=sort, order=order, limit=limit, offset=offset, include_files=include_files)
         docs, groups = self._groups(project_id)
         needle = q.casefold() if q else None
 
@@ -100,6 +101,8 @@ class InventoryRepository(InMemorySbomRepository):
                     and (document_id is None or any(c["sbom_document_id"] == document_id for c in rows)))
 
         entries = [self._entry(docs, k, rows) for k, rows in groups.items() if qualifies(rows)]
+        if not include_files and component_type is None:                 # D-09: the entry's current type
+            entries = [e for e in entries if e["component_type"] != "file"]
         sign = 1 if order == "asc" else -1
         if sort == "name":
             entries.sort(key=lambda e: e["identity_key"])
@@ -389,6 +392,23 @@ def test_search_is_capped_at_200_characters_and_blank_means_no_search(env):
     assert env.repo.last_inventory_args["q"] == "lodash"
 
 
+def test_file_entries_are_listed_only_on_request(env):
+    """D-09: the route asks for packages only unless include_files is set; component_type=file is passed through."""
+    client(env).get(API, params=params(env))
+    assert env.repo.last_inventory_args["include_files"] is False
+    client(env).get(API, params=params(env, include_files="true"))
+    assert env.repo.last_inventory_args["include_files"] is True
+    assert client(env).get(API, params=params(env, include_files="maybe")).status_code == 422
+
+
+def test_the_packages_only_filter_is_applied_to_the_aggregated_entry():
+    sql, binds = compiled(R.inventory_query(P, include_files=False))
+    assert "HAVING (array_agg(sbom_components.component_type ORDER BY" in sql and "IS DISTINCT FROM" in sql
+    assert R.FILE_COMPONENT_TYPE in binds.values()
+    for kwargs in ({}, {"include_files": True}, {"include_files": False, "component_type": "file"}):
+        assert "HAVING" not in compiled(R.inventory_query(P, **kwargs))[0], kwargs
+
+
 def test_search_wildcards_are_literal(env):
     doc = add_document(env)
     add_component(env, doc, "100%_done", "1.0")
@@ -676,6 +696,8 @@ def all_statements() -> dict[str, Any]:
         "list_page": R.inventory_page_statement(P, **filters, sort="name", order="asc", limit=50, offset=0),
         "list_page_unfiltered": R.inventory_page_statement(P, q=None, component_type=None, asset_id=None, document_id=None,
                                                            sort="documents", order="desc", limit=50, offset=0),
+        "list_page_packages_only": R.inventory_page_statement(P, q="x", component_type=None, asset_id=None, document_id=None,
+                                                              sort="name", order="asc", limit=50, offset=0, include_files=False),
         "inventory": R.inventory_query(P, **filters),
         "detail_basis": R.identity_basis_query(P, KEY),
         "detail_purl": R.component_detail_statement(P, KEY, BASIS_PURL, limit=50, offset=0),

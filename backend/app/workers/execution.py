@@ -24,6 +24,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -230,6 +231,51 @@ def _reader(stream, limit: int, chunks: list[bytes], flags: dict[str, bool]) -> 
     stream.close()
 
 
+# P1-5 (2026-12-11): limits applied to every scanner child right after it starts (Linux). No core files (a
+# dump could contain secrets), a bounded number of descriptors and a maximum size for any file it writes.
+# Address-space limits are deliberately NOT set: Go scanners (syft, nuclei) reserve large virtual ranges and
+# would fail; memory is bounded by the container's limit instead.
+CHILD_MAX_OPEN_FILES = 4096
+CHILD_MAX_FILE_BYTES = 1024 ** 3
+
+
+def apply_child_limits(pid: int, *, resource_module=None) -> list[str]:
+    """Best effort: returns the limits that could be applied (empty off Linux). Never raises."""
+    if resource_module is None:
+        if not sys.platform.startswith("linux"):
+            return []
+        import resource as resource_module  # noqa: PLC0415 - POSIX only
+    applied = []
+    for name, value in (("RLIMIT_CORE", 0), ("RLIMIT_NOFILE", CHILD_MAX_OPEN_FILES),
+                        ("RLIMIT_FSIZE", CHILD_MAX_FILE_BYTES)):
+        try:
+            resource_module.prlimit(pid, getattr(resource_module, name), (value, value))
+            applied.append(name)
+        except (OSError, ValueError, AttributeError):
+            continue
+    return applied
+
+
+def make_process_non_dumpable(*, prctl=None) -> bool:
+    """P1-5: PR_SET_DUMPABLE=0 for the worker process (Linux). Scanner children run as the same user; with the
+    worker non-dumpable they can no longer read its /proc/<pid>/environ (DATABASE_URL) or memory, and no core
+    file of the worker is written. Returns True when set."""
+    if prctl is None:
+        if not sys.platform.startswith("linux"):
+            return False
+        try:
+            import ctypes  # noqa: PLC0415
+            libc = ctypes.CDLL(None, use_errno=True)
+            prctl = libc.prctl
+        except (OSError, AttributeError):
+            return False
+    PR_SET_DUMPABLE = 4  # noqa: N806 - <linux/prctl.h>
+    try:
+        return prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
 class ProcessRunner:
     def __init__(self, allowlist: ExecutableAllowlist, limits: ExecutionLimits | None = None) -> None:
         self.allowlist = allowlist
@@ -276,6 +322,7 @@ class ProcessRunner:
                 close_fds=True,
                 **_POPEN_GROUP,
             )
+            apply_child_limits(proc.pid)
             readers = [
                 threading.Thread(target=_reader, args=(proc.stdout, limits.stdout_limit_bytes, out_chunks, out_flags), daemon=True),
                 threading.Thread(target=_reader, args=(proc.stderr, limits.stderr_limit_bytes, err_chunks, err_flags), daemon=True),

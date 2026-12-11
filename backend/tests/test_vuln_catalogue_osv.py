@@ -89,10 +89,12 @@ def test_package_level_severity_keeps_its_affected_ordinal():
 
 
 @pytest.mark.parametrize("bad", ["CVSS:3.1", "CVSS:4.0/AV:N", "AV:N/AC:L", "CVSS:3.1/AV:N <script>"])
-def test_invalid_cvss_vectors_reject_the_record(bad):
-    with pytest.raises(RecordRejected) as exc:            # a 4.0 vector under CVSS_V3 is a version mismatch
-        parse_osv_record(rec(severity=[{"type": "CVSS_V3", "score": bad}]), L)
-    assert exc.value.code == "osv_invalid_cvss_vector"
+def test_invalid_cvss_vectors_are_skipped_not_record_fatal(bad):
+    # RW-16: a 4.0 vector under CVSS_V3 is a version mismatch; the severity is dropped, the record is kept and flagged
+    r = parse_osv_record(rec(severity=[{"type": "CVSS_V3", "score": bad}]), L)
+    assert [s for s in r.severities if s.kind == "cvss"] == []
+    assert {"osv_invalid_cvss_vector_skipped", "osv_record_partial"} <= set(r.warnings)
+    assert len(r.affected) == 2
 
 
 def test_withdrawn_records_are_kept_and_marked():
@@ -131,21 +133,9 @@ def test_long_version_lists_are_truncated_and_flagged():
     ({"modified": None}, "osv_invalid_modified"), ({"modified": "yesterday"}, "osv_invalid_modified"),
     ({"schema_version": "2.0.0"}, "osv_unsupported_schema_version"), ({"schema_version": "v1"}, "osv_invalid_schema_version"),
     ({"aliases": "CVE-2021-44228"}, "osv_invalid_aliases"), ({"affected": {"package": {}}}, "osv_invalid_affected"),
-    ({"affected": [{"package": {"ecosystem": "npm"}}]}, "osv_invalid_package"),
-    ({"affected": [{"package": {"ecosystem": "npm", "name": "x"}, "ranges": [{"type": "SEMVER", "events": [{"fixed": "1.0.0"}]}]}]},
-     "osv_range_without_introduced"),
-    ({"affected": [{"package": {"ecosystem": "npm", "name": "x"},
-                    "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "1"}, {"last_affected": "2"}]}]}]},
-     "osv_range_fixed_and_last_affected"),
-    ({"affected": [{"package": {"ecosystem": "npm", "name": "x"}, "ranges": [{"type": "SEMVER", "events": [{"introduced": "0", "fixed": "1"}]}]}]},
-     "osv_invalid_range_events"),
-    ({"affected": [{"package": {"ecosystem": "npm", "name": "x"}, "ranges": [{"type": "SEMVER", "events": [{"broken": "1"}]}]}]},
-     "osv_invalid_range_events"),
-    ({"affected": [{"package": {"ecosystem": "npm", "name": "x"}, "ranges": [{"type": "GIT", "events": [{"introduced": "0"}]}]}]},
-     "osv_git_range_without_repo"),
-    ({"affected": [{"package": {"ecosystem": "npm", "name": "x"}, "versions": [1, 2]}]}, "osv_invalid_versions"),
-    ({"severity": [{"type": "CVSS_V3"}]}, "osv_invalid_severity"),
 ])
+# RW-16: invalid packages, ranges, versions and severities are no longer record-fatal; their keep/skip behaviour is
+# pinned in test_catalogue_malformed_record_policy.py
 def test_invalid_records_are_rejected_with_fixed_codes(change, code):
     with pytest.raises(RecordRejected) as exc:
         parse_osv_record(rec(**change), L)

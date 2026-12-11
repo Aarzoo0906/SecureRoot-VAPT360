@@ -96,7 +96,7 @@ describe("URL filters", () => {
     ].join("&"));
     assert.deepEqual(f, DEFAULT_INVENTORY_FILTERS);
     assert.deepEqual(inventoryListParams(UUID_A, f), { projectId: UUID_A, q: null, componentType: null, assetId: null, documentId: null,
-                                                       sort: "name", order: null, limit: 50, offset: 0 });
+                                                       sort: "name", order: null, limit: 50, offset: 0, includeFiles: false });
   });
 
   it("offsets: integers, at most 100000, a multiple of the page size", () => {
@@ -150,7 +150,7 @@ describe("URL filters", () => {
   it("API parameters: empty filters become null, the order only when chosen", () => {
     assert.deepEqual(inventoryListParams(UUID_A, filters({ q: "lodash", sort: "occurrences", order: "asc", limit: 200, offset: 400 })),
                      { projectId: UUID_A, q: "lodash", componentType: null, assetId: null, documentId: null, sort: "occurrences",
-                       order: "asc", limit: 200, offset: 400 });
+                       order: "asc", limit: 200, offset: 400, includeFiles: false });
   });
 });
 
@@ -260,5 +260,23 @@ describe("component relationship helpers (5C.5)", () => {
     assert.deepEqual(relationshipErrorView(500, "dependencies"),
                      { kind: "failed", title: "Dependencies unavailable", message: "The dependencies of this component could not be loaded. Try again in a moment." });
     assert.equal(relationshipErrorView(null, "dependents").title, "Dependents unavailable");
+  });
+});
+
+describe("file entries (D-09)", () => {
+  it("are off by default, round-trip as files=1 and count as an active filter", () => {
+    assert.equal(DEFAULT_INVENTORY_FILTERS.files, false);
+    const on = parseInventoryFilters("q=apt&files=1");
+    assert.equal(on.files, true);
+    assert.equal(serialiseInventoryFilters(on), "q=apt&files=1");
+    assert.equal(inventoryListParams(UUID_A, on).includeFiles, true);
+    assert.ok(hasActiveInventoryFilters({ ...DEFAULT_INVENTORY_FILTERS, files: true }));
+    for (const bad of ["files=true", "files=0", "files=", "files=yes"]) assert.equal(parseInventoryFilters(bad).files, false, bad);
+    assert.equal(serialiseInventoryFilters(DEFAULT_INVENTORY_FILTERS), "");
+  });
+
+  it("changing it returns to the first page", () => {
+    const at = parseInventoryFilters("offset=100");
+    assert.equal(updateInventoryFilters(at, { files: true }).offset, 0);
   });
 });

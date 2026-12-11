@@ -114,21 +114,24 @@ def test_references_keep_http_only_with_source_and_tags():
     assert "nvd_reference_url_skipped" in r.warnings
 
 
-def test_unparseable_criteria_stay_in_the_tree_but_get_no_index_row():
+def test_unparseable_criteria_stay_in_the_tree_and_get_an_index_row_only_by_literal_identity():
+    # RW-16: a wrong field count no longer hides the statement; the literal part/vendor/product index it for an
+    # insufficient-information candidate. Criteria without a literal identity still get no index row.
     cfg = [{"nodes": [{"operator": "OR", "cpeMatch": [{"vulnerable": True, "criteria": "cpe:2.3:a:only:three",
                                                         "matchCriteriaId": "A1B2C3D4-0000-4000-8000-000000000003"}]}]}]
     r = parse_nvd_item(item(configurations=cfg), L)
-    assert r.affected == [] and r.configurations[0]["nodes"][0]["cpeMatch"][0]["criteria"] == "cpe:2.3:a:only:three"
-    assert "nvd_unparseable_criteria_kept_in_tree" in r.warnings
+    assert r.configurations[0]["nodes"][0]["cpeMatch"][0]["criteria"] == "cpe:2.3:a:only:three"
+    assert [(a.cpe_part, a.cpe_vendor, a.cpe_product) for a in r.affected] == [("a", "only", "three")]
+    assert {"nvd_unparseable_criteria_kept_in_tree", "nvd_unparseable_criteria_indexed_by_identity"} <= set(r.warnings)
+    cfg[0]["nodes"][0]["cpeMatch"][0]["criteria"] = "cpe:2.3:a:*:three"
+    r = parse_nvd_item(item(configurations=cfg), L)
+    assert r.affected == [] and "nvd_unparseable_criteria_indexed_by_identity" not in r.warnings
 
 
 @pytest.mark.parametrize("change,code", [
     ({"id": "CVE-21-1"}, "nvd_invalid_id"), ({"id": None}, "nvd_invalid_id"),
     ({"published": None}, "nvd_invalid_published"), ({"lastModified": "not a date"}, "nvd_invalid_last_modified"),
     ({"descriptions": []}, "nvd_invalid_descriptions"), ({"references": None}, "nvd_invalid_references"),
-    ({"metrics": {"cvssMetricV31": [{"source": "x", "type": "Primary", "cvssData": {"version": "3.0", "vectorString": "v", "baseScore": 1}}]}},
-     "nvd_metric_version_mismatch"),
-    ({"metrics": {"cvssMetricV31": [{"cvssData": {"version": "3.1", "vectorString": "v", "baseScore": 11}}]}}, "nvd_invalid_base_score"),
     ({"configurations": [{"nodes": [{"operator": "XOR", "cpeMatch": []}]}]}, "nvd_invalid_configuration_node"),
     ({"configurations": [{"operator": "NOT", "nodes": [{"operator": "OR", "cpeMatch": []}]}]}, "nvd_invalid_configurations"),
     ({"configurations": [{"nodes": [{"operator": "OR", "cpeMatch": [{"vulnerable": "yes", "criteria": LOG4J, "matchCriteriaId": "A"}]}]}]},

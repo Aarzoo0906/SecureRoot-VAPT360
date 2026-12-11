@@ -3,7 +3,7 @@
  * answered here; anything unexpected gets a 404 and is recorded so a test can
  * assert that no unplanned endpoint was called.
  */
-import type { Page, Route } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 
 export const API = "http://127.0.0.1:8000";
 const APP_ORIGIN = "http://127.0.0.1:4173";
@@ -60,3 +60,19 @@ export const health: Record<string, Handler> = {
   // does not mount GET /api/v1/modules, so the real answer is 404.
   "GET /api/v1/modules": () => ({ status: 404, json: { detail: "Not Found" } }),
 };
+
+/**
+ * Sidebar redesign (2026-12-10): navigation groups are dropdowns and, by default, only the current page's group is
+ * open. Open every closed group so tests can assert or click any item the role may see. Bounded: one click per group.
+ */
+export async function expandSidebarGroups(page: Page): Promise<void> {
+  // Opens every collapsed sidebar group so that item labels are visible. Waits for the signed-in sidebar first; callers
+  // whose groups depend on optional modules should first wait for one of those module items to be attached.
+  const aside = page.locator('aside[aria-label="Primary navigation"]');
+  await expect(aside.getByRole("navigation", { name: "Main" })).toBeVisible();
+  const closed = aside.locator('button[data-nav-group][aria-expanded="false"]');
+  await expect(async () => {
+    if ((await closed.count()) > 0) await closed.first().click();
+    await expect(closed).toHaveCount(0, { timeout: 250 });
+  }).toPass({ timeout: 10_000 });
+}

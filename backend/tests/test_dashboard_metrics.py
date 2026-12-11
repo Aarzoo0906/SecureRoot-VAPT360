@@ -5,7 +5,7 @@ users, pending invitations, recent organisations, 14-day administrative
 activity, users per organisation), never tenant finding text. Tenant
 dashboard chart endpoints under enforced RLS: one organisation's data only.
 """
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import func, select, text

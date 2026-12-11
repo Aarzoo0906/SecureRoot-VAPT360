@@ -1,6 +1,7 @@
 import re
 import uuid
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -151,3 +152,6 @@ class ProjectResponse(BaseModel):
     created_by_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
+    # The caller's effective access on this project (min of global role and membership; admins: write), so the UI
+    # can hide write actions the API would refuse. Filled by GET /projects/{id} only; the API stays authoritative.
+    my_access: Literal["read", "write"] | None = None

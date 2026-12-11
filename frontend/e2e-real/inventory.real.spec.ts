@@ -413,8 +413,14 @@ test.describe.serial("Component Inventory against the real backend", () => {
     const key = keys["cp5d-core-lib@3.0.0"];
     const { context, page: p } = await signInTo(browser, "analyst", "#/sbom-inventory", SEED.project_inv);
     await expect(table(p)).toBeVisible();
-    // fault injection: delay the next detail response (still the real one)
-    await p.route((u) => u.origin === API && u.pathname === `${SBOM}/components/${key}`, async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue(); }, { times: 2 });
+    // fault injection: delay the next detail response (still the real one). In development the page may issue the
+    // request twice and cancel the superseded one while it is held here; continuing a request the page already
+    // cancelled throws "Route is already handled" (2026-12-07 re-run). Only that case is tolerated; the assertions
+    // below still require the loading state and the real response.
+    await p.route((u) => u.origin === API && u.pathname === `${SBOM}/components/${key}`, async (route) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      await route.continue().catch((e: unknown) => { if (!/already handled/i.test(String(e))) throw e; });
+    }, { times: 2 });
     await go(p, `#/sbom-inventory/${key}`);
     await expect(p.getByText("Loading component…")).toBeVisible();
     await expect(heading(p, "cp5d-core-lib")).toBeVisible({ timeout: 15_000 });

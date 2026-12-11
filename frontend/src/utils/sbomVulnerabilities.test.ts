@@ -71,6 +71,8 @@ describe("presentation", () => {
 
   it("reason codes have readable labels and unknown codes stay visible", () => {
     assert.equal(reasonLabel("cpe_source_unverified"), "CPE from the SBOM (unverified)");
+    assert.equal(reasonLabel("source_metadata_invalid"), "Source package metadata not usable (source version not evaluated)");
+    assert.equal(reasonLabel("source_epoch_unreliable"), "Advisory epoch unreliable (Rocky Linux feed truncates epochs of 10 and above); not confirmed");
     assert.equal(reasonLabel("something_new"), "something_new");
   });
 
@@ -150,5 +152,15 @@ describe("Phase 2 completion presentation", () => {
     assert.match(promotionErrorMessage("<script>alert(1)</script>"), /could not be completed/);
     assert.match(promotionErrorMessage(null, 403), /cannot change findings/);
     assert.ok(canPromote("analyst") && canPromote("admin") && !canPromote("viewer") && !canPromote(undefined));
+  });
+});
+
+describe("promotion for a further asset (D-05)", () => {
+  it("offers only the assets that have no link yet", async () => {
+    const { unlinkedAssetOptions } = await import("./sbomVulnerabilities.ts");
+    const options = [{ value: "a1", label: "A" }, { value: "a2", label: "B" }, { value: "a3", label: "C" }];
+    assert.deepEqual(unlinkedAssetOptions(options, []).map((o) => o.value), ["a1", "a2", "a3"]);
+    assert.deepEqual(unlinkedAssetOptions(options, [{ asset_id: "a2" }]).map((o) => o.value), ["a1", "a3"]);
+    assert.deepEqual(unlinkedAssetOptions(options, [{ asset_id: "a1" }, { asset_id: "a2" }, { asset_id: "a3" }]), []);
   });
 });

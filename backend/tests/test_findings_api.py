@@ -6,8 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models.audit_event import AuditEvent
-from app.models.enums import FindingStatus, ScanModule, ScanStatus, Severity
-from app.models.scan_job import ScanJob
+from app.models.enums import ScanModule, Severity
 from app.services import finding_service
 from tests.test_finding_ingestion import finding, make_job, result
 

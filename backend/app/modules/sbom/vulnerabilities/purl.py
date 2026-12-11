@@ -16,8 +16,13 @@ ecosystem itself defines; nothing is guessed:
   golang  full module path "namespace/name", case kept
   cargo, gem, nuget, composer   name as stated ("namespace/name" for composer), case kept; these four
           gained version comparators in the Phase 2 completion (workstream G), so their range matches
-          can be CONFIRMED. Names are NOT case-folded (catalogue rows store the same form), which can
-          miss a match whose casing differs (a false negative, never a false positive).
+          can be CONFIRMED. The identity keeps the name as stated (displayed and stored unchanged).
+
+Comparison (P1-6 B): `comparison_key` is what an SBOM name and a catalogue name are compared on. It adds
+only the case rules the ecosystems define: NuGet package IDs are case-insensitive and Composer/Packagist
+names are lower-case by definition (purl-spec: both case-insensitive), so those two are lower-cased for
+the comparison only. npm (new names lower-case, legacy mixed-case names are distinct), RubyGems, Maven,
+Go, crates.io and the distributions are compared exactly; PyPI uses its PEP 503 name.
 
 Other known types map to their OSV ecosystem for explicit-version-list
 lookups only (never CONFIRMED).
@@ -181,6 +186,19 @@ def normalise_name(ecosystem: str, name: str) -> str:
     return name
 
 
+# Ecosystems whose package names are case-insensitive by their own definition (P1-6 B).
+CASE_INSENSITIVE_ECOSYSTEMS = frozenset({"NuGet", "Packagist"})
+
+
+def comparison_key(ecosystem: str | None, name: str | None) -> str | None:
+    """The form two names of one ecosystem are compared in: normalise_name plus the ecosystem's case rule.
+    Used on BOTH sides (SBOM component and catalogue record); never stored or displayed."""
+    if name is None:
+        return None
+    normalised = normalise_name(ecosystem or "", name)
+    return normalised.lower() if ecosystem in CASE_INSENSITIVE_ECOSYSTEMS else normalised
+
+
 def package_identity(purl: PackageURL) -> PackageIdentity:
     t = purl.type
     if t == "npm":
@@ -254,6 +272,26 @@ def _source_name(purl: PackageURL) -> str | None:
     else:                                        # deb "openssl" or "openssl@3.0.11-1"; apk origin "openssl"
         name = upstream.split("@", 1)[0]
     return name if name and _PACKAGE_NAME.match(name) else None
+
+
+def deb_source(purl: PackageURL) -> tuple[str | None, str | None, bool]:
+    """A deb purl's source package as Syft states it: (source name, stated source version, malformed).
+
+    Syft copies the dpkg `Source:` field into the `upstream` qualifier: `upstream=util-linux` when the source version
+    equals the binary version (dpkg omits it then), `upstream=util-linux@2.38.1-5+deb12u3` when it differs (epochs,
+    binNMUs). No qualifier means the source package has the binary's name and version. Nothing is guessed: a name that
+    is not a valid package name, or an "@" without a version, is reported as malformed. The stated version is returned
+    as written; the caller validates it with the dpkg comparator.
+    """
+    upstream = (purl.qualifier("upstream") or "").strip()
+    if not upstream:
+        return None, None, False
+    name, at, version = upstream.partition("@")
+    valid_name = name if name and _PACKAGE_NAME.match(name) else None
+    if at:
+        version = version.strip()
+        return valid_name, version or None, valid_name is None or not version
+    return valid_name, None, valid_name is None
 
 
 def distribution_identity(purl: PackageURL) -> PackageIdentity:

@@ -22,6 +22,7 @@ slow render never blocks the event loop.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 import uuid
 from datetime import UTC, datetime
@@ -73,6 +74,19 @@ def preview_report(
     return _context_or_http(report_context.preview, db, project_id, payload)
 
 
+def _begin_snapshot(db: Session) -> None:
+    """Start the next transaction as REPEATABLE READ, READ ONLY. Only when the session draws connections from
+    the engine pool (the API); a session bound to an existing Connection (the test harness's outer
+    transaction) cannot change isolation mid-transaction and keeps its own."""
+    from sqlalchemy.engine import Engine
+    if isinstance(db.get_bind(), Engine):
+        db.connection(execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True})
+
+
+# P1-2: process-wide cap on concurrent PDF renders (see Settings.report_render_concurrency).
+_RENDER_SLOTS = threading.BoundedSemaphore(get_settings().report_render_concurrency)
+
+
 @project_reports_router.post(
     "/{project_id}/reports/pdf",
     response_class=Response,
@@ -88,9 +102,21 @@ def generate_pdf_report(
     rate_limit.enforce(rate_limit.REPORT_PDF, str(current_user.id))
     now = datetime.now(UTC)
     report_id = report_context.new_report_id(now)
+    # P1-2 (2026-12-11): 1) collect everything in ONE consistent snapshot (REPEATABLE READ, read-only), so
+    # counts, tables and appendices agree even if records change meanwhile; 2) end that transaction and hand the
+    # connection back to the pool BEFORE rendering (CPU-bound, up to minutes); 3) reopen a short transaction to
+    # store the report and its audit event. The RLS context is re-applied to every new transaction.
+    db.commit()
+    _begin_snapshot(db)
     ctx = _context_or_http(report_context.build_context, db, project_id, payload,
                            generated_by=current_user, now=now, report_id=report_id)
+    db.commit()
+    db.close()   # connection back to the pool; current_user stays usable (loaded, expire_on_commit=False)
     started = time.monotonic()
+    if not _RENDER_SLOTS.acquire(timeout=get_settings().report_render_queue_seconds):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "The report renderer is busy; please retry shortly",
+                            headers={"Retry-After": "30"})
     try:
         pdf = renderer.render_pdf(renderer.render_html(ctx))
     except renderer.RendererUnavailable:
@@ -99,6 +125,8 @@ def generate_pdf_report(
         log.exception("report %s rendering failed", report_id)
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR,
                             f"Report generation failed (reference {report_id})") from None
+    finally:
+        _RENDER_SLOTS.release()
     seconds = round(time.monotonic() - started, 2)
 
     audit_service.record(

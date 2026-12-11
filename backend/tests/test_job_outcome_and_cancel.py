@@ -10,15 +10,14 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.models.enums import ScanStatus
-from app.models.scan_job import ScanJob
 from app.scanners.registry import AdapterRegistry
 from app.services import scan_job_service
 from tests.test_worker import (  # noqa: F401  (fixtures)
-    _alive, approved_asset, events, make_mock_profile, make_worker, mock_job, mock_profile, queue_job,
+    SESSION_LOCK, _alive, approved_asset, events, make_mock_profile, make_worker, mock_job, mock_profile, queue_job,
 )
 from tests.test_worker_operational import SLEEPER, SleeperAdapter, live_worker
 
@@ -165,7 +164,23 @@ def test_cancel_while_running_stops_the_process_tree(db, mock_job, admin, tmp_pa
     def checker(job_id):
         return asked.is_set()
 
-    w = make_worker(db, registry=reg, heartbeat_seconds=0.2, lease_seconds=120, cancel_checker=checker)
+    # D-12 (2026-12-07): the harness renewer shares the test Session with the worker's main thread, which uses it
+    # without SESSION_LOCK (e.g. _record_result while the keeper is still alive). Two threads in one Session raised
+    # IllegalStateChangeError about 1 run in 4 (known-limitations R1); the mechanism is reproduced deterministically
+    # in test_d12_* below. Same pattern as tests/test_worker.py (lease renewal during a slow adapter): the renewer
+    # touches the Session only while the main thread is provably idle inside adapter.run() (the scanner's process is
+    # up and no cancel has been requested yet); otherwise it answers without the Session. The keeper renews and then
+    # checks for cancellation in ONE thread, so the main thread cannot leave adapter.run() during a renewal.
+    def renewer(job_id):
+        def renew() -> bool:
+            if not pidfile.exists() or asked.is_set():
+                return True
+            with SESSION_LOCK:
+                return scan_job_service.renew_lease(db, job_id, "worker-test", lease_seconds=120)
+        return renew
+
+    w = make_worker(db, registry=reg, heartbeat_seconds=0.2, lease_seconds=120, cancel_checker=checker,
+                    lease_renewer=renewer)
 
     def request_when_running():
         deadline = time.monotonic() + 20
@@ -193,6 +208,43 @@ def test_cancel_while_running_stops_the_process_tree(db, mock_job, admin, tmp_pa
     finally:
         if _alive(grandchild):
             os.kill(grandchild, 9)
+
+
+def test_d12_a_second_thread_in_the_shared_session_during_commit_fails_deterministically(db, mock_job):
+    """D-12 root cause, reproduced deterministically: the old harness renewer used the test Session from the keeper
+    thread while the worker's main thread was inside a Session operation (commit). SQLAlchemy refuses the overlapping
+    state change; this is the IllegalStateChangeError seen in the flaky runs. Not an application path: the
+    production renewer and cancel checker open their own sessions."""
+    from sqlalchemy import event
+    from sqlalchemy.exc import IllegalStateChangeError, InvalidRequestError
+    errors: list[BaseException] = []
+
+    def keeper_renews_now(session):
+        def go():
+            try:
+                with SESSION_LOCK:                                  # the old renewer's lock; the main thread holds none
+                    scan_job_service.renew_lease(db, mock_job.id, "worker-test", lease_seconds=60)
+            except BaseException as exc:  # noqa: BLE001 - recorded for the assertion
+                errors.append(exc)
+        t = threading.Thread(target=go)
+        t.start()
+        t.join(10)
+
+    event.listen(db, "before_commit", keeper_renews_now, once=True)
+    db.commit()                                                     # main thread, as in _record_result
+    assert errors, "the overlapping use of one Session was not detected"
+    assert isinstance(errors[0], (IllegalStateChangeError, InvalidRequestError)), repr(errors[0])
+
+
+def test_d12_the_production_renewer_never_shares_the_worker_session():
+    """The production defaults open a session per renewal and per cancel check (no shared Session)."""
+    import inspect
+    from app.workers import scan_worker
+    src = inspect.getsource(scan_worker)
+    for name in ("_default_lease_renewer", "_default_cancel_checker"):
+        body = inspect.getsource(getattr(scan_worker.ScanWorker, name))
+        assert "rls.worker_session(SessionLocal)" in body, name             # a new session per call
+    assert "with keeper:" in src
 
 
 def test_shutdown_interrupt_is_not_reported_as_user_cancel(db, mock_job, started_workers, tmp_path):

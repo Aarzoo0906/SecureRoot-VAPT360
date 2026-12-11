@@ -1,0 +1,25 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2023-11-02T08:30:00+01:00",
+    "tools": {
+      "components": [{"type": "application", "name": "example-scanner", "version": "0.9"}],
+      "services": [{"provider": {"name": "Example SaaS"}, "name": "example-sbom-service", "version": "2023.10"}]
+    },
+    "manufacture": {"name": "Example Devices Ltd"}
+  },
+  "components": [
+    {
+      "type": "firmware",
+      "bom-ref": "fw",
+      "name": "device-firmware",
+      "version": "7.1.2",
+      "hashes": [{"alg": "SHA-512", "content": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"}],
+      "licenses": [{"expression": "LicenseRef-Example-Proprietary OR GPL-2.0-only"}]
+    },
+    {"type": "operating-system", "bom-ref": "os", "name": "example-linux", "version": "6.1"}
+  ],
+  "dependencies": [{"ref": "fw", "dependsOn": ["os"]}]
+}

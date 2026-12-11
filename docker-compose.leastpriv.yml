@@ -1,0 +1,16 @@
+# P0-1 (2026-12-11) override: the worker logs in as the least-privilege role vapt360_worker_login instead of
+# POSTGRES_USER (the cluster superuser). Prepared, NOT applied. Apply only after:
+#   1. infra/database/p0_runtime_logins.sql has been run on the database (owner approval required), and
+#   2. VAPT360_WORKER_DB_PASSWORD is provided to compose from a secret store or a git-ignored env file.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.leastpriv.yml up -d --no-deps worker
+#
+# Rollback: docker compose -f docker-compose.yml up -d --no-deps worker   (back to the previous login)
+services:
+  worker:
+    environment:
+      DATABASE_URL: postgresql+psycopg://vapt360_worker_login:${VAPT360_WORKER_DB_PASSWORD:?Set VAPT360_WORKER_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DB_SESSION_ROLE: vapt360_worker
+      DB_EXPECTED_DATABASE: ${POSTGRES_DB}
+      # Refuse to claim jobs if the login could bypass row-level security (app/db/runtime_security.py).
+      DB_RUNTIME_SECURITY: enforce

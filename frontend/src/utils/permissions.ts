@@ -58,6 +58,22 @@ export function can(role: string | null | undefined, capability: Capability): bo
   return false; // viewer, super_admin (no tenant data), signed out, unknown
 }
 
+/** The caller's effective access on one project, as `GET /projects/{id}` reports it (`my_access`). */
+export interface ProjectAccessInfo {
+  my_access?: "read" | "write" | null;
+}
+
+/** Does the selected project grant write access? The backend computes it with the rule every write route enforces
+ *  (an organisation admin: write; otherwise the lower of the global role and the project membership role).
+ *  Missing or unknown: no — the button is hidden and the API would refuse the write anyway. */
+export const projectWritable = (project: ProjectAccessInfo | null | undefined): boolean => project?.my_access === "write";
+
+/** A project-scoped change: the global role must allow the capability AND the project must grant write access. */
+export function canInProject(role: string | null | undefined, capability: Capability,
+                             project: ProjectAccessInfo | null | undefined): boolean {
+  return can(role, capability) && projectWritable(project);
+}
+
 /** A tenant role that can read project data but change nothing (today: the Viewer). */
 export const isReadOnlyRole = (role: string | null | undefined): boolean =>
   role === "viewer";

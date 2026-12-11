@@ -1,0 +1,158 @@
+# SecureRoot VAPT360 reverse proxy (Caddy 2). Used by deploy/docker-compose.production.yml.
+#
+# Routing: /api/* -> api:8000, everything else -> frontend:8080. PostgreSQL and the worker are never reachable
+# from here (they are not on the proxy's networks). The API's own /docs, /openapi.json, /health and /health/db
+# live outside /api and are therefore NOT published.
+#
+# Ports. Nothing is hard-coded: the listen ports come from VAPT360_HTTP_PORT / VAPT360_HTTPS_PORT, and the
+# container publishes the same port numbers on the host. On the current host 80/443 already belong to an unrelated
+# (DPDPA) Caddy, so choose free ports (e.g. 8080/8443) there; see docs/production-deployment.md.
+#
+# TLS mode (VAPT360_TLS_MODE), one of:
+#   files    - certificate and key from Docker secrets (/run/secrets/tls_cert, /run/secrets/tls_key). Use this when
+#              the public ports are not 80/443: ACME HTTP-01 needs port 80 and TLS-ALPN-01 needs port 443.
+#   acme     - automatic certificates (Let's Encrypt/ZeroSSL) for VAPT360_DOMAIN; requires the domain to resolve
+#              here and public ports 80 and 443 to reach this proxy. VAPT360_ACME_EMAIL is the account contact.
+#   internal - Caddy's local CA (testing/rehearsal only; browsers will not trust it).
+# {$VAR} placeholders are substituted before the file is parsed, so the import below selects one snippet.
+
+{
+	admin off
+	http_port {$VAPT360_HTTP_PORT}
+	https_port {$VAPT360_HTTPS_PORT}
+	email {$VAPT360_ACME_EMAIL:admin@invalid.example}
+
+	servers {
+		# Upload of the largest allowed body (mobile APK, 100 MiB by default) on a slow link, and PDF downloads.
+		timeouts {
+			read_header 15s
+			read_body 10m
+			write 10m
+			idle 2m
+		}
+		# Do not advertise HTTP/3 on UDP unless that port is published as well.
+		protocols h1 h2
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
+
+(tls_files) {
+	tls /run/secrets/tls_cert /run/secrets/tls_key {
+		protocols tls1.2 tls1.3
+	}
+}
+
+(tls_acme) {
+	tls {$VAPT360_ACME_EMAIL:admin@invalid.example} {
+		protocols tls1.2 tls1.3
+	}
+}
+
+(tls_internal) {
+	tls internal {
+		protocols tls1.2 tls1.3
+	}
+}
+
+(security_headers) {
+	header {
+		# Applied after the upstream answered, so upstream values can be kept (?) or removed (-).
+		defer
+		# HTTPS only from now on for this host (no preload; add it only once every subdomain is HTTPS-only).
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		# Defaults for every response; `?` keeps a value the upstream already set (the SPA's nginx sends its own
+		# CSP). API (JSON/PDF) responses get a deny-all CSP.
+		?Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+		?X-Content-Type-Options "nosniff"
+		?Referrer-Policy "strict-origin-when-cross-origin"
+		?X-Frame-Options "DENY"
+		?Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+		-Server
+		-X-Powered-By
+	}
+}
+
+(api_upstream) {
+	# Caddy sets X-Forwarded-For/-Proto/-Host itself and ignores client-supplied values (no trusted_proxies),
+	# so the API (uvicorn --proxy-headers, FORWARDED_ALLOW_IPS = this proxy's fixed address) sees the real client
+	# address for its per-IP rate limits and knows the request was HTTPS.
+	health_uri /health
+	health_interval 30s
+	health_timeout 5s
+	transport http {
+		dial_timeout 5s
+		# PDF generation: a 115-page report took 42 s, and a request may first wait up to
+		# REPORT_RENDER_QUEUE_SECONDS (10 s default, max 300 s) for a render slot. 180 s covers the default
+		# queue plus several large renders; raise it if REPORT_RENDER_QUEUE_SECONDS is raised.
+		response_header_timeout {$VAPT360_PROXY_API_RESPONSE_TIMEOUT:180s}
+		read_timeout 10m
+		write_timeout 10m
+	}
+}
+
+# The public site. The port is part of the address so certificates, redirects and Host matching use the real
+# public port when it is not 443. HTTP on VAPT360_HTTP_PORT is redirected to HTTPS automatically by Caddy.
+{$VAPT360_DOMAIN}:{$VAPT360_HTTPS_PORT} {
+	import tls_{$VAPT360_TLS_MODE}
+	import security_headers
+	encode zstd gzip
+	# Access log (JSON on stdout -> docker logs). Caddy redacts Authorization and Cookie request headers by default.
+	log {
+		output stdout
+		format json
+	}
+
+	# --- API ----------------------------------------------------------------------------------------------
+	# Request body limits follow the application's caps (backend/app/core/config.py) plus multipart/framing
+	# headroom. The application enforces the exact limits itself and answers 413; these are the outer bound.
+	#   MOBILE_UPLOAD_MAX_BYTES  100 MiB default (max 250 MiB) - raw body, POST /api/v1/assets/{id}/mobile-artifacts
+	#   SBOM_UPLOAD_MAX_BYTES     20 MiB default (max  50 MiB) - SBOM and container SBOM uploads
+	#   IMPORT_MAX_BYTES          10 MiB (max 10 MiB)          - Greenbone XML import
+	#   VEX documents              5 MiB (fixed in code)
+	# Raise VAPT360_PROXY_MAX_MOBILE_BODY / VAPT360_PROXY_MAX_API_BODY together with the settings above.
+	@mobile_upload path_regexp mobile ^/api/v1/assets/[^/]+/mobile-artifacts$
+	handle @mobile_upload {
+		request_body {
+			max_size {$VAPT360_PROXY_MAX_MOBILE_BODY:105MB}
+		}
+		reverse_proxy api:8000 {
+			import api_upstream
+		}
+	}
+
+	handle /api/* {
+		request_body {
+			max_size {$VAPT360_PROXY_MAX_API_BODY:52MB}
+		}
+		reverse_proxy api:8000 {
+			import api_upstream
+		}
+	}
+
+	# --- Single-page application --------------------------------------------------------------------------
+	handle {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy frontend:8080 {
+			health_uri /healthz
+			health_interval 30s
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 30s
+			}
+		}
+	}
+}
+
+# Container healthcheck endpoint: plain HTTP, bound to loopback inside the container, never published.
+http://:9180 {
+	bind 127.0.0.1
+	log_skip
+	respond /healthz "ok" 200
+	respond 404
+}

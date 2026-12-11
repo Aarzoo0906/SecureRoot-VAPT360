@@ -1,0 +1,3 @@
+# The root .gitignore ignores .env.* (secrets). The production TEMPLATE holds no secrets and must be tracked;
+# the real deploy/.env.production stays ignored.
+!.env.production.example

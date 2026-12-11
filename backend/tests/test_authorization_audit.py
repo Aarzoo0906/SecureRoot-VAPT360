@@ -17,7 +17,7 @@ from app.schemas.scope import ScopeEntryCreate
 from app.services import authorization_service, scope_service
 from app.services.exceptions import ConflictError, ValidationFailed
 from tests.conftest import authorization_body
-from tests.db_guard import UnsafeTestDatabase, assert_safe_test_database, describe_url
+from tests.db_guard import TestTargetPolicy, UnsafeTestDatabase, assert_safe_test_database, describe_url
 from tests.conftest import default_org_id
 
 AUTHS = "/api/v1/authorizations"
@@ -306,15 +306,27 @@ def test_approve_and_update_do_not_deadlock(test_engine, committed_fixture):
 ])
 def test_guard_refuses_unsafe_urls(test_url, dev_url):
     with pytest.raises(UnsafeTestDatabase) as exc:
-        assert_safe_test_database(test_url, dev_url)
+        assert_safe_test_database(test_url, dev_url, _POLICY)
     assert "u:p@" not in str(exc.value)          # never echo credentials
 
 
-def test_guard_accepts_a_separate_test_database():
-    ok = "postgresql+psycopg://u:p@localhost:5433/vapt360_test"
-    assert assert_safe_test_database(ok, "postgresql+psycopg://u:p@localhost:5433/vapt360") == ok
-    assert assert_safe_test_database("postgresql+psycopg://u:p@db:5432/test_vapt", None).endswith("test_vapt")
-    assert describe_url(ok) == "localhost:5433/vapt360_test"
+_POLICY = TestTargetPolicy("127.0.0.1", 5434, "vapt360_test", "7000000000000000001", "o",
+                           "Disposable: VAPT360 unit-test policy")
+
+
+def test_guard_refuses_a_test_named_database_on_the_development_server():
+    """P1-8: 'vapt360_test' next to the development database was accepted before 2026-12-11."""
+    with pytest.raises(UnsafeTestDatabase):
+        assert_safe_test_database("postgresql+psycopg://u:p@localhost:5433/vapt360_test",
+                                  "postgresql+psycopg://u:p@localhost:5433/vapt360", _POLICY)
+
+
+def test_guard_accepts_only_the_approved_separate_test_database():
+    ok = "postgresql+psycopg://u:p@localhost:5434/vapt360_test"
+    assert assert_safe_test_database(ok, "postgresql+psycopg://u:p@localhost:5433/vapt360", _POLICY) == ok
+    with pytest.raises(UnsafeTestDatabase):   # a non-loopback server is never a test target
+        assert_safe_test_database("postgresql+psycopg://u:p@db:5432/test_vapt", None, _POLICY)
+    assert describe_url(ok) == "localhost:5434/vapt360_test"
 
 
 def test_suite_is_running_against_a_test_database(test_engine):

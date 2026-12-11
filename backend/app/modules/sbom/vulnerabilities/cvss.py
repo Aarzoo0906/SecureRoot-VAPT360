@@ -187,3 +187,70 @@ def severity_band(score: float | None) -> str:
     if score >= 4.0:
         return "medium"
     return "low"
+
+
+# ---------------------------------------------------------------- resolved severity (P1-6 A)
+#
+# One rule for every consumer (vulnerability list SQL in sbom_vulnerabilities.prioritisation, finding promotion,
+# UI band, PDF): the highest SOURCE-supplied CVSS base score of any version (v2, v3.x or v4.0, as NVD supplies
+# baseScore for every version); else the highest score CALCULATED from a stored v2/v3.x vector; else NO score.
+# A CVSS v4.0 vector without a source score is never scored here (no vetted v4 calculator is installed; the v4
+# MacroVector tables are not hand-rolled), so it resolves to "unscored" with an explicit reason, never to a
+# substitute band such as medium.
+
+UNDETERMINED_V4_VECTOR_ONLY = "cvss_v4_vector_without_score"
+UNDETERMINED_VECTOR_NOT_CALCULABLE = "cvss_vector_not_calculable"
+UNDETERMINED_NO_CVSS = "no_cvss_data"
+_VERSION_RANK = {"4.0": 4, "3.1": 3, "3.0": 2, "2.0": 1}
+
+
+@dataclass(frozen=True)
+class ResolvedSeverity:
+    score: float | None
+    origin: str | None                  # "source" | "calculated" | None
+    band: str                           # critical | high | medium | low | unscored
+    version: str | None = None          # CVSS version of the row the score comes from
+    vector: str | None = None           # that row's vector, as stored (never rewritten)
+    undetermined_reason: str | None = None   # set exactly when score is None
+
+    @property
+    def undetermined(self) -> bool:
+        return self.score is None
+
+
+def _num(value: object) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)          # Decimal / int / float as the store returns them
+    except (TypeError, ValueError):
+        return None
+    return number if 0.0 <= number <= 10.0 else None
+
+
+def resolve_severity(rows: list[dict] | tuple[dict, ...]) -> ResolvedSeverity:
+    """The resolved severity of a vulnerability from its stored severity rows (dicts with kind, cvss_version,
+    vector, base_score, calculated_base_score - as repository.records_detail returns them). Qualitative rows
+    (GHSA database_specific, Ubuntu priority) are not used for the band, exactly as in the list SQL."""
+    cvss_rows = [r for r in rows if isinstance(r, dict) and r.get("kind") == "cvss"]
+
+    def best(field: str) -> tuple[float, dict] | None:
+        scored = [(_num(r.get(field)), r) for r in cvss_rows]
+        scored = [(s, r) for s, r in scored if s is not None]
+        if not scored:
+            return None
+        # highest score; on a tie the newest CVSS version, then the vector text (deterministic)
+        return max(scored, key=lambda p: (p[0], _VERSION_RANK.get(str(p[1].get("cvss_version")), 0), str(p[1].get("vector") or "")))
+
+    for field, origin in (("base_score", "source"), ("calculated_base_score", "calculated")):
+        hit = best(field)
+        if hit is not None:
+            score, row = hit
+            return ResolvedSeverity(score, origin, severity_band(score), row.get("cvss_version"), row.get("vector") or None)
+    if any(r.get("cvss_version") == "4.0" and r.get("vector") for r in cvss_rows):
+        reason = UNDETERMINED_V4_VECTOR_ONLY
+    elif any(r.get("vector") for r in cvss_rows):
+        reason = UNDETERMINED_VECTOR_NOT_CALCULABLE
+    else:
+        reason = UNDETERMINED_NO_CVSS
+    return ResolvedSeverity(None, None, "unscored", undetermined_reason=reason)

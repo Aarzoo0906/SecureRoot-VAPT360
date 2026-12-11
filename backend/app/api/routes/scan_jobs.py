@@ -15,7 +15,6 @@ from app.models.user import User
 from app.schemas.scan_job import ComparisonCategory, ScanComparison, ScanJobCancel, ScanJobCreate, ScanJobResponse
 from app.services import scan_history_service, scan_job_service
 from app.services.exceptions import (
-    ConflictError,
     NotFoundError,
     PermissionDenied,
     QueueUnavailable,

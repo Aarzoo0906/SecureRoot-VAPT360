@@ -24,7 +24,6 @@ from sqlalchemy.orm import Session
 from app.core.config import BACKEND_DIR, get_settings
 from app.models import Base
 from app.models.asset import Asset
-from app.models.client import Client
 from app.models.enums import AssetType, Confidence, FindingStatus, ScanModule, ScanStatus, Severity
 from app.models.finding import Finding
 from app.models.finding_occurrence import FindingOccurrence
@@ -34,6 +33,7 @@ from app.models.scan_job import ScanJob
 from app.scanners.identity import FINGERPRINT_VERSION, compute_finding_fingerprint
 from tests.db_guard import (
     DISPOSABLE_MIGRATION_DB_PREFIX,
+    TestTargetPolicy,
     UnsafeTestDatabase,
     assert_disposable_migration_database,
 )
@@ -386,26 +386,41 @@ def test_models_and_migrated_schema_agree(db):
 # --------------------------------------------------------------------------
 # Migration round trip (opt-in, disposable database only)
 # --------------------------------------------------------------------------
+_GUARD_POLICY = TestTargetPolicy("127.0.0.1", 5434, "vapt360_test", "7000000000000000001", "test_owner",
+                                 "Disposable: VAPT360 unit-test policy")
+
+
 @pytest.mark.parametrize("name", [
     "vapt360", "vapt360_test", "", DISPOSABLE_MIGRATION_DB_PREFIX, "postgres", "vapt360_test_migration_x; drop",
 ])
 def test_disposable_migration_database_guard_refuses(name):
     dev = "postgresql+psycopg://u@127.0.0.1:5433/vapt360"
-    test = "postgresql+psycopg://u@127.0.0.1:5433/vapt360_test"
+    test = "postgresql+psycopg://u@127.0.0.1:5434/vapt360_test"
     with pytest.raises(UnsafeTestDatabase):
-        assert_disposable_migration_database(name, test, dev)
+        assert_disposable_migration_database(name, test, dev, _GUARD_POLICY)
 
 
 def test_disposable_migration_database_guard_accepts_prefixed_name():
     dev = "postgresql+psycopg://u@127.0.0.1:5433/vapt360"
-    test = "postgresql+psycopg://u@127.0.0.1:5433/vapt360_test"
+    test = "postgresql+psycopg://u@127.0.0.1:5434/vapt360_test"
     name = f"{DISPOSABLE_MIGRATION_DB_PREFIX}abc123"
-    assert assert_disposable_migration_database(name, test, dev) == name
+    assert assert_disposable_migration_database(name, test, dev, _GUARD_POLICY) == name
 
 
-@pytest.mark.skipif(os.environ.get(ROUNDTRIP_ENV) != "1",
-                    reason=f"opt-in: set {ROUNDTRIP_ENV}=1 to run the destructive migration round trip "
-                           "(it uses its own disposable database)")
+def test_disposable_migration_database_guard_refuses_the_dev_server():
+    """P1-8: a disposable database is never created on the development cluster."""
+    dev = "postgresql+psycopg://u@127.0.0.1:5433/vapt360"
+    test = "postgresql+psycopg://u@127.0.0.1:5433/vapt360_test"
+    with pytest.raises(UnsafeTestDatabase):
+        assert_disposable_migration_database(f"{DISPOSABLE_MIGRATION_DB_PREFIX}abc123", test, dev, _GUARD_POLICY)
+
+
+@pytest.mark.skipif(os.environ.get(ROUNDTRIP_ENV) != "1"
+                    or os.environ.get("VAPT360_ALLOW_CLUSTER_WORKER_BYPASSRLS_DOWNGRADE") != "1",
+                    reason=f"opt-in: set {ROUNDTRIP_ENV}=1 to run the destructive migration round trip (it uses its own "
+                           "disposable database). Its downgrade passes f9b2d6e4a8c3, which changes the cluster-wide "
+                           "worker role (D-24): also set VAPT360_ALLOW_CLUSTER_WORKER_BYPASSRLS_DOWNGRADE=1, and only "
+                           "on a dedicated disposable cluster, never one that hosts vapt360 or vapt360_test")
 def test_migration_upgrade_and_downgrade_preserve_rows():
     settings = get_settings()
     test_url = make_url(str(settings.test_database_url or ""))
@@ -415,6 +430,10 @@ def test_migration_upgrade_and_downgrade_preserve_rows():
     url = test_url.set(database=db_name)
     admin = create_engine(test_url.set(database="postgres"), isolation_level="AUTOCOMMIT")
     with admin.connect() as conn:
+        # P1-8: the approved cluster only (system identifier), before CREATE DATABASE.
+        sysid = conn.execute(text("SELECT system_identifier::text FROM pg_control_system()")).scalar_one()
+        if sysid != TestTargetPolicy.from_environment().system_identifier:
+            pytest.exit("migration round trip refused: not the approved test cluster", returncode=4)
         conn.execute(text(f'CREATE DATABASE "{db_name}"'))
     url_str = url.render_as_string(hide_password=False)
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))

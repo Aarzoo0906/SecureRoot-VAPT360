@@ -12,7 +12,7 @@
  */
 import { writeFileSync } from "node:fs";
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { API, fakeAccessToken, health, mockApi, type MockApi } from "./fixtures";
+import { API, fakeAccessToken, health, mockApi, type MockApi, expandSidebarGroups } from "./fixtures";
 
 type Handlers = Parameters<typeof mockApi>[1];
 
@@ -84,7 +84,7 @@ function shell(role: "admin" | "viewer", sbomEnabled: boolean): Handlers {
     "GET /api/v1/workers/status": () => ({ json: { status: "healthy", workers: [] } }),
     "GET /api/v1/clients": () => ({ json: [client] }),
     [`GET /api/v1/clients/${CLIENT_ID}/projects`]: () => ({ json: [project] }),
-    [`GET /api/v1/projects/${PROJECT_ID}`]: () => ({ json: project }),
+    [`GET /api/v1/projects/${PROJECT_ID}`]: () => ({ json: { ...project, my_access: role === "viewer" ? "read" : "write" } }),
     [`GET /api/v1/projects/${PROJECT_ID}/assets`]: () => ({ json: [asset] }),
     ...(sbomEnabled ? {
       "GET /api/v1/modules": () => ({ json: { modules: [{ key: "sbom", name: "SBOM Management", description: "Software Bill of Materials management and ingestion", version: "0.1.0" }] } }),
@@ -123,6 +123,7 @@ test("SBOM disabled: no navigation, a bookmarked page says not enabled, and no S
   await expect(p.getByText("This module is not enabled")).toBeVisible();
   const nav = p.getByRole("navigation").first();
   await expect(nav.getByText("SBOM Overview")).toHaveCount(0);
+  await expandSidebarGroups(p);
   await expect(nav.getByText("Projects")).toBeVisible();
   await go(p, "#/projects");
   await expect(p.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
@@ -134,6 +135,7 @@ test("SBOM disabled: no navigation, a bookmarked page says not enabled, and no S
 
 test("SBOM enabled: navigation appears and an empty project shows the empty state", async ({ page: p }) => {
   const api = await signIn(p, "admin", { ...shell("admin", true), ...sbomApi([]) }, "#/sbom-overview");
+  await expandSidebarGroups(p);
   const nav = p.getByRole("navigation").first();
   for (const label of ["SBOM Overview", "SBOM Documents", "SBOM Components", "SBOM Dependencies"]) await expect(nav.getByText(label)).toBeVisible();
   await expect(p.getByText("No SBOM documents yet")).toBeVisible();

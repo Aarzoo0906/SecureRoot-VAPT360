@@ -4,7 +4,6 @@ import pathlib
 import sys
 import threading
 import time
-import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -268,10 +267,26 @@ def test_unimplemented_adapter_fails_without_execution(db, project_a, approved_a
 
 
 def test_unregistered_adapter(db, mock_job):
-    empty = make_worker(db, "worker-empty", registry=AdapterRegistry())
-    job = empty.run_once(db)
+    # C-01 (2026-12-10): the worker knows the job's module (another WEB adapter) but not its scanner -> failed as before.
+    from app.models.enums import AssetType
+    from app.scanners.base import AdapterCapabilities, PlannedAdapter
+    from app.scanners.schemas import ExecutionMode
+    reg = AdapterRegistry()
+    reg.register(PlannedAdapter(AdapterCapabilities(
+        scanner_id="other-web", display_name="Other web", module=ScanModule.WEB, asset_types=frozenset({AssetType.DOMAIN}),
+        execution_mode=ExecutionMode.SUBPROCESS)))
+    other = make_worker(db, "worker-other-web", registry=reg)
+    job = other.run_once(db)
     assert job.status is ScanStatus.FAILED and "not registered" in job.error_message
     assert events(db, job.id, "execution.started") == []
+
+
+def test_c01_a_worker_without_the_jobs_module_never_claims_it(db, mock_job):
+    empty = make_worker(db, "worker-empty", registry=AdapterRegistry())
+    assert empty.claim_modules == frozenset()
+    assert empty.run_once(db) is None
+    db.refresh(mock_job)
+    assert mock_job.status is ScanStatus.QUEUED and mock_job.worker_id is None
 
 
 def test_profile_disabled_after_queueing(db, mock_job, mock_profile, worker):

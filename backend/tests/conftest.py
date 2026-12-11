@@ -23,7 +23,7 @@ from app.db.session import get_db
 from app.main import app
 from app.models.enums import UserRole
 from app.services import auth_service
-from tests.db_guard import UnsafeTestDatabase, assert_safe_test_database
+from tests.db_guard import UnsafeTestDatabase, assert_safe_test_database, verify_test_database_identity
 
 STRONG_PASSWORD = "Correct-Horse-Battery-9"
 
@@ -39,6 +39,31 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     # live API's RLS role) must not leak in; tests/test_rls.py and the worker
     # RLS tests switch roles explicitly.
     settings.db_session_role = None
+    _maybe_use_low_memory_test_hasher()
+
+
+def _maybe_use_low_memory_test_hasher() -> None:
+    """RW-08 (opt-in, test sessions only): VAPT360_TEST_ARGON2_LOW_MEMORY=1 replaces the Argon2id hasher of THIS
+    process with low-memory parameters, because the production policy (64 MiB per hash, parallelism 4) fails with
+    `HashingError: Memory allocation error` on hosts with < 1 GB free RAM. Hashes stay Argon2id and verification is
+    unchanged (the parameters are stored in each hash). Default: off; production code and settings are untouched."""
+    import os
+
+    if os.environ.get("VAPT360_TEST_ARGON2_LOW_MEMORY") != "1":
+        return
+    from argon2 import PasswordHasher
+
+    from app.core import security
+
+    security._hasher = PasswordHasher(time_cost=1, memory_cost=8 * 1024, parallelism=1)
+
+
+def pytest_report_header(config):
+    """Evidence line: the password-hashing parameters THIS test process actually uses (RW-08)."""
+    _maybe_use_low_memory_test_hasher()          # idempotent; independent of hook order
+    from app.core import security
+    h = security._hasher
+    return f"vapt360 test password hasher: argon2id t={h.time_cost} m={h.memory_cost} p={h.parallelism}"
 
 
 @pytest.fixture(scope="session")
@@ -46,10 +71,18 @@ def test_engine() -> Generator[Engine, None, None]:
     settings = get_settings()
     # Re-checked here as well: fixtures must never run against anything else.
     url = assert_safe_test_database(settings.test_database_url, settings.database_url)
+    engine = create_engine(url, pool_pre_ping=True)
+    # P1-8: prove the LIVE identity (cluster system identifier, database, owner, disposable marker) before the
+    # first migration or write. A matching URL alone is not enough.
+    try:
+        with engine.connect() as conn:
+            verify_test_database_identity(conn)
+    except UnsafeTestDatabase as exc:
+        engine.dispose()
+        pytest.exit(str(exc), returncode=4)
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
     command.upgrade(cfg, "head")
-    engine = create_engine(url, pool_pre_ping=True)
     # Operational readiness: code that opens its *own* session (worker lease
     # renewer and liveness, adapter document loaders, the DB health route)
     # must land on the test database too, never on DATABASE_URL. Before this,

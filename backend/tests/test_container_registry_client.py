@@ -71,35 +71,120 @@ def test_reference_properties():
 
 # ---------------------------------------------------------------- credentials
 
+ORG_A = uuid.UUID("aaaaaaaa-0000-4000-8000-00000000000a")
+ORG_B = uuid.UUID("bbbbbbbb-0000-4000-8000-00000000000b")
+
+
+def _secret(base, org, ref, registry="ghcr.io", username="bot", password="s3cr3t-token", **extra):
+    """Write <base>/<org>/<ref>.json (synthetic test material only, never a real credential)."""
+    directory = base / str(org)
+    directory.mkdir(exist_ok=True)
+    body = {"username": username, "password": password, **extra}
+    if registry is not None:
+        body["registry"] = registry
+    (directory / f"{ref}.json").write_text(json.dumps(body))
+
+
+def _load(base, ref, org=ORG_A, registry="ghcr.io"):
+    return load_credentials(None if base is None else str(base), ref, organization_id=org, registry=registry)
+
+
 def test_credentials_come_only_from_regular_secret_files(tmp_path):
-    (tmp_path / "ghcr-acme.json").write_text(json.dumps({"username": "bot", "password": "s3cr3t-token"}))
-    creds = load_credentials(str(tmp_path), "ghcr-acme")
+    _secret(tmp_path, ORG_A, "ghcr-acme")
+    creds = _load(tmp_path, "ghcr-acme")
     assert (creds.username, creds.password) == ("bot", "s3cr3t-token")
     assert "s3cr3t" not in repr(creds) and "bot" not in repr(creds)
-    assert credential_present(str(tmp_path), "ghcr-acme") and not credential_present(str(tmp_path), "other")
-    (tmp_path / "bad.json").write_text("not json")
-    (tmp_path / "shape.json").write_text(json.dumps({"username": "a:b", "password": "x"}))
+    assert credential_present(str(tmp_path), "ghcr-acme", organization_id=ORG_A)
+    assert not credential_present(str(tmp_path), "other", organization_id=ORG_A)
+    (tmp_path / str(ORG_A) / "bad.json").write_text("not json")
+    _secret(tmp_path, ORG_A, "shape", username="a:b", password="x")
     for directory, ref, code in ((None, "ghcr-acme", "registry_secrets_not_configured"),
                                  ("relative/dir", "ghcr-acme", "registry_secrets_not_configured"),
-                                 (str(tmp_path), "../ghcr-acme", "invalid_credential_ref"),
-                                 (str(tmp_path), "Upper", "invalid_credential_ref"),
-                                 (str(tmp_path), "missing", "credential_not_found"),
-                                 (str(tmp_path), "bad", "credential_unreadable"),
-                                 (str(tmp_path), "shape", "credential_unreadable")):
+                                 (tmp_path, "../ghcr-acme", "invalid_credential_ref"),
+                                 (tmp_path, "Upper", "invalid_credential_ref"),
+                                 (tmp_path, "missing", "credential_not_found"),
+                                 (tmp_path, "bad", "credential_unreadable"),
+                                 (tmp_path, "shape", "credential_unreadable")):
         with pytest.raises(CredentialUnavailable) as err:
-            load_credentials(directory, ref)
+            _load(directory, ref)
         assert err.value.code == code and "s3cr3t" not in str(err.value)
 
 
 def test_a_symlinked_secret_is_refused(tmp_path):
+    (tmp_path / str(ORG_A)).mkdir()
     target = tmp_path / "elsewhere.json"
-    target.write_text(json.dumps({"username": "u", "password": "p"}))
+    target.write_text(json.dumps({"registry": "ghcr.io", "username": "u", "password": "p"}))
     try:
-        os.symlink(target, tmp_path / "link.json")
+        os.symlink(target, tmp_path / str(ORG_A) / "link.json")
     except (OSError, NotImplementedError):
         pytest.skip("symlinks are not available on this host")
     with pytest.raises(CredentialUnavailable) as err:
-        load_credentials(str(tmp_path), "link")
+        _load(tmp_path, "link")
+    assert err.value.code == "credential_unreadable"
+
+
+# ---------------------------------------------------------------- SEC-1 (2026-12-09): organisation- and host-bound
+
+def test_sec1_each_organisation_resolves_only_its_own_secret(tmp_path):
+    _secret(tmp_path, ORG_A, "ghcr-acme", password="token-of-a")
+    _secret(tmp_path, ORG_B, "ghcr-beta", password="token-of-b")
+    assert _load(tmp_path, "ghcr-acme", org=ORG_A).password == "token-of-a"        # own credential: allowed
+    for org, ref in ((ORG_A, "ghcr-beta"), (ORG_B, "ghcr-acme")):                  # the other tenant's name: refused
+        with pytest.raises(CredentialUnavailable) as err:
+            _load(tmp_path, ref, org=org)
+        assert err.value.code == "credential_not_found" and "token-of" not in str(err.value)
+    assert not credential_present(str(tmp_path), "ghcr-beta", organization_id=ORG_A)
+
+
+def test_sec1_the_same_name_in_two_organisations_never_crosses(tmp_path):
+    _secret(tmp_path, ORG_A, "ghcr", password="token-of-a")
+    _secret(tmp_path, ORG_B, "ghcr", password="token-of-b")
+    assert _load(tmp_path, "ghcr", org=ORG_A).password == "token-of-a"
+    assert _load(tmp_path, "ghcr", org=ORG_B).password == "token-of-b"
+
+
+def test_sec1_a_flat_legacy_secret_outside_any_organisation_is_not_used(tmp_path):
+    (tmp_path / "ghcr-acme.json").write_text(json.dumps({"registry": "ghcr.io", "username": "u", "password": "p"}))
+    with pytest.raises(CredentialUnavailable) as err:
+        _load(tmp_path, "ghcr-acme")
+    assert err.value.code == "credential_not_found"
+
+
+@pytest.mark.parametrize("org", [None, "", "..", "../bbbbbbbb-0000-4000-8000-00000000000b", "not-a-uuid",
+                                 "bbbbbbbb-0000-4000-8000-00000000000b/../x"])
+def test_sec1_the_organisation_must_be_a_uuid(tmp_path, org):
+    _secret(tmp_path, ORG_B, "ghcr-acme")
+    with pytest.raises(CredentialUnavailable) as err:
+        _load(tmp_path, "ghcr-acme", org=org)
+    assert err.value.code == "invalid_organization"
+
+
+def test_sec1_a_secret_is_bound_to_its_registry_host(tmp_path):
+    _secret(tmp_path, ORG_A, "ghcr-acme", registry="ghcr.io")
+    with pytest.raises(CredentialUnavailable) as err:
+        _load(tmp_path, "ghcr-acme", registry="docker.io")                         # correct secret, wrong host
+    assert err.value.code == "credential_registry_mismatch"
+    _secret(tmp_path, ORG_A, "hub", registry="index.docker.io")                     # Docker Hub aliases fold together
+    assert _load(tmp_path, "hub", registry="docker.io").username == "bot"
+
+
+@pytest.mark.parametrize("registry,code", [(None, "credential_registry_missing"), ("", "credential_unreadable"),
+                                           (["ghcr.io"], "credential_unreadable"), ("ghcr.io:0", "credential_unreadable")])
+def test_sec1_missing_or_malformed_registry_binding_is_refused(tmp_path, registry, code):
+    _secret(tmp_path, ORG_A, "ghcr-acme", registry=registry)
+    with pytest.raises(CredentialUnavailable) as err:
+        _load(tmp_path, "ghcr-acme")
+    assert err.value.code == code
+
+
+def test_sec1_a_symlinked_organisation_directory_is_refused(tmp_path):
+    _secret(tmp_path, ORG_B, "ghcr-acme")
+    try:
+        os.symlink(tmp_path / str(ORG_B), tmp_path / str(ORG_A), target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are not available on this host")
+    with pytest.raises(CredentialUnavailable) as err:
+        _load(tmp_path, "ghcr-acme", org=ORG_A)
     assert err.value.code == "credential_unreadable"
 
 
@@ -385,7 +470,10 @@ def _settings(tmp_path, **kw):
                 container_scan_max_compressed_bytes=1024 * 1024, container_scan_max_uncompressed_bytes=4 * 1024 * 1024,
                 container_scan_pull_timeout_seconds=60, container_scan_scanner_timeout_seconds=120,
                 container_scan_max_sbom_bytes=1024 * 1024, scanner_egress_proxy_url=None, scanner_executables="",
-                execution_grace_seconds=5)
+                execution_grace_seconds=5,
+                # P1-4: the adapter re-checks the feature flags at execution time; these tests describe an enabled scanner.
+                feature_sbom_enabled=True, feature_sbom_vulnerabilities_enabled=True,
+                feature_container_scanning_enabled=True)
     return SimpleNamespace(**(base | kw))
 
 
@@ -464,13 +552,47 @@ def test_secret_ref_registries_need_the_operator_secret(tmp_path):
     work = tmp_path / "work"
     work.mkdir()
     adapter, syft, reg = _adapter(work, reg=FakeRegistry(auth="basic"), container_registry_secrets_dir=str(tmp_path))
-    target = _target(registry_auth="secret_ref", registry_auth_ref="ghcr-acme")
+    target = _target(registry_auth="secret_ref", registry_auth_ref="ghcr-acme", registry_auth_org=str(ORG_A),
+                     registry_auth_host="ghcr.io")
     missing = adapter.run(uuid.uuid4(), target, {"platform": "linux/amd64"})
     assert "credential_not_found" in missing.error.detail and reg.requests == []
-    (tmp_path / "ghcr-acme.json").write_text(json.dumps({"username": "bot", "password": "pw"}))
+    _secret(tmp_path, ORG_A, "ghcr-acme", password="pw")
     ok = adapter.run(uuid.uuid4(), target, {"platform": "linux/amd64"})
     assert ok.status is ExecutionStatus.SUCCEEDED
     assert all("pw" not in json.dumps(c) for c in syft.calls)                   # the secret never reaches Syft
+
+
+def test_sec1_the_adapter_never_uses_another_organisations_or_another_hosts_secret(tmp_path, caplog):
+    work = tmp_path / "work"
+    work.mkdir()
+    _secret(tmp_path, ORG_B, "ghcr-acme", password="pw-of-b")                      # exists, but belongs to B
+    _secret(tmp_path, ORG_A, "hub-only", registry="docker.io", password="pw-hub")  # A's, but issued for Docker Hub
+    adapter, syft, reg = _adapter(work, reg=FakeRegistry(auth="basic"), container_registry_secrets_dir=str(tmp_path))
+    cases = [
+        (dict(registry_auth_ref="ghcr-acme", registry_auth_org=str(ORG_A), registry_auth_host="ghcr.io"),
+         "credential_not_found"),
+        (dict(registry_auth_ref="hub-only", registry_auth_org=str(ORG_A), registry_auth_host="ghcr.io"),
+         "credential_registry_mismatch"),
+        (dict(registry_auth_ref="ghcr-acme", registry_auth_org=str(ORG_B), registry_auth_host="docker.io"),
+         "credential_registry_mismatch"),                                          # record host != image registry
+        (dict(registry_auth_ref="ghcr-acme"), "credential_registry_mismatch"),     # no trusted scope at all
+    ]
+    for attrs, code in cases:
+        result = adapter.run(uuid.uuid4(), _target(registry_auth="secret_ref", **attrs), {"platform": "linux/amd64"})
+        assert result.status is not ExecutionStatus.SUCCEEDED and code in result.error.detail
+        assert "pw-of-b" not in result.error.detail and "pw-hub" not in result.error.detail
+    assert reg.requests == [] and syft.calls == []                                  # nothing was sent anywhere
+    assert "pw-of-b" not in caplog.text and "pw-hub" not in caplog.text
+
+
+def test_sec1_the_worker_ignores_registry_auth_values_stored_on_the_asset():
+    from app.workers import scan_worker
+    assert set(scan_worker.REGISTRY_AUTH_ATTRIBUTES) == {"registry_auth", "registry_auth_ref", "registry_auth_org",
+                                                         "registry_auth_host"}
+    source = Path(scan_worker.__file__).read_text(encoding="utf-8")
+    pop = source.index("for key in REGISTRY_AUTH_ATTRIBUTES")
+    assert pop < source.index("attributes.update(registry_attributes)")           # stripped first, then server-set
+    assert '"registry_auth_org": str(registry_record.organization_id)' in source
 
 
 @pytest.mark.parametrize("config", [{"platform": "windows/amd64"}, {"max_duration_minutes": 61}, {"syft_flags": "-o x"},

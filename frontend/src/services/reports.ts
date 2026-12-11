@@ -7,8 +7,9 @@ import { request, requestBinary } from "./api.ts";
 import type { ApiFindingStatus, ApiSeverity } from "./findings.ts";
 
 export type Classification = "Confidential" | "Restricted" | "Internal";
-/** Assessment categories (backend ScanModule, active ones only). */
-export type ReportModule = "web" | "api" | "mobile" | "network";
+/** Assessment categories (backend ScanModule, active ones only). "sbom" (2026-12-10) = SBOM and container image
+ *  vulnerabilities promoted to Finding Management. */
+export type ReportModule = "web" | "api" | "mobile" | "network" | "sbom";
 export const CLASSIFICATIONS: readonly Classification[] = ["Confidential", "Restricted", "Internal"];
 
 export interface ReportRequestBody {
@@ -41,6 +42,23 @@ export interface ReportScopePreview {
   completed_scan_jobs: number;
   scan_period_start: string | null;
   scan_period_end: string | null;
+  /** Phase 3: findings matching every other option but outside the selected categories (older servers omit it). */
+  excluded_by_category?: number;
+  /** Informational supply chain totals; null when that category is not selected (older servers omit it). */
+  supply_chain?: SupplyChainPreview | null;
+}
+
+/** Vulnerability intelligence the report includes independently of formal findings (2026-12-10). */
+export interface SupplyChainPreview {
+  sbom_documents: number;
+  container_images: number;
+  components: number;
+  sbom_vulnerability_matches: number;
+  container_vulnerability_matches: number;
+  /** Sum of the two record counts: a record count, not a count of unique vulnerabilities. */
+  combined_records: number;
+  analysis_available: boolean;
+  severity_filter_applies: boolean;
 }
 
 export interface GeneratedReport {

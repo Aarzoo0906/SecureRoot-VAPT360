@@ -14,8 +14,11 @@ _MAX_QUOTE = 80
 def quote(value: object) -> str:
     """A short, printable rendering of an identifier taken from the document."""
     text = str(value)
-    text = "".join(ch if ch.isprintable() else "?" for ch in text)
-    return repr(text if len(text) <= _MAX_QUOTE else text[:_MAX_QUOTE] + "…")
+    # Truncate BEFORE sanitising: the per-character pass must not run over a
+    # multi-megabyte value (called for every reported issue, even dropped ones).
+    truncated = len(text) > _MAX_QUOTE
+    text = "".join(ch if ch.isprintable() else "?" for ch in text[:_MAX_QUOTE])
+    return repr(text + "…" if truncated else text)
 
 
 class SbomParseError(Exception):
@@ -30,6 +33,10 @@ class SbomParseError(Exception):
 
 class LimitExceeded(SbomParseError):
     """A size, depth or count limit was exceeded; parsing stopped (status `invalid`)."""
+
+
+class ParseBudgetExceeded(LimitExceeded):
+    """The parse ran past its wall-clock budget and was stopped (status `invalid`)."""
 
 
 class UnsupportedDocument(SbomParseError):

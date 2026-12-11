@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from app.modules.sbom.normalization.models import Serialization
 from app.modules.sbom.normalization.values import FieldReader
 from app.modules.sbom.validation.errors import LimitExceeded, SbomParseError
-from app.modules.sbom.validation.limits import ParserLimits
+from app.modules.sbom.validation.limits import ParseDeadline, ParserLimits
 
 _OTHER_BOMS = (codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE, codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 
@@ -63,6 +63,10 @@ class MappingContext:
     @property
     def limits(self) -> ParserLimits:
         return self.reader.limits
+
+    @property
+    def deadline(self) -> ParseDeadline:
+        return self.reader.deadline
 
     def at(self, path: str) -> str:
         if not self.locations:

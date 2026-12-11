@@ -13,17 +13,21 @@ from typing import Any
 
 from app.modules.sbom.normalization.models import Party
 from app.modules.sbom.validation.errors import IssueCollector, quote
-from app.modules.sbom.validation.limits import FIELD_MAX_CHARS, ParserLimits
+from app.modules.sbom.validation.limits import FIELD_MAX_CHARS, ParseDeadline, ParserLimits
 
 
 class FieldReader:
-    def __init__(self, issues: IssueCollector, limits: ParserLimits) -> None:
+    def __init__(self, issues: IssueCollector, limits: ParserLimits, deadline: ParseDeadline | None = None) -> None:
         self.issues = issues
         self.limits = limits
+        # Every mapper reads its fields through text(): checking the parse
+        # budget there bounds all mapping loops without touching each one.
+        self.deadline = deadline if deadline is not None else ParseDeadline.unlimited()
 
     def text(self, value: Any, path: str, *, field: str | None = None, required: bool = False) -> str | None:
         """A stripped string, or None. Numbers are accepted with a warning
         (e.g. a version written as 1.2); other types are errors."""
+        self.deadline.check()
         if value is None:
             if required:
                 self.issues.error("missing_field", f"required value {path.rsplit('/', 1)[-1]!r} is missing", path)
@@ -118,19 +122,35 @@ def parse_timestamp(value: str | None, path: str, issues: IssueCollector) -> dat
     return parsed
 
 
-_ACTOR = re.compile(r"^(Person|Organization|Tool)\s*:\s*(.*?)\s*(?:\(([^()]*)\))?\s*$", re.S)
+# Only the kind prefix is matched with a regex (anchored, linear). The rest
+# used to be `\s*(.*?)\s*(?:\(([^()]*)\))?\s*$` (re.S), which backtracks
+# cubically on a long run of inner whitespace ("Person: x<10 000 spaces>y"
+# took minutes); it is now split by hand with the same result.
+_ACTOR_KIND = re.compile(r"(Person|Organization|Tool)\s*:")
+_ACTOR_KINDS = {"Person": "person", "Organization": "organization", "Tool": "tool"}
 SPDX_SPECIAL = frozenset({"NOASSERTION", "NONE"})
 
 
 def parse_spdx_actor(value: str) -> tuple[str | None, str | None, str | None]:
     """'Person: Jane (jane@example.org)' -> ('person', 'Jane', 'jane@example.org').
-    Anything else -> (None, None, None); the caller keeps the original text."""
-    match = _ACTOR.match(value)
+    Anything else -> (None, None, None); the caller keeps the original text.
+
+    Linear time. Same result as the former regex: the e-mail is a trailing
+    parenthesised group without inner parentheses (its "(" is therefore the
+    last one), the name is everything before it; both stripped."""
+    match = _ACTOR_KIND.match(value)
     if not match:
         return None, None, None
-    kind = {"Person": "person", "Organization": "organization", "Tool": "tool"}[match.group(1)]
-    name = match.group(2).strip() or None
-    email = (match.group(3) or "").strip() or None
+    kind = _ACTOR_KINDS[match.group(1)]
+    rest = value[match.end():].strip()
+    email = None
+    if rest.endswith(")"):
+        opening = rest.rfind("(")
+        if opening != -1 and ")" not in rest[opening + 1:-1]:
+            email = rest[opening + 1:-1]
+            rest = rest[:opening]
+    name = rest.strip() or None
+    email = (email or "").strip() or None
     return kind, name, email
 
 

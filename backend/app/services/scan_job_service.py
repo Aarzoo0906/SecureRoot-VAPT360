@@ -11,6 +11,7 @@ for backend code (the future worker) and are not reachable over HTTP.
 """
 import re
 import uuid
+from collections.abc import Collection
 from datetime import datetime, timedelta
 
 from sqlalchemy import select, update
@@ -96,6 +97,26 @@ def list_scan_jobs_for_project(
 # --------------------------------------------------------------------------
 # Creation
 # --------------------------------------------------------------------------
+ACTIVE_STATUSES = (ScanStatus.QUEUED, ScanStatus.RUNNING)
+
+
+def assert_no_active_duplicate(db: Session, asset_id: uuid.UUID, profile_id: uuid.UUID, config: dict) -> None:
+    """Refuse a job identical to one still queued or running (RW-12).
+
+    Callers must hold the project lock (`lock_project`) so the check and the
+    insert are serialised with any other creation for the same project.
+    """
+    active = db.execute(
+        select(ScanJob.id, ScanJob.config).where(
+            ScanJob.asset_id == asset_id,
+            ScanJob.profile_id == profile_id,
+            ScanJob.status.in_(ACTIVE_STATUSES),
+        )
+    ).all()
+    if any((existing or {}) == (config or {}) for _, existing in active):
+        raise ConflictError("An identical scan of this image is already queued or running")
+
+
 def create_scan_job(
     db: Session, project_id: uuid.UUID, data: ScanJobCreate, requested_by: User
 ) -> ScanJob:
@@ -131,6 +152,15 @@ def create_scan_job(
     # 7-8. Authorization and scope approval, evaluated now, under the lock.
     # Raises ScanNotAuthorized; nothing is created in that case.
     decision = scope_service.validate_asset_for_scan(db, asset.id, profile.module)
+
+    # 9. RW-12: one active container scan per image, profile and effective
+    # configuration. Every queued job is created here, under the project lock
+    # taken in step 1, so a concurrent request waits for this transaction and
+    # then sees its job (READ COMMITTED re-reads per statement). Finished,
+    # failed and cancelled jobs never block a retry; a different platform or
+    # profile is a different scan.
+    if profile.module is ScanModule.CONTAINER:
+        assert_no_active_duplicate(db, asset.id, profile.id, config)
 
     job = ScanJob(
         project_id=project.id,
@@ -226,6 +256,11 @@ def cancel_scan_job(db: Session, job_id: uuid.UUID, actor: User, reason: str | N
     job = get_scan_job(db, job_id)
     if actor.role is not UserRole.ADMIN and job.requested_by_id != actor.id:
         raise PermissionDenied("Only an administrator or the requesting user can cancel this job")
+    # P1-4 (2026-12-11): row-lock and re-read before deciding. Without the lock a worker could claim the job
+    # (QUEUED -> RUNNING, committed) between our read and our write, and we would then overwrite RUNNING with
+    # CANCELLED while the scanner runs. With it, a concurrent claim (SKIP LOCKED) skips this row, or we wait for
+    # the claim to commit and see RUNNING, in which case a cancellation *request* is recorded below.
+    job = _lock_job(db, job.id)
     if job.status is ScanStatus.RUNNING:
         if job.cancel_requested_at is None:
             job.cancel_requested_at = utcnow()
@@ -250,18 +285,76 @@ def cancel_scan_job(db: Session, job_id: uuid.UUID, actor: User, reason: str | N
     return transition(db, job, ScanStatus.CANCELLED, actor=actor)
 
 
+def _lock_job(db: Session, job_id: uuid.UUID) -> ScanJob:
+    """SELECT ... FOR UPDATE with a fresh read (the identity map must not keep a stale status)."""
+    job = db.scalar(select(ScanJob).where(ScanJob.id == job_id).with_for_update()
+                    .execution_options(populate_existing=True))
+    if job is None:  # pragma: no cover - the caller loaded it a moment ago under the same RLS context
+        raise NotFoundError("Scan job not found")
+    return job
+
+
+def stop_jobs_for_withdrawn_authorization(
+    db: Session, authorization_id: uuid.UUID, *, reason: str, actor: User | None = None,
+    asset_id: uuid.UUID | None = None,
+) -> dict[str, int]:
+    """P1-4: an authorization (or an asset's place in its scope) no longer permits testing.
+
+    RUNNING jobs under it get a cancellation request, which the owning worker sees at its next lease renewal
+    (WORKER_HEARTBEAT_SECONDS) and acts on by stopping the scanner's process tree. QUEUED jobs are left as they
+    are, by design ("existing jobs are not rewritten by authorization changes"): the worker re-validates
+    authorization and scope at claim time and refuses them with an audited outcome (revoked / expired /
+    scope_rejected) before any network activity. `asset_id` limits this to one asset. Nothing is deleted; each
+    request is audited with the reason. Row locks serialise with the worker. Flushes, does not commit."""
+    query = (select(ScanJob)
+             .where(ScanJob.authorization_id == authorization_id, ScanJob.status == ScanStatus.RUNNING)
+             .order_by(ScanJob.id).with_for_update().execution_options(populate_existing=True))
+    if asset_id is not None:
+        query = query.where(ScanJob.asset_id == asset_id)
+    counts = {"cancel_requested": 0, "already_requested": 0}
+    now = utcnow()
+    for job in db.scalars(query).all():
+        if job.status is not ScanStatus.RUNNING:
+            continue
+        if job.cancel_requested_at is not None:
+            counts["already_requested"] += 1
+            continue
+        job.cancel_requested_at = now
+        job.cancel_requested_by_id = actor.id if actor is not None else None
+        audit_service.record(db, "scan_job.cancel_requested", outcome="success",
+                             detail=f"cancellation requested while running because {reason}", actor=actor,
+                             project_id=job.project_id, scan_job_id=job.id, asset_id=job.asset_id,
+                             metadata={"reason": reason, "authorization_id": str(authorization_id)})
+        counts["cancel_requested"] += 1
+    db.flush()
+    return counts
+
+
 def cancel_requested(db: Session, job_id: uuid.UUID) -> bool:
     """Has a user asked to stop this (running) job? One indexed lookup."""
     return db.scalar(select(ScanJob.cancel_requested_at).where(ScanJob.id == job_id)) is not None
 
 
-def claim_next_job(db: Session, worker_id: str, *, lease_seconds: int = 900) -> ScanJob | None:
+def claim_next_job(
+    db: Session, worker_id: str, *, lease_seconds: int = 900, modules: Collection[ScanModule] | None = None
+) -> ScanJob | None:
     """Worker-side claim for the database queue. Atomically moves the oldest
     queued job to running under a lease; concurrent workers skip each
-    other's rows, so a job can only ever be claimed once."""
+    other's rows, so a job can only ever be claimed once.
+
+    C-01 (2026-12-10): `modules` restricts the claim to the modules the
+    calling worker can run. The filter is in the SQL, so a worker never loads
+    or locks a job of a module it does not know, and that job does not block
+    the jobs queued behind it (it waits for a capable worker). None keeps the
+    previous behaviour (any module); an empty collection claims nothing."""
+    query = select(ScanJob).where(ScanJob.status == ScanStatus.QUEUED)
+    if modules is not None:
+        wanted = sorted({ScanModule(m) for m in modules}, key=lambda m: m.value)
+        if not wanted:
+            return None
+        query = query.where(ScanJob.module.in_(wanted))
     job = db.scalar(
-        select(ScanJob)
-        .where(ScanJob.status == ScanStatus.QUEUED)
+        query
         .order_by(ScanJob.queued_at, ScanJob.created_at)
         .with_for_update(skip_locked=True)
         .limit(1)

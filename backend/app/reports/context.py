@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 from app.models.asset import Asset
 from app.models.authorization import Authorization
 from app.models.client import Client
-from app.models.enums import FindingStatus, ScanStatus, Severity
+from app.models.enums import FindingStatus, ScanModule, ScanStatus, Severity
 from app.models.finding import Finding
 from app.models.finding_comment import FindingComment
 from app.models.finding_occurrence import FindingOccurrence
@@ -64,7 +64,8 @@ STATUS_LABEL = {FindingStatus.OPEN: "New", FindingStatus.CONFIRMED: "Confirmed",
                 FindingStatus.RESOLVED: "Resolved", FindingStatus.FALSE_POSITIVE: "False positive",
                 FindingStatus.ACCEPTED_RISK: "Accepted risk"}
 SCANNER_LABEL = {"nmap-discovery": "Nmap", "zap-baseline": "OWASP ZAP (baseline)", "nuclei-api": "Nuclei",
-                 "openapi-checks": "OpenAPI checks", "mobsf-static": "MobSF (static)"}
+                 "openapi-checks": "OpenAPI checks", "mobsf-static": "MobSF (static)",
+                 "sbom-analysis": "SBOM vulnerability analysis"}
 UNCLASSIFIED = "unclassified"
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
@@ -151,20 +152,50 @@ def _window_bounds(req: ReportRequest) -> tuple[datetime | None, datetime | None
     return start, end
 
 
+# Findings created outside a scanner adapter, by category (2026-12-10): promotion of an SBOM or container image
+# vulnerability match writes findings with this scanner id (modules/sbom_vulnerabilities/finding_link.py).
+CATEGORY_EXTRA_SCANNERS: dict[ScanModule, tuple[str, ...]] = {ScanModule.SBOM: ("sbom-analysis",)}
+# Scan modules reported under each report category (Phase 3, 2026-12-10). Container image scanning is not a category of
+# its own: it produces an SBOM, and its vulnerabilities and promoted findings belong to the software supply chain.
+CATEGORY_JOB_MODULES: dict[ScanModule, tuple[ScanModule, ...]] = {ScanModule.SBOM: (ScanModule.SBOM, ScanModule.CONTAINER)}
+CATEGORY_LABEL = {ScanModule.WEB: "Web application", ScanModule.API: "API", ScanModule.MOBILE: "Mobile application",
+                  ScanModule.NETWORK: "Network", ScanModule.SBOM: "Software supply chain (SBOM, VEX, container images)"}
+UNCATEGORISED = "uncategorised"
+
+
+def _job_modules(categories) -> list[ScanModule]:
+    return [jm for m in categories for jm in CATEGORY_JOB_MODULES.get(m, (m,))]
+
+
 def _module_scanners(req: ReportRequest) -> list[str] | None:
     if not req.modules:
         return None
     from app.scanners.registry import registry
-    return [c.scanner_id for m in req.modules for c in registry.list_capabilities(module=m)]
+    scanners = [c.scanner_id for m in _job_modules(req.modules) for c in registry.list_capabilities(module=m)]
+    scanners += [s for m in req.modules for s in CATEGORY_EXTRA_SCANNERS.get(m, ())]
+    return scanners
 
 
-def _finding_filter(stmt, scope: _Scope, req: ReportRequest):
+def scanner_category(scanner: str) -> str:
+    """The report category a finding's scanner belongs to; UNCATEGORISED for a scanner no category names (such findings
+    are excluded by any category restriction and are therefore always counted in `excluded_by_category`)."""
+    from app.schemas.report import REPORT_CATEGORIES
+    from app.scanners.registry import registry
+    for category in REPORT_CATEGORIES:
+        if scanner in CATEGORY_EXTRA_SCANNERS.get(category, ()):
+            return category.value
+        if any(c.scanner_id == scanner for m in _job_modules([category]) for c in registry.list_capabilities(module=m)):
+            return category.value
+    return UNCATEGORISED
+
+
+def _finding_filter(stmt, scope: _Scope, req: ReportRequest, *, categories: bool = True):
     start, end = _window_bounds(req)
     stmt = stmt.where(Finding.project_id == scope.project.id,
                       Finding.asset_id.in_([a.id for a in scope.selected]),
                       Finding.severity.in_(req.severities),
                       Finding.status.in_(req.statuses))
-    scanners = _module_scanners(req)
+    scanners = _module_scanners(req) if categories else None
     if scanners is not None:
         stmt = stmt.where(Finding.scanner.in_(scanners))
     if start is not None:
@@ -179,7 +210,7 @@ def _jobs(db: Session, scope: _Scope, req: ReportRequest) -> list[ScanJob]:
     stmt = select(ScanJob).where(ScanJob.project_id == scope.project.id,
                                  ScanJob.asset_id.in_([a.id for a in scope.selected]))
     if req.modules:
-        stmt = stmt.where(ScanJob.module.in_(req.modules))
+        stmt = stmt.where(ScanJob.module.in_(_job_modules(req.modules)))
     if start is not None:
         stmt = stmt.where(func.coalesce(ScanJob.finished_at, ScanJob.started_at, ScanJob.queued_at) >= start)
     if end is not None:
@@ -200,6 +231,59 @@ def _counts(db: Session, scope: _Scope, req: ReportRequest) -> tuple[int, Counte
     for value, n in db.execute(_finding_filter(select(Finding.status, func.count()).group_by(Finding.status), scope, req)):
         by_status[value] += n
     return total, by_sev, by_status
+
+
+def _excluded_by_category(db: Session, scope: _Scope, req: ReportRequest) -> dict[str, int]:
+    """Findings that match every other option but fall outside the selected categories, per category. Never silent:
+    the preview and the PDF both state these counts."""
+    if not req.modules:
+        return {}
+    allowed = set(_module_scanners(req) or [])
+    out: Counter = Counter()
+    for scanner, n in db.execute(_finding_filter(select(Finding.scanner, func.count()).group_by(Finding.scanner),
+                                                 scope, req, categories=False)):
+        if scanner not in allowed:
+            out[scanner_category(scanner)] += n
+    return dict(out)
+
+
+def _category_coverage(db: Session, scope: _Scope, req: ReportRequest, excluded: dict[str, int],
+                       included_by_category: Counter) -> list[dict[str, Any]]:
+    """Per report category: selected or not, scan jobs by state (selected assets, detection window), findings in the
+    report. Distinguishes assessed, attempted-but-unavailable and untested categories; never implies coverage."""
+    from app.schemas.report import REPORT_CATEGORIES
+    start, end = _window_bounds(req)
+    stmt = select(ScanJob.module, ScanJob.status, func.count()).where(
+        ScanJob.project_id == scope.project.id, ScanJob.asset_id.in_([a.id for a in scope.selected]))
+    if start is not None:
+        stmt = stmt.where(func.coalesce(ScanJob.finished_at, ScanJob.started_at, ScanJob.queued_at) >= start)
+    if end is not None:
+        stmt = stmt.where(func.coalesce(ScanJob.started_at, ScanJob.queued_at) <= end)
+    jobs: dict[ScanModule, Counter] = {}
+    for module, status, n in db.execute(stmt.group_by(ScanJob.module, ScanJob.status)):
+        jobs.setdefault(module, Counter())[status] += n
+    rows = []
+    for category in REPORT_CATEGORIES:
+        counter: Counter = Counter()
+        for jm in _job_modules([category]):
+            counter.update(jobs.get(jm, Counter()))
+        completed = counter.get(ScanStatus.COMPLETED, 0)
+        failed = counter.get(ScanStatus.FAILED, 0) + counter.get(ScanStatus.CANCELLED, 0)
+        other = sum(counter.values()) - completed - failed
+        selected = not req.modules or category in req.modules
+        if not selected:
+            state = "Not selected for this report"
+        elif completed:
+            state = "Assessed"
+        elif failed or other:
+            state = "Attempted: no completed scan (results unavailable)"
+        else:
+            state = "Not tested"
+        rows.append({"key": category.value, "label": CATEGORY_LABEL[category], "selected": selected, "state": state,
+                     "completed": completed, "failed": failed, "other": other,
+                     "findings": included_by_category.get(category.value, 0) if selected else 0,
+                     "excluded": excluded.get(category.value, 0)})
+    return rows
 
 
 def _coverage(db: Session, scope: _Scope, req: ReportRequest, now: datetime) -> dict[str, Any]:
@@ -232,7 +316,21 @@ def preview(db: Session, project_id: uuid.UUID, req: ReportRequest, *, now: date
         assets_in_authorized_scope=sum(1 for d in cov["decisions"].values() if d.approved),
         assets_assessed=len(cov["assessed_ids"]), completed_scan_jobs=len(cov["completed"]),
         scan_period_start=cov["period_start"], scan_period_end=cov["period_end"],
+        excluded_by_category=sum(_excluded_by_category(db, scope, req).values()),
+        supply_chain=_preview_supply(db, scope, req),
     )
+
+
+def _preview_supply(db: Session, scope: _Scope, req: ReportRequest):
+    """Informational vulnerability-intelligence totals (2026-12-10): reported separately from formal findings, and
+    None when the software supply chain category is not selected."""
+    from app.schemas.report import SupplyChainPreview
+    if req.modules and ScanModule.SBOM not in req.modules:
+        return None
+    from app.reports import supply_chain
+    counts = supply_chain.preview_counts(db, scope.project, req=req, selected_assets=scope.selected,
+                                         all_assets=req.asset_ids is None)
+    return SupplyChainPreview(**counts, combined_records=counts["sbom_vulnerability_matches"] + counts["container_vulnerability_matches"])
 
 
 def build_context(db: Session, project_id: uuid.UUID, req: ReportRequest, *, generated_by: User,
@@ -310,7 +408,7 @@ def build_context(db: Session, project_id: uuid.UUID, req: ReportRequest, *, gen
                 "excerpt": clean(occ.evidence_excerpt, LIMITS["excerpt"]), "sha256": occ.evidence_sha256,
                 "seen_at": _iso(occ.seen_at), "job": str(occ.scan_job_id)[:8], "scanner_version": clean(occ.scanner_version, 50)},
             "comments": comments.get(f.id, []), "comment_total": comment_totals.get(f.id, 0),
-            "history": history.get(f.id, []),
+            "history": history.get(f.id, []), "category": _category_label(scanner_category(f.scanner)),
         })
 
     text_size = sum(
@@ -354,6 +452,23 @@ def build_context(db: Session, project_id: uuid.UUID, req: ReportRequest, *, gen
     modules = sorted({j.module.value.replace("_", " ") for j in cov["completed"]})
     scanners = sorted({_scanner(j.scanner) for j in cov["completed"]})
 
+    # Phase 3 (2026-12-10): category transparency, executive posture and the software supply chain sections.
+    excluded = _excluded_by_category(db, scope, req)
+    included_by_category = Counter(scanner_category(f.scanner) for f in findings)
+    category_rows = _category_coverage(db, scope, req, excluded, included_by_category)
+    refs = {f.id: items[n]["ref"] for n, f in enumerate(findings)}
+    supply = None
+    if not req.modules or ScanModule.SBOM in req.modules:
+        from app.reports import supply_chain
+        supply = supply_chain.build(db, project, req=req, selected_assets=scope.selected, all_assets=req.asset_ids is None,
+                                    finding_refs=refs, now=now)
+    scan_jobs = _scan_history(db, scope, req, asset_by_id)
+    active_sev = Counter(f.severity for f in findings
+                         if f.status in (FindingStatus.OPEN, FindingStatus.CONFIRMED, FindingStatus.IN_PROGRESS))
+    posture = _posture(active_sev, supply)
+    observations = _observations(total, by_status, active_sev, category_rows, excluded, supply, len(scope.selected),
+                                 sum(1 for a in scope.selected if a.id in cov["assessed_ids"]))
+
     return {
         "report": {"id": report_id or new_report_id(now), "generated_at": _iso(now),
                    "generated_by": clean(generated_by.full_name, LIMITS["short"]),
@@ -394,7 +509,126 @@ def build_context(db: Session, project_id: uuid.UUID, req: ReportRequest, *, gen
         "findings": items,
         "remediation_groups": remediation_groups,
         "limits": {"comments": MAX_COMMENTS_PER_FINDING, "history": MAX_HISTORY_PER_FINDING},
+        "category_rows": category_rows,
+        "excluded": {"total": sum(excluded.values()),
+                     "rows": [{"label": _category_label(k), "count": n} for k, n in sorted(excluded.items())]},
+        "posture": posture,
+        "observations": observations,
+        "supply_chain": supply,
+        "supply_chain_selected": supply is not None,
+        "scan_jobs": scan_jobs,
+        "assessment_period": {"start": _iso(cov["period_start"]), "end": _iso(cov["period_end"])},
     }
+
+
+MAX_SCAN_HISTORY = 500
+
+
+def _scan_history(db: Session, scope: _Scope, req: ReportRequest, asset_by_id: dict) -> dict[str, Any]:
+    """Every scan job on the selected assets in the reported period, whatever its category, newest first, with the
+    category it reports under and whether that category is selected (so excluded categories stay visible as such)."""
+    start, end = _window_bounds(req)
+    stmt = select(ScanJob).where(ScanJob.project_id == scope.project.id, ScanJob.asset_id.in_([a.id for a in scope.selected]))
+    if start is not None:
+        stmt = stmt.where(func.coalesce(ScanJob.finished_at, ScanJob.started_at, ScanJob.queued_at) >= start)
+    if end is not None:
+        stmt = stmt.where(func.coalesce(ScanJob.started_at, ScanJob.queued_at) <= end)
+    total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar_one()
+    jobs = list(db.scalars(stmt.order_by(func.coalesce(ScanJob.queued_at, ScanJob.started_at).desc(), ScanJob.id).limit(MAX_SCAN_HISTORY)))
+    module_category = {jm: c for c in CATEGORY_LABEL for jm in _job_modules([c])}
+    rows = []
+    for j in jobs:
+        cat = module_category.get(j.module)
+        asset = asset_by_id.get(j.asset_id)
+        rows.append({"category": CATEGORY_LABEL[cat] if cat else j.module.value, "selected": bool(cat) and (not req.modules or cat in req.modules),
+                     "scanner": _scanner(j.scanner), "status": j.status.value, "asset": clean(asset.name, LIMITS["short"]) if asset else None,
+                     "queued_at": _iso(j.queued_at), "started_at": _iso(j.started_at), "finished_at": _iso(j.finished_at),
+                     "error": clean(j.error_message, 300)})
+    return {"rows": rows, "total": int(total), "truncated": int(total) > len(rows)}
+
+
+def _category_label(key: str) -> str:
+    try:
+        return CATEGORY_LABEL[ScanModule(key)]
+    except (ValueError, KeyError):
+        return "Uncategorised scanner"
+
+
+_POSTURE = [(Severity.CRITICAL, "Critical", "At least one active critical-severity finding requires immediate remediation."),
+            (Severity.HIGH, "High", "Active high-severity findings require prioritised remediation."),
+            (Severity.MEDIUM, "Moderate", "Active findings are medium severity at most."),
+            (Severity.LOW, "Low", "Active findings are low severity at most."),
+            (Severity.INFORMATIONAL, "Informational", "Only informational findings are active.")]
+
+
+def _posture(active_sev: Counter, supply: dict[str, Any] | None) -> dict[str, Any]:
+    """Overall posture from the highest severity among ACTIVE findings in this report (a fixed rule, stated in the
+    report). Supply chain vulnerability matches are reported beside it, not folded into it: a match is not a
+    confirmed finding until an analyst promotes it."""
+    level = next(((label, text, sev.value) for sev, label, text in _POSTURE if active_sev.get(sev, 0)), None)
+    out = {"label": level[0] if level else "No active findings",
+           "key": level[2] if level else "none",
+           "text": level[1] if level else ("No open, confirmed or in-progress findings match this report's options. "
+                                           "This is not evidence that the assets are secure: see the coverage table."),
+           "rule": "Highest severity among open, confirmed and in-progress findings included in this report."}
+    if supply and supply.get("analysis"):
+        sets = ([supply["sbom_set"]] if supply.get("sbom_set") else []) + [i["set"] for i in supply["containers"]["images"] if i["set"]]
+        levels = Counter()
+        for st in sets:
+            for r in st["counts"]["risk_rows"]:
+                levels[r["key"]] += r["count"]
+        highest = next((lvl for lvl in ("critical", "high", "medium", "low") if levels.get(lvl)), None)
+        c = supply["combined"]
+        out["supply_chain"] = (f"{c['records']} vulnerability intelligence record(s) ({c['sbom']} SBOM, {c['container']} container image); "
+                               + (f"highest contextual risk level {highest}" if highest else "none ranked above undetermined")
+                               + " (provisional where asset criticality or exposure is not set). These are matches, not formal findings.")
+    return out
+
+
+def _observations(total: int, by_status: Counter, active_sev: Counter, rows: list[dict[str, Any]], excluded: dict[str, int],
+                  supply: dict[str, Any] | None, assets_selected: int, assets_assessed: int) -> list[str]:
+    """Key observations: factual sentences built from the counts in this report only."""
+    obs = []
+    active = sum(active_sev.values())
+    crit_high = active_sev.get(Severity.CRITICAL, 0) + active_sev.get(Severity.HIGH, 0)
+    obs.append(f"{total} finding(s) are included in this report; {active} are active (open, confirmed or in progress), "
+               f"of which {crit_high} are critical or high severity.")
+    obs.append(f"{assets_assessed} of {assets_selected} selected asset(s) have at least one completed scan in the reported period.")
+    assessed = [r["label"] for r in rows if r["state"] == "Assessed"]
+    attempted = [r["label"] for r in rows if r["state"].startswith("Attempted")]
+    untested = [r["label"] for r in rows if r["state"] == "Not tested"]
+    if assessed:
+        obs.append("Assessed categories: " + "; ".join(assessed) + ".")
+    if attempted:
+        obs.append("Attempted without a completed scan (results unavailable): " + "; ".join(attempted) + ".")
+    if untested:
+        obs.append("Not tested in this project: " + "; ".join(untested) + ". No conclusion is drawn for these categories.")
+    if excluded:
+        obs.append(f"{sum(excluded.values())} finding(s) matching the other options are outside the selected categories and "
+                   "are not included (listed under Scope notes and limitations).")
+    if supply:
+        if supply.get("analysis"):
+            c = supply["combined"]
+            obs.append(f"Vulnerability intelligence, reported separately from formal findings: {c['sbom']} SBOM vulnerability match(es) and "
+                       f"{c['container']} container image vulnerability match(es), {c['records']} records combined "
+                       f"({c['distinct']} distinct identifier(s)) affecting {c['affected_components']} component(s); "
+                       f"{c['kev']} listed in CISA KEV. Only those an analyst promoted are formal findings.")
+            not_assessed = supply["not_assessed_total"]
+            if not_assessed:
+                obs.append(f"{not_assessed} of {supply['coverage_identities']} distinct components could not be assessed "
+                           "(no package identifier, unsupported ecosystem, or no advisories loaded for the ecosystem); "
+                           "they are not proven free of vulnerabilities.")
+        elif supply["document_counts"]["active"]:
+            obs.append("SBOM documents are imported, but no completed vulnerability analysis exists: no supply chain "
+                       "vulnerability conclusion is drawn.")
+        if supply["vex"]["decision_total"] or supply["vex"]["statement_total"]:
+            obs.append(f"VEX: {supply['vex']['statement_total']} supplier statement(s) and {supply['vex']['decision_total']} "
+                       "analyst decision(s) are recorded.")
+        imgs = supply["containers"]["images"]
+        if imgs:
+            scanned = sum(1 for i in imgs if i["state"].startswith("Scanned"))
+            obs.append(f"{scanned} of {len(imgs)} container image(s) have a completed scan.")
+    return obs
 
 
 def _org_name(db: Session, project: Project) -> str:

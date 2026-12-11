@@ -22,6 +22,18 @@ CVSS 2.0 / 3.0 / 3.1 / 4.0 cvssData schemas it references (checked
   product also gets one indexed affected row pointing back into the tree.
 * An exclusive end bound is never turned into a fixed version.
 
+Malformed-element policy (RW-16, 2026-12-09):
+* a malformed CVSS metric entry (shape, version mismatch, vector, score) is
+  skipped with a warning; the rest of the CVE is imported;
+* a vulnerable cpeMatch whose criteria does not parse as a CPE but whose
+  part/vendor/product are literal (cpe.lenient_identity) is indexed by that
+  identity, so the matcher sees it and reports insufficient information
+  (nvd_match_criteria_unparseable) instead of silently never matching;
+* the configuration TREE is still validated as a whole: dropping one cpeMatch
+  would change the AND/OR meaning, so a structurally malformed tree still
+  rejects the record (counted in the import summary).
+Warnings: fixed codes plus "nvd_record_partial" when anything was skipped.
+
 Not imported (documented): weaknesses, cveTags, evaluator*, cisa*, vendorComments,
 affected, ssvcV203, exploitability/impact sub-scores.
 """
@@ -35,7 +47,7 @@ from app.modules.sbom.catalogue.records import (
     AffectedRow, CatalogueRecord, RecordRejected, ReferenceRow, SeverityRow, bounded_text, canonical_sha256,
     parse_timestamp, safe_url,
 )
-from app.modules.sbom.vulnerabilities.cpe import CpeError, Kind, parse_cpe
+from app.modules.sbom.vulnerabilities.cpe import CpeError, Kind, lenient_identity, parse_cpe
 
 _CVE = re.compile(r"^CVE-[0-9]{4}-[0-9]{4,}$")
 _METRICS = (("cvssMetricV40", "4.0"), ("cvssMetricV31", "3.1"), ("cvssMetricV30", "3.0"), ("cvssMetricV2", "2.0"))
@@ -48,21 +60,31 @@ def _need(cond: bool, code: str) -> None:
         raise RecordRejected(code)
 
 
-def _metrics(metrics: object, limits: ImportLimits) -> list[SeverityRow]:
+def _metrics(metrics: object, limits: ImportLimits, warnings: list[str]) -> list[SeverityRow]:
     if metrics is None:
         return []
-    _need(isinstance(metrics, dict), "nvd_invalid_metrics")
+    if not isinstance(metrics, dict):
+        warnings += ["nvd_invalid_metrics_skipped", "nvd_record_partial"]
+        return []
     rows: list[SeverityRow] = []
     for key, version in _METRICS:
         entries = metrics.get(key) or []
-        _need(isinstance(entries, list), "nvd_invalid_metrics")
+        if not isinstance(entries, list):
+            warnings += ["nvd_invalid_metrics_skipped", "nvd_record_partial"]
+            continue
+        _need(len(entries) <= limits.max_severities * 4, "nvd_too_many_metrics")       # resource bound
         for entry in entries:
-            _need(isinstance(entry, dict) and isinstance(entry.get("cvssData"), dict), "nvd_invalid_metrics")
-            data = entry["cvssData"]
-            _need(data.get("version") == version, "nvd_metric_version_mismatch")
-            vector, score = data.get("vectorString"), data.get("baseScore")
-            _need(isinstance(vector, str) and 0 < len(vector) <= 300, "nvd_invalid_cvss_vector")
-            _need(isinstance(score, (int, float)) and not isinstance(score, bool) and 0 <= score <= 10, "nvd_invalid_base_score")
+            try:
+                _need(isinstance(entry, dict) and isinstance(entry.get("cvssData"), dict), "nvd_invalid_metrics")
+                data = entry["cvssData"]
+                _need(data.get("version") == version, "nvd_metric_version_mismatch")
+                vector, score = data.get("vectorString"), data.get("baseScore")
+                _need(isinstance(vector, str) and 0 < len(vector) <= 300, "nvd_invalid_cvss_vector")
+                _need(isinstance(score, (int, float)) and not isinstance(score, bool) and 0 <= score <= 10,
+                      "nvd_invalid_base_score")
+            except RecordRejected as exc:
+                warnings += [f"{exc.code}_skipped", "nvd_record_partial"]
+                continue
             severity = entry.get("baseSeverity") if version == "2.0" else data.get("baseSeverity")
             metric_type = entry.get("type") if entry.get("type") in ("Primary", "Secondary") else None
             source = entry.get("source") if isinstance(entry.get("source"), str) else None
@@ -109,6 +131,14 @@ def _configurations(raw: object, limits: ImportLimits, warnings: list[str]) -> t
                     cpe = parse_cpe(m["criteria"])
                 except CpeError:
                     warnings.append("nvd_unparseable_criteria_kept_in_tree")
+                    identity = lenient_identity(m["criteria"])
+                    if identity is not None:            # RW-16: visible to matching as insufficient information
+                        warnings.append("nvd_unparseable_criteria_indexed_by_identity")
+                        affected.append(AffectedRow(
+                            len(affected), "nvd", cpe_criteria=m["criteria"], cpe_part=identity[0],
+                            cpe_vendor=identity[1][:500], cpe_product=identity[2][:500], vulnerable=True,
+                            configuration_ref=f"{ci}.{ni}.{mi}",
+                            ranges=[{"matchCriteriaId": m["matchCriteriaId"], **{b: kept[b] for b in _BOUNDS if b in kept}}]))
                     continue
                 if cpe.vendor.kind is not Kind.VALUE or cpe.product.kind is not Kind.VALUE or cpe.part.kind is not Kind.VALUE:
                     warnings.append("nvd_criteria_without_literal_identity_kept_in_tree")
@@ -152,7 +182,9 @@ def parse_nvd_item(item: object, limits: ImportLimits, *, feed_version: str | No
         if len(references) >= limits.max_references:
             warnings.append("nvd_references_truncated")
             break
-        _need(isinstance(ref, dict), "nvd_invalid_references")
+        if not isinstance(ref, dict):
+            warnings += ["nvd_invalid_reference_skipped", "nvd_record_partial"]
+            continue
         url = safe_url(ref.get("url"))
         if url is None:
             warnings.append("nvd_reference_url_skipped")
@@ -161,7 +193,7 @@ def parse_nvd_item(item: object, limits: ImportLimits, *, feed_version: str | No
         source = ref.get("source") if isinstance(ref.get("source"), str) else None
         references.append(ReferenceRow(len(references), url, None, source[:200] if source else None, tags))
 
-    severities = _metrics(cve.get("metrics"), limits)
+    severities = _metrics(cve.get("metrics"), limits, warnings)
     tree, affected = _configurations(cve.get("configurations"), limits, warnings)
     source_identifier = cve.get("sourceIdentifier")
     return CatalogueRecord(

@@ -16,7 +16,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import func, select
 
-from app.models.asset import Asset
 from app.models.audit_event import AuditEvent
 from app.models.enums import FindingStatus, ScanStatus, Severity
 from app.models.finding import Finding

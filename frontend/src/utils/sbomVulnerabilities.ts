@@ -209,6 +209,7 @@ export const unknownsLabel = (unknowns: string[]): string => unknowns.map((u) =>
 
 const PROMOTION_ERRORS: Record<string, string> = {
   match_not_confirmed: "This match is not confirmed. Confirm it explicitly and give a reason to promote it.",
+  severity_undetermined: "This vulnerability has no usable CVSS score (for example a CVSS v4.0 vector without a source score). Confirm explicitly and give a reason; the finding's severity is marked undetermined and must be reviewed.",
   reason_required: "A reason is required to promote an unconfirmed match.",
   reason_too_short: "The reason must be at least 10 characters.",
   asset_required: "The SBOM holding this component has no asset. Choose the asset the finding belongs to.",
@@ -250,6 +251,8 @@ const REASON_LABELS: Record<string, string> = {
   wildcard_version: "Wildcard version",
   version_conflict: "Package URL version differs from the component version",
   unparseable_version: "Version not understood for this ecosystem",
+  source_metadata_invalid: "Source package metadata not usable (source version not evaluated)",
+  source_epoch_unreliable: "Advisory epoch unreliable (Rocky Linux feed truncates epochs of 10 and above); not confirmed",
   version_in_range: "Version inside an affected range",
   version_in_explicit_list: "Version listed as affected",
   version_outside_ranges: "Version outside the affected ranges",
@@ -259,6 +262,7 @@ const REASON_LABELS: Record<string, string> = {
   unsupported_range_type: "Range type not supported",
   range_bound_unparseable: "Range bound not understood",
   versions_list_truncated: "Affected version list truncated",
+  source_range_malformed: "Source range malformed",
   no_applicability_data: "Source states no affected versions",
   cpe_source_unverified: "CPE from the SBOM (unverified)",
   cpe_version_unspecified: "CPE without a concrete version",
@@ -273,6 +277,7 @@ const REASON_LABELS: Record<string, string> = {
   nvd_configuration_requires_additional_conditions: "NVD applicability needs further conditions",
   nvd_negated_configuration: "NVD configuration uses negation",
   nvd_match_criteria_unsupported: "NVD criteria not supported",
+  nvd_match_criteria_unparseable: "NVD criteria not parseable",
 };
 
 /** A readable label for a backend reason code; unknown codes are shown as the code itself. */
@@ -318,4 +323,14 @@ export const canRunAnalysis = (role: string | null | undefined): boolean => role
 export function evidenceEntries(evidence: Record<string, unknown> | null | undefined, max = 12): Array<[string, string]> {
   if (!evidence || typeof evidence !== "object") return [];
   return Object.entries(evidence).slice(0, max).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)]);
+}
+
+/**
+ * D-05 (2026-12-07): the assets a pair can still be promoted for. Links are unique per (pair, asset) in the backend,
+ * so an asset that already has a link is not offered again; the others stay available (a second asset of the same
+ * component). `options` are the asset choices the panel would offer (candidate assets, or the project's assets).
+ */
+export function unlinkedAssetOptions<T extends { value: string }>(options: readonly T[], links: readonly { asset_id: string }[]): T[] {
+  const linked = new Set(links.map((l) => l.asset_id));
+  return options.filter((o) => !linked.has(o.value));
 }

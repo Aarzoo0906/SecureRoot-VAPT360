@@ -160,9 +160,42 @@ class Settings(BaseSettings):
     # SBOM upload cap (bytes): 20 MiB by default, never more than 50 MiB. The
     # body is streamed against this cap; it is also the parser's document limit.
     sbom_upload_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
+    # --- SBOM parser resource limits (P1-1, 2026-12-11) -------------------------
+    # Applied to SBOM uploads (app/modules/sbom/validation/limits.py:
+    # limits_from_settings). Defaults equal the parser's built-in defaults and
+    # accept real-world large SBOMs; a document over a limit is recorded as a
+    # failed import and answered with 422, never partly stored.
+    # Lines of a line-oriented document (SPDX tag-value), counted before parsing.
+    sbom_max_lines: int = Field(default=2_000_000, ge=1_000, le=10_000_000)
+    # Characters of one physical line (multi-line <text> values are many lines).
+    sbom_max_line_chars: int = Field(default=1024 * 1024, ge=1_024, le=50 * 1024 * 1024)
+    # Components (packages + files) and relationships of one document.
+    sbom_max_components: int = Field(default=50_000, ge=1, le=500_000)
+    sbom_max_relationships: int = Field(default=200_000, ge=1, le=2_000_000)
+    # Bytes of one identifier (SPDXID, bom-ref, dependency endpoint); never above
+    # the 1000-byte sbom_* reference columns.
+    sbom_max_identifier_bytes: int = Field(default=1_000, ge=64, le=1_000)
+    # JSON / XML nesting depth (CycloneDX nests components ~2 levels per step).
+    sbom_max_nesting_depth: int = Field(default=100, ge=8, le=200)
+    # Wall-clock budget of one parse; enforced inside the parser loops, so the
+    # work stops when it is spent (a valid 20 MiB document takes ~10-15 s).
+    sbom_parse_timeout_seconds: float = Field(default=60.0, ge=1, le=600)
     # --- Persisted reports (2026-11-23) -----------------------------------------
     # Stored PDF content older than this is cleared (row kept as history).
     report_retention_days: int = Field(default=365, ge=1, le=3650)
+    # P1-2 (2026-12-11): at most this many PDFs render at once per API process (WeasyPrint is CPU-bound: a
+    # 115-page report took 42 s). Requests beyond it wait up to REPORT_RENDER_QUEUE_SECONDS, then get 503 with
+    # Retry-After. Rendering never holds a database connection.
+    report_render_concurrency: int = Field(default=2, ge=1, le=16)
+    report_render_queue_seconds: float = Field(default=10.0, ge=0, le=300)
+    # P1-2: server-side limits for every connection of this process (0 = PostgreSQL default, i.e. none).
+    # statement: a single query; lock: waiting for a row/table lock; idle_in_transaction: a transaction left
+    # open while the process does something else (it is then terminated and its locks released).
+    db_statement_timeout_ms: int = Field(default=120_000, ge=0)
+    db_lock_timeout_ms: int = Field(default=30_000, ge=0)
+    db_idle_in_transaction_timeout_ms: int = Field(default=300_000, ge=0)
+    # Seconds a request waits for a pooled connection before failing (SQLAlchemy pool_timeout).
+    db_pool_timeout_seconds: float = Field(default=10.0, gt=0, le=120)
     # Uploaded APKs older than this (and not used by a queued/running job) are
     # deleted by `python -m app.cli purge-retention --apply` (audited).
     mobile_artifact_retention_days: int = Field(default=90, ge=1, le=3650)
@@ -190,6 +223,14 @@ class Settings(BaseSettings):
     # `vapt360_worker` for the worker (migration c3f9a7d2e5b8). Unset: the
     # connecting role is used as is (local development as the table owner).
     db_session_role: str | None = None
+    # P0-1 (2026-12-11) runtime database security check, run before the API serves or the worker claims a job
+    # (app/db/runtime_security.py): the login must not be a superuser, have BYPASSRLS, own tenant tables or be
+    # able to become a role that does; tenant tables must have RLS. 'enforce' refuses to start, 'warn' logs.
+    # Unset: 'enforce' everywhere except APP_ENV=development ('warn'). Staging/production cannot use 'warn'.
+    db_runtime_security: Literal["enforce", "warn"] | None = None
+    # Name of the database this deployment must be connected to (current_database()); required outside
+    # development, so a URL pointing at the wrong database fails at startup instead of serving its data.
+    db_expected_database: str | None = None
     # Project and organisation isolation is always on: the Day 28
     # PROJECT_ISOLATION_ENABLED rollback switch was removed with multi-tenancy
     # (2026-11-23). An old value in an env file is ignored.
@@ -331,6 +372,18 @@ class Settings(BaseSettings):
         if value.startswith("postgresql://"):
             return "postgresql+psycopg://" + value[len("postgresql://"):]
         return value
+
+    @model_validator(mode="after")
+    def _runtime_security_not_relaxed_outside_development(self) -> "Settings":
+        if self.app_env != "development" and self.db_runtime_security == "warn":
+            raise ValueError("DB_RUNTIME_SECURITY=warn is only allowed with APP_ENV=development")
+        return self
+
+    @property
+    def effective_db_runtime_security(self) -> str:
+        if self.db_runtime_security:
+            return self.db_runtime_security
+        return "warn" if self.app_env == "development" else "enforce"
 
     @property
     def cors_origin_list(self) -> list[str]:

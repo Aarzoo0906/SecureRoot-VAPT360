@@ -12,7 +12,7 @@
  * (PostgreSQL behaviour is covered by backend/tests/test_sbom_vex_database.py).
  */
 import { expect as baseExpect, test, type Page, type Route } from "@playwright/test";
-import { API, fakeAccessToken, health, mockApi, type MockApi } from "./fixtures";
+import { API, fakeAccessToken, health, mockApi, type MockApi, expandSidebarGroups } from "./fixtures";
 
 type Handlers = Parameters<typeof mockApi>[1];
 const expect = baseExpect.configure({ timeout: 15_000 });
@@ -147,7 +147,7 @@ function handlers(role: Role, s: Server, modules: string[]): Handlers {
     "GET /api/v1/workers/status": () => json({ status: "healthy", workers: [] }),
     "GET /api/v1/clients": () => json([client]),
     [`GET /api/v1/clients/${CLIENT_ID}/projects`]: () => json([project]),
-    [`GET /api/v1/projects/${PROJECT}`]: () => json(project),
+    [`GET /api/v1/projects/${PROJECT}`]: () => json({ ...project, my_access: role === "viewer" ? "read" : "write" }),
     "GET /api/v1/modules": () => json({ modules: modules.map((key) => ({ key, name: key, description: key, version: "0.1.0" })) }),
   };
   const record = (name: string) => (route: Route) => { (s.queries[name] ??= []).push(q(route)); };
@@ -268,6 +268,7 @@ test("VEX is hidden and never called while the sbom-vex module is not enabled", 
   const s = await open(p, { hash: "#/sbom-vex", modules: ["sbom", "sbom-vulnerabilities"] });
   await expect(p.getByText(/not enabled/i).first()).toBeVisible();
   await expect(p.getByRole("navigation").first().getByText("VEX", { exact: true })).toHaveCount(0);
+  await expandSidebarGroups(p);
   await expect(p.getByRole("navigation").first().getByText("SBOM Vulnerabilities")).toBeVisible();
   expect(vexCalls(s)).toEqual([]);
   await clean(p, s);
@@ -278,6 +279,7 @@ test("VEX is hidden and never called while the sbom-vex module is not enabled", 
 test("the navigation entry opens the overview with counts, the stale notice and the provenance note", async ({ page: p }) => {
   const s = await open(p, { hash: "#/sbom-vex?tab=statements" });
   await expect(p.getByRole("table", { name: "VEX statements" })).toBeVisible();
+  await expandSidebarGroups(p);
   await p.getByRole("navigation").first().getByText("VEX", { exact: true }).click();
   await expect(tab(p, "Overview")).toHaveAttribute("aria-selected", "true");
   await expect(p.getByRole("main").getByRole("heading", { name: "VEX", exact: true })).toBeVisible();     // the topbar h1 repeats it

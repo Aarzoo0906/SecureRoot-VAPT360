@@ -160,6 +160,21 @@ def test_oversized_upload_is_refused_while_streaming(env, monkeypatch):
     assert env["repo"].documents == {} and env["repo"].audits == []
 
 
+def test_an_upload_without_content_length_is_refused_with_411(env):
+    """RW-13 (2026-12-09): a chunked body has no Content-Length; it is refused before anything is read or stored."""
+    body = fixture_bytes("cyclonedx-1.4.json")
+
+    def chunked():
+        yield body
+
+    r = client(env).post(API, params={"project_id": str(env["project"].id)}, content=chunked())
+    assert r.status_code == 411 and "Content-Length" in r.json()["detail"]
+    assert env["repo"].documents == {} and env["repo"].audits == []
+    r = upload(env, body, headers={"Content-Length": "not-a-number"})
+    assert r.status_code in (400, 411)                     # a non-numeric length is never trusted
+    assert env["repo"].documents == {}
+
+
 def test_upload_limit_setting_is_bounded():
     from app.core.config import Settings
     field = Settings.model_fields["sbom_upload_max_bytes"]

@@ -385,6 +385,111 @@ def test_image_views_import_and_rescan(capi, db, admin, analyst, viewer, image, 
     assert c.get(f"/api/v1/container/images/{image.id}", params={"project_id": str(project_b.id)}).status_code == 404
 
 
+def test_cont1_an_older_result_imported_later_never_replaces_the_newer_sbom(capi, db, analyst, image, registry, project_a):
+    """CONT-1 (2026-12-09): import order must not decide which SBOM is current; result age (created_at) does."""
+    older = record(db, image, output(D1, sbom(LIBSSL, BASH)))
+    newer = record(db, image, output(D2, sbom(LIBSSL, BASH, MUSL)))
+    assert older.created_at < newer.created_at                     # clock_timestamp(): ordered within one transaction
+    c = as_user(capi, analyst)
+    params = {"project_id": str(project_a.id), "analyse": "false"}
+    first = c.post(f"/api/v1/container/scan-results/{newer.id}/import", params=params)
+    assert first.status_code == 200, first.text
+    newer_doc = uuid.UUID(first.json()["document_id"])
+    late = c.post(f"/api/v1/container/scan-results/{older.id}/import", params=params)
+    assert late.status_code == 200, late.text
+    older_doc = uuid.UUID(late.json()["document_id"])
+    assert late.json()["archived_document_ids"] == [str(older_doc)]           # only its own SBOM, as history
+    assert db.get(SbomDocument, newer_doc).archived_at is None                 # the newer SBOM stays active
+    assert db.get(SbomDocument, older_doc).archived_at is not None
+    detail = c.get(f"/api/v1/container/images/{image.id}", params={"project_id": str(project_a.id)}).json()
+    assert detail["current_digest"] == D2 and detail["component_count"] == 4
+    current = db.scalar(select(ContainerImage).where(ContainerImage.asset_id == image.id, ContainerImage.digest == D2))
+    assert current.last_scan_result_id == newer.id and current.last_seen_at == newer.created_at   # never backwards
+    events = db.scalars(select(AuditEvent).where(AuditEvent.event_type == "container.sbom_imported",
+                                                 AuditEvent.asset_id == image.id)).all()
+    assert any((e.metadata_ or {}).get("superseded_by_newer_result") is True for e in events)
+
+
+def _images(db, project, n, prefix="bulk"):
+    assets = [Asset(project_id=project.id, name=f"{prefix} image {i:03d}", asset_type=AssetType.CONTAINER_IMAGE,
+                    target=f"docker.io/library/{prefix}-{i:03d}:1", criticality=("high" if i % 3 == 0 else "low"))
+              for i in range(n)]
+    db.add_all(assets)
+    db.flush()
+    return assets
+
+
+def _statements(db):
+    from sqlalchemy import event
+    seen = []
+    listener = lambda *a, **k: seen.append(a[2])  # noqa: E731  (conn, cursor, statement, ...)
+    event.listen(db.get_bind(), "before_cursor_execute", listener)
+    return seen, lambda: event.remove(db.get_bind(), "before_cursor_execute", listener)
+
+
+def test_the_image_list_is_bounded_batched_filtered_and_sorted(capi, db, admin, analyst, viewer, image, registry, project_a,
+                                                               project_b, tenant_b):
+    """D-08: pages of at most 100 images; a fixed number of queries per page whatever its size; search (literal),
+    scan-state and criticality filters; sorting; per-image active finding counts; project and tenant isolation."""
+    from app.models.enums import FindingStatus, Severity, UserRole
+    from tests.test_finding_models import make_finding, make_job
+    bulk = _images(db, project_a, 120)
+    record(db, image, output(D1, sbom(LIBSSL)))
+    db.add(ContainerImage(organization_id=project_a.organization_id, project_id=project_a.id, asset_id=bulk[7].id,
+                          registry_host="docker.io", repository="library/bulk-007", tag="1", digest=D2, platform="linux/amd64"))
+    job = make_job(db, bulk[5])
+    for rule, severity, status in (("r1", Severity.CRITICAL, FindingStatus.OPEN), ("r2", Severity.HIGH, FindingStatus.CONFIRMED),
+                                   ("r3", Severity.LOW, FindingStatus.RESOLVED)):         # resolved is not active
+        make_finding(db, bulk[5], job, rule=rule, severity=severity, status=status,
+                     resolved_at=NOW if status is FindingStatus.RESOLVED else None)
+    other = _images(db, project_b, 2, prefix="other")
+    db.commit()
+    c = as_user(capi, viewer)
+    get = lambda **p: c.get("/api/v1/container/images", params={"project_id": str(project_a.id), **p})  # noqa: E731
+
+    first = get().json()
+    assert (first["total"], first["limit"], first["offset"], len(first["items"])) == (121, 50, 0, 50)
+    assert get(limit=101).status_code == 422 and get(limit=0).status_code == 422
+    names = [i["name"] for i in first["items"]]
+    assert names == sorted(names, key=str.lower) and not {o.name for o in other} & set(names)
+    pages = [get(limit=50, offset=o).json()["items"] for o in (0, 50, 100)]
+    ids = [i["asset_id"] for page in pages for i in page]
+    assert len(ids) == len(set(ids)) == 121                                          # every image once across pages
+
+    seen, stop = _statements(db)
+    try:
+        get(limit=5)
+        small = len(seen)
+        seen.clear()
+        get(limit=100)
+        large = len(seen)
+    finally:
+        stop()
+    assert small == large and large <= 8, (small, large)                            # not one query per image
+
+    assert get(q="BULK-00").json()["total"] == 10                                     # name or reference, any case
+    assert get(q="%").json()["total"] == 0 and get(q="_").json()["total"] == 0        # wildcards are literal
+    assert get(q="x" * 201).status_code == 422
+    scanned = get(scan_state="scanned").json()
+    assert {i["name"] for i in scanned["items"]} == {"bulk image 007"}                # the fixture image has no digest yet
+    assert get(scan_state="never_scanned").json()["total"] == 120
+    assert get(criticality="high").json()["total"] == 40
+    top = get(sort="open_findings", order="desc", limit=1).json()["items"][0]
+    assert top["name"] == "bulk image 005"
+    assert top["findings"] == {"open": 2, "critical": 1, "high": 1, "medium": 0, "low": 0, "informational": 0}
+    assert get(sort="last_scanned", order="desc", limit=1).json()["items"][0]["name"] == "bulk image 007"
+    crit = get(sort="criticality", order="desc", limit=40).json()["items"]
+    assert {i["criticality"] for i in crit} == {"high"}
+    assert get(sort="random").status_code == 422 and get(scan_state="maybe").status_code == 422
+
+    fixture_item = next(i for i in get(q="app image").json()["items"])
+    assert fixture_item["registry_status"] == "ok" and fixture_item["latest_result"]["import_status"] == "pending"
+    assert fixture_item["findings"]["open"] == 0
+    # Isolation: another organisation, and a project the user cannot see, are not found.
+    b_admin = as_user(capi, tenant_b["users"][UserRole.ADMIN])
+    assert b_admin.get("/api/v1/container/images", params={"project_id": str(project_a.id)}).status_code == 404
+
+
 def test_an_invalid_image_sbom_is_recorded_as_a_failed_import(capi, db, analyst, image, registry, project_a):
     bad = json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": "nope"}).encode()
     row = record(db, image, output(D1, bad))
@@ -681,3 +786,19 @@ def test_live_pulled_image_sboms_import_identify_and_correlate(capi, db, analyst
     assert any(line["vulnerability"] == "CVE-2099-9011" and line["match_class"] == "confirmed" for line in export)
     print(f"\nLIVE {path.name}: {len(os_purls)} distro packages identified as {pkg.ecosystem}; advisory on '{source}' "
           f"({pkg.name} {target.version}) confirmed; fixed-below advisory no_match; components={summary['component_count']}")
+
+
+def test_rw12_an_identical_active_container_job_is_refused_but_a_retry_after_cancel_is_allowed(db, flags, image, registry, admin, authorization):
+    from app.schemas.scan_job import ScanJobCreate
+    from app.services import scan_job_service
+    from app.services.exceptions import ConflictError
+    first = _approved_image_job(db, image, admin, authorization)
+    assert first.status is ScanStatus.QUEUED
+    data = ScanJobCreate(asset_id=image.id, profile_id=first.profile_id)
+    before = len(db.scalars(select(ScanJob.id).where(ScanJob.asset_id == image.id)).all())
+    with pytest.raises(ConflictError, match="already queued or running"):
+        scan_job_service.create_scan_job(db, image.project_id, data, admin)
+    assert len(db.scalars(select(ScanJob.id).where(ScanJob.asset_id == image.id)).all()) == before   # nothing written
+    scan_job_service.cancel_scan_job(db, first.id, admin)
+    retry = scan_job_service.create_scan_job(db, image.project_id, data, admin)
+    assert retry.id != first.id and retry.status is ScanStatus.QUEUED

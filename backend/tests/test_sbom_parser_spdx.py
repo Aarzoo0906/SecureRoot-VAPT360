@@ -114,6 +114,20 @@ def test_spdx_2_2_document_describes_has_files_and_underscore_category():
     assert tool.external_references[0].category == "PACKAGE-MANAGER"     # 2.2 PACKAGE_MANAGER normalised
 
 
+def test_spdx_2_2_tag_value_matches_the_2_2_json_fixture():
+    """RW-13 (2026-12-09): SPDX 2.2 tag-value. Tag-value has no documentDescribes/hasFiles, so the same facts are
+    explicit relationships: same components and the same relationship triples, only their origin differs."""
+    tv, js = isolated_parse(fixture_bytes("spdx-2.2.spdx")), isolated_parse(fixture_bytes("spdx-2.2.json"))
+    assert tv.result.status == js.result.status == "valid"
+    assert (tv.sbom.metadata.specification_version, tv.sbom.metadata.serialization) == ("2.2", "tag_value")
+    assert tv.sbom.components == js.sbom.components
+    assert set(_rel(tv)) == set(_rel(js))
+    assert set(_rel(tv)) >= {("SPDXRef-DOCUMENT", "describes", "SPDXRef-Package-example-tool"),
+                             ("SPDXRef-Package-example-tool", "contains", "SPDXRef-File-cli")}
+    tool = tv.sbom.components[0]
+    assert tool.purl == "pkg:github/example/example-tool@v1.4" and tool.external_references[0].category == "PACKAGE-MANAGER"
+
+
 def test_unknown_relationship_type_is_kept_not_remapped():
     doc = spdx(relationships=[{"spdxElementId": "SPDXRef-A", "relationshipType": "VENDORED_FROM", "relatedSpdxElement": "SPDXRef-B"}])
     outcome = isolated_parse(as_json(doc))

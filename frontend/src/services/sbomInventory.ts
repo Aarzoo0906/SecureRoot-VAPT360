@@ -3,7 +3,7 @@
  * Source of truth: backend/app/modules/sbom/routes.py and schemas.py
  * (SbomInventory*, SbomComponent* models). Read-only.
  *
- *   GET /api/v1/sbom/components?project_id=&q=&component_type=&asset_id=&document_id=&sort=&order=&limit=&offset=
+ *   GET /api/v1/sbom/components?project_id=&q=&component_type=&asset_id=&document_id=&include_files=&sort=&order=&limit=&offset=
  *       -> SbomInventoryPage            one entry per component version (identity_key)
  *   GET /api/v1/sbom/components/{identity_key}?project_id=&limit=&offset=
  *       -> SbomInventoryComponentDetail (limit/offset page the occurrences)
@@ -156,6 +156,8 @@ export interface InventoryListParams {
   order?: InventoryOrder | null;
   limit?: number;
   offset?: number;
+  /** Backend `include_files`: list `file` components too (default: packages only). */
+  includeFiles?: boolean;
 }
 
 export interface PageParams { projectId: string; limit?: number; offset?: number }
@@ -189,7 +191,7 @@ function componentPath(identityKey: string, suffix = ""): string {
 
 /** One page of the project inventory. Empty optional filters are not sent. */
 export function listSbomInventory(params: InventoryListParams, signal?: AbortSignal): Promise<SbomInventoryPage> {
-  const { projectId, componentType, assetId, documentId, sort, order, limit = 50, offset = 0 } = params;
+  const { projectId, componentType, assetId, documentId, sort, order, limit = 50, offset = 0, includeFiles = false } = params;
   const q = params.q?.trim() || null;
   try {
     checkProject(projectId);
@@ -205,7 +207,7 @@ export function listSbomInventory(params: InventoryListParams, signal?: AbortSig
     signal,
     query: {
       project_id: projectId, q, component_type: componentType || null, asset_id: assetId || null, document_id: documentId || null,
-      sort: sort || null, order: order || null, limit, offset,
+      sort: sort || null, order: order || null, limit, offset, include_files: includeFiles ? "true" : null,
     },
   });
 }

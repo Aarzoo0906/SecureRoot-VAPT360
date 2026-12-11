@@ -10,7 +10,6 @@ import uuid
 import pytest
 from sqlalchemy import func, select
 
-from app.models.asset import Asset
 from app.models.audit_event import AuditEvent
 from app.models.enums import AssetType, ScanModule, ScanStatus, Severity
 from app.models.finding import Finding

@@ -152,11 +152,11 @@ export function SbomComponentInventoryPage({ query, onQueryChange, onOpenProject
   if (!projectId) return <div className="space-y-4">{header}<SbomProjectRequired onOpenProjects={onOpenProjects} /></div>;
 
   const active = hasActiveInventoryFilters(effective);
-  const activeCount = [effective.q, effective.type, effective.asset, effective.document].filter(Boolean).length;
+  const activeCount = [effective.q, effective.type, effective.asset, effective.document, effective.files].filter(Boolean).length;
   const clearFilters = () => {
     setSearchText("");
     setNotice(null);
-    apply({ q: "", type: "", asset: "", document: "" });
+    apply({ q: "", type: "", asset: "", document: "", files: false });
   };
 
   const columns: Column<SbomInventoryItem, ColumnKey>[] = [
@@ -262,6 +262,12 @@ export function SbomComponentInventoryPage({ query, onQueryChange, onOpenProject
             </FormField>
             <SbomAssetFilter key={projectId} projectId={projectId} value={effective.asset} onChange={(asset) => apply({ asset })} />
             <SbomDocumentPicker projectId={projectId} value={effective.document || null} onChange={(id) => apply({ document: id ?? "" })} />
+            <label className="flex items-center gap-2 self-center text-xs text-text-muted md:mt-5"
+                   title="Image SBOMs list every file as a component; they are hidden unless asked for">
+              <input type="checkbox" className="h-4 w-4 accent-primary" checked={effective.files || effective.type === "file"}
+                     disabled={effective.type === "file"} onChange={(e) => apply({ files: e.target.checked })} />
+              Include file entries
+            </label>
           </div>
           <div className={`${filtersOpen ? "flex" : "hidden"} flex-col gap-3 md:flex md:flex-row md:flex-wrap md:items-end`}>
             <FormField label="Sort by">

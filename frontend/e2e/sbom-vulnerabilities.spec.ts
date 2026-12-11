@@ -15,7 +15,7 @@
  * backend (PostgreSQL behaviour is covered by tests/test_sbom_vuln_database.py).
  */
 import { expect as baseExpect, test, type Page, type Route } from "@playwright/test";
-import { API, fakeAccessToken, health, mockApi, type MockApi } from "./fixtures";
+import { API, fakeAccessToken, health, mockApi, type MockApi, expandSidebarGroups } from "./fixtures";
 
 type Handlers = Parameters<typeof mockApi>[1];
 
@@ -210,7 +210,7 @@ function handlers(role: Role, s: Server, modules: string[]): Handlers {
     "GET /api/v1/workers/status": () => json({ status: "healthy", workers: [] }),
     "GET /api/v1/clients": () => json([client]),
     [`GET /api/v1/clients/${CLIENT_ID}/projects`]: () => json([project]),
-    [`GET /api/v1/projects/${PROJECT}`]: () => json(project),
+    [`GET /api/v1/projects/${PROJECT}`]: () => json({ ...project, my_access: role === "viewer" ? "read" : "write" }),
   };
   if (modules.length) {
     h["GET /api/v1/modules"] = () => json({ modules: modules.map((key) => ({ key, name: key, description: key, version: "0.1.0" })) });
@@ -227,6 +227,15 @@ function handlers(role: Role, s: Server, modules: string[]): Handlers {
   }
   if (!modules.includes("sbom-vulnerabilities")) return h;
   h[`GET ${LATEST}`] = () => json(s.latest.length > 1 ? s.latest.shift() : s.latest[0]);
+  // 2026-12-10: the collapsible "Vulnerability intelligence sources" panel reads the catalogue status (no import is offered).
+  h["GET /api/v1/sbom/vulnerability-intelligence/status"] = () => json({
+    osv: { active: 600, withdrawn: 2, rejected: 0, last_import_at: "2026-12-09T08:00:00Z" },
+    nvd: { active: 12, withdrawn: 0, rejected: 0, last_import_at: "2026-12-09T08:30:00Z" },
+    total_active: 612, sufficient_for_analysis: true, live_synchronisation: false,
+    kev: { active: 0, removed: 0, latest_date_added: null, catalog_version: null, last_import_at: null },
+    epss: { scores: 0, score_date: null, model_version: null, last_import_at: null },
+    latest_runs: {},
+  });
   h[`GET ${VULNS}`] = (route: Route) => {
     const q = new URL(route.request().url()).searchParams;
     s.listQueries.push(q);
@@ -314,6 +323,8 @@ const clean = (s: Server) => {
 test("the navigation entry opens the dashboard with summary cards and the latest analysis", async ({ page: p }) => {
   const s = await open(p, { hash: "#/sbom-inventory" });
   const nav = p.getByRole("navigation").first();
+  await expect(nav.getByText("SBOM Vulnerabilities")).toBeAttached();   // module navigation loaded
+  await expandSidebarGroups(p);
   await nav.getByText("SBOM Vulnerabilities").click();
   await expect(p.getByRole("heading", { name: "SBOM Vulnerabilities" })).toBeVisible();
   await expect(p.getByText("Known vulnerabilities matched against this project's SBOM components")).toBeVisible();
@@ -599,6 +610,8 @@ test("an API error shows the error state and Retry recovers", async ({ page: p }
 test("with the vulnerability module disabled there is no navigation entry and the page says so", async ({ page: p }) => {
   const s = await open(p, { modules: ["sbom"], hash: "#/sbom-inventory" });
   const nav = p.getByRole("navigation").first();
+  await expect(nav.getByText("Component Inventory")).toBeAttached();    // module navigation loaded
+  await expandSidebarGroups(p);
   await expect(nav.getByText("Component Inventory")).toBeVisible();
   await expect(nav.getByText("SBOM Vulnerabilities")).toHaveCount(0);
   await p.evaluate(() => { window.location.hash = "#/sbom-vulnerabilities"; });
@@ -686,5 +699,20 @@ test("a viewer sees the eligibility but no promotion action", async ({ page: p }
   await expect(p.getByText("Analysts and admins can promote this match to Finding Management.")).toBeVisible();
   await expect(p.getByRole("button", { name: "Promote to finding" })).toHaveCount(0);
   expect(s.promotions).toEqual([]);
+  clean(s);
+});
+
+// ---------------------------------------------------------------- intelligence sources panel (2026-12-10)
+
+test("the intelligence sources panel lists OSV, NVD, CISA KEV and FIRST EPSS read-only, with no import action", async ({ page: p }) => {
+  const s = await open(p);
+  const summary = p.locator("summary", { hasText: "Vulnerability intelligence sources" });
+  await expect(p.getByText("· 612 advisories available for matching")).toBeVisible();
+  await summary.click();
+  const sources = p.getByRole("table", { name: "Vulnerability intelligence sources" });
+  await expect(sources).toBeVisible();
+  for (const label of ["OSV", "NVD", "KEV", "EPSS"]) await expect(sources.getByRole("rowheader", { name: new RegExp(label) })).toBeVisible();
+  await expect(sources.getByText("Never").first()).toBeVisible();   // KEV and EPSS never imported
+  await expect(p.getByRole("button", { name: /import/i })).toHaveCount(0);
   clean(s);
 });

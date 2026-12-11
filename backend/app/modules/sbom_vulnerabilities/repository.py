@@ -17,7 +17,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Select, and_, bindparam, case, distinct, func, insert, literal, or_, select, tuple_, update
+from sqlalchemy import Select, and_, bindparam, case, distinct, func, insert, literal, or_, select, true, tuple_, update
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
@@ -96,32 +96,58 @@ def component_chunk(db: Session, project_id: uuid.UUID, after: str | None, limit
 class Candidates:
     """Engine records of one chunk, indexed by the identity that selected them (no all-pairs evaluation)."""
 
-    def __init__(self) -> None:
+    def __init__(self, key_form=None) -> None:
         self.records: dict[uuid.UUID, Any] = {}
         self.canonical: dict[uuid.UUID, str] = {}
         self.by_key: dict[tuple[str, str], list[uuid.UUID]] = defaultdict(list)
+        # P1-6 B: the form keys are indexed AND looked up in (OSV: the ecosystem's comparison form); identity for NVD.
+        self.key_form = key_form or (lambda key: key)
 
     def for_key(self, key: tuple[str, str] | None) -> list[tuple[uuid.UUID, Any]]:
         if key is None:
             return []
-        return [(rid, self.records[rid]) for rid in dict.fromkeys(self.by_key.get(key, []))]
+        return [(rid, self.records[rid]) for rid in dict.fromkeys(self.by_key.get(self.key_form(key), []))]
 
     def for_keys(self, keys: list[tuple[str, str]]) -> list[tuple[uuid.UUID, Any]]:
         """Records of several keys (Phase 3: a distribution package's binary AND source name), each record once."""
-        ids = dict.fromkeys(rid for key in keys for rid in self.by_key.get(key, []))
+        ids = dict.fromkeys(rid for key in keys for rid in self.by_key.get(self.key_form(key), []))
         return [(rid, self.records[rid]) for rid in ids]
+
+
+def osv_package_key(key: tuple[str, str]) -> tuple[str, str]:
+    """(ecosystem, comparison form of the name) - purl.comparison_key, the matcher's own rule."""
+    from app.modules.sbom.vulnerabilities.purl import comparison_key
+    return key[0], comparison_key(key[0], key[1])
+
+
+def osv_package_condition(packages: set[tuple[str, str]]):
+    """WHERE condition selecting the catalogue's OSV affected rows of `packages` (ecosystem, name) (P1-6 B).
+
+    Case-sensitive ecosystems: exact (ecosystem, package_name) tuples (index ix_vuln_affected_packages_ecosystem_
+    package_name). NuGet / Packagist: catalogue rows store the name as the feed states it (any case), so they are
+    compared as lower(package_name) within the ecosystem; bound parameters only. Python str.lower() and PostgreSQL
+    lower() agree for the ASCII names these registries allow."""
+    from app.modules.sbom.vulnerabilities.purl import CASE_INSENSITIVE_ECOSYSTEMS
+    exact = sorted(k for k in packages if k[0] not in CASE_INSENSITIVE_ECOSYSTEMS)
+    folded: dict[str, set[str]] = defaultdict(set)
+    for ecosystem, name in packages:
+        if ecosystem in CASE_INSENSITIVE_ECOSYSTEMS:
+            folded[ecosystem].add(name.lower())
+    parts = [tuple_(AP.ecosystem, AP.package_name).in_(exact)] if exact else []
+    parts += [and_(AP.ecosystem == ecosystem, func.lower(AP.package_name).in_(sorted(names)))
+              for ecosystem, names in sorted(folded.items())]
+    return or_(*parts) if len(parts) > 1 else parts[0]
 
 
 def osv_candidates(db: Session, packages: set[tuple[str, str]]) -> Candidates:
     """Active OSV records affecting any (ecosystem, normalised name) of the chunk; one query + one for aliases."""
-    out = Candidates()
+    out = Candidates(key_form=osv_package_key)
     if not packages:
         return out
     rows = db.execute(select(AP.record_id, R.source_id, R.canonical_id, AP.ecosystem, AP.package_name, AP.package_name_original,
                              AP.ranges, AP.versions, AP.versions_truncated)
                       .join(R, R.id == AP.record_id)
-                      .where(AP.source == "osv", R.status == "active",
-                             tuple_(AP.ecosystem, AP.package_name).in_(sorted(packages)))).all()
+                      .where(AP.source == "osv", R.status == "active", osv_package_condition(packages))).all()
     by_record: dict[uuid.UUID, list[dict[str, Any]]] = defaultdict(list)
     source_ids: dict[uuid.UUID, str] = {}
     for r in rows:
@@ -129,7 +155,7 @@ def osv_candidates(db: Session, packages: set[tuple[str, str]]) -> Candidates:
                                        "ranges": r.ranges, "versions": r.versions, "versions_truncated": r.versions_truncated})
         source_ids[r.record_id] = r.source_id
         out.canonical[r.record_id] = r.canonical_id
-        out.by_key[(r.ecosystem, r.package_name)].append(r.record_id)
+        out.by_key[osv_package_key((r.ecosystem, r.package_name))].append(r.record_id)
     aliases: dict[uuid.UUID, list[str]] = defaultdict(list)
     if by_record:
         for rid, alias in db.execute(select(AL.record_id, AL.alias).where(AL.record_id.in_(list(by_record)))).all():
@@ -194,14 +220,19 @@ def _like(q: str) -> str:
 
 
 def _severity_scores():
-    return (select(SEV.record_id, func.max(SEV.base_score).label("score"))
-            .where(SEV.kind == "cvss", SEV.base_score.is_not(None)).group_by(SEV.record_id).subquery("sev"))
+    """Highest CVSS base score of the match's source record, as a LATERAL index lookup per match
+    (ix_vuln_severities_record_id). RW-11 / D-10: the previous form aggregated the WHOLE vuln_severities table
+    (GROUP BY record_id over every catalogue record) on every call; this is the per-record technique already used by
+    prioritisation._pairs_sql. Same value per record, so results are unchanged."""
+    return (select(func.max(SEV.base_score).label("score"))
+            .where(SEV.record_id == M.source_record_id, SEV.kind == "cvss", SEV.base_score.is_not(None))
+            .lateral("sev"))
 
 
 def vulnerability_groups(analysis: A, *, q: str | None, match_class: str | None, ecosystem: str | None,
-                         source: str | None) -> Select:
-    """One row per canonical vulnerability of the analysis (project-scoped), with aggregates."""
-    sev = _severity_scores()
+                         source: str | None, with_severity: bool = True) -> Select:
+    """One row per canonical vulnerability of the analysis (project-scoped), with aggregates. `with_severity=False`
+    omits the severity lookup and `max_score` (callers that only count, e.g. vulnerability_summary)."""
     conditions = [M.analysis_id == analysis.id, M.project_id == analysis.project_id]
     if match_class:
         conditions.append(M.match_class == match_class)
@@ -214,21 +245,25 @@ def vulnerability_groups(analysis: A, *, q: str | None, match_class: str | None,
         conditions.append(or_(M.canonical_id.ilike(pattern, escape=LIKE_ESCAPE), M.source_id.ilike(pattern, escape=LIKE_ESCAPE),
                               CR.package_name.ilike(pattern, escape=LIKE_ESCAPE), R.summary.ilike(pattern, escape=LIKE_ESCAPE)))
     rank = case((M.match_class == "confirmed", 0), (M.match_class == "probable", 1), else_=2)
-    return (select(M.canonical_id.label("canonical_id"),
-                   func.min(rank).label("best_rank"),
-                   func.count(distinct(M.identity_key)).label("component_count"),
-                   func.count().filter(M.match_class == "confirmed").label("confirmed"),
-                   func.count().filter(M.match_class == "probable").label("probable"),
-                   func.count().filter(M.match_class == "insufficient_information").label("insufficient"),
-                   func.array_agg(distinct(M.source)).label("sources"),
-                   func.max(sev.c.score).label("max_score"),
-                   func.max(R.summary).label("summary"))
+    columns = [M.canonical_id.label("canonical_id"),
+               func.min(rank).label("best_rank"),
+               func.count(distinct(M.identity_key)).label("component_count"),
+               func.count().filter(M.match_class == "confirmed").label("confirmed"),
+               func.count().filter(M.match_class == "probable").label("probable"),
+               func.count().filter(M.match_class == "insufficient_information").label("insufficient"),
+               func.array_agg(distinct(M.source)).label("sources")]
+    sev = _severity_scores() if with_severity else None
+    if sev is not None:
+        columns.append(func.max(sev.c.score).label("max_score"))
+    columns.append(func.max(R.summary).label("summary"))
+    stmt = (select(*columns)
             .select_from(M)
             .join(CR, and_(CR.analysis_id == M.analysis_id, CR.identity_key == M.identity_key))
-            .join(R, R.id == M.source_record_id)
-            .outerjoin(sev, sev.c.record_id == M.source_record_id)
-            .where(*conditions)
-            .group_by(M.canonical_id))
+            .join(R, R.id == M.source_record_id))
+    if sev is not None:
+        # one row per match (an aggregate without GROUP BY), so the outer join never multiplies rows
+        stmt = stmt.outerjoin(sev, true())
+    return stmt.where(*conditions).group_by(M.canonical_id)
 
 
 def list_vulnerabilities(db: Session, analysis: A, *, q: str | None, match_class: str | None, ecosystem: str | None,
@@ -252,7 +287,9 @@ def list_vulnerabilities(db: Session, analysis: A, *, q: str | None, match_class
 
 
 def vulnerability_summary(db: Session, analysis: A) -> dict[str, int]:
-    groups = vulnerability_groups(analysis, q=None, match_class=None, ecosystem=None, source=None).subquery("g")
+    # Counts only: no severity lookup (RW-11 / D-10; it ran on every vulnerability-list page load).
+    groups = vulnerability_groups(analysis, q=None, match_class=None, ecosystem=None, source=None,
+                                  with_severity=False).subquery("g")
     row = db.execute(select(func.count(), func.count().filter(groups.c.best_rank == 0),
                             func.count().filter(groups.c.best_rank == 1), func.count().filter(groups.c.best_rank == 2))
                      .select_from(groups)).one()
@@ -281,7 +318,10 @@ def matches_for(db: Session, analysis: A, *, canonical_id: str | None = None, id
                                                 "match_class", "matched_identifier", "evaluated_version", "comparator",
                                                 "matched_range", "fixed_versions", "reasons", "evidence")}
                    | {"package_name": row.package_name, "package_name_original": row.package_name_original,
-                      "ecosystem": row.ecosystem, "purl": row.purl, "cpe": row.cpe, "summary": row.summary})
+                      "ecosystem": row.ecosystem, "purl": row.purl, "cpe": row.cpe, "summary": row.summary,
+                      # the installed (binary) version of the component; evaluated_version is the version this
+                      # advisory entry was evaluated at (a Debian/Ubuntu source version can differ)
+                      "component_version": row.component_version})
     return out
 
 
@@ -338,6 +378,24 @@ def cve_aliases(db: Session, analysis: A, canonical_id: str) -> list[str]:
     return ids
 
 
+def resolve_vulnerability_key(db: Session, key: str) -> str | None:
+    """P1-6 C: the CURRENT canonical id of a stored decision/link key (identifiers.resolve_key over the active
+    catalogue records that name `key` as canonical id, own id or alias); None when not resolvable unambiguously.
+    Global catalogue read only (no tenant data)."""
+    from app.modules.sbom.vulnerabilities.identifiers import resolve_key
+    if not key:
+        return None
+    ids = select(AL.record_id).where(AL.alias == key)
+    rows = db.execute(select(R.id, R.source_id, R.canonical_id).where(
+        R.status == "active", or_(R.canonical_id == key, R.source_id == key, R.id.in_(ids))).limit(200)).all()
+    if not rows:
+        return None
+    aliases: dict[uuid.UUID, list[str]] = defaultdict(list)
+    for rid, alias in db.execute(select(AL.record_id, AL.alias).where(AL.record_id.in_([r.id for r in rows]))).all():
+        aliases[rid].append(alias)
+    return resolve_key(key, [(r.source_id, r.canonical_id, tuple(aliases[r.id])) for r in rows])
+
+
 def component_result(db: Session, analysis: A, identity_key: str) -> CR | None:
     return db.execute(select(CR).where(CR.analysis_id == analysis.id, CR.project_id == analysis.project_id,
                                        CR.identity_key == identity_key)).scalar_one_or_none()
@@ -350,15 +408,63 @@ def component_in_inventory(db: Session, project_id: uuid.UUID, identity_key: str
                              _active_documents(project_id)).limit(1)).first() is not None
 
 
+CATALOGUE_SOURCES = ("osv", "nvd")
+
+
 def intelligence_status(db: Session) -> dict[str, Any]:
-    counts = db.execute(select(R.source, R.status, func.count()).group_by(R.source, R.status)).all()
-    runs = db.execute(select(RUN.source, func.max(RUN.finished_at)).where(RUN.status == "completed").group_by(RUN.source)).all()
-    out: dict[str, Any] = {s: {"active": 0, "withdrawn": 0, "rejected": 0, "last_import_at": None} for s in ("osv", "nvd")}
+    """Counts and last completed import per catalogue source (OSV, NVD). `vuln_sync_runs` also records the KEV and EPSS
+    file imports (Phase 2 completion); they are not catalogue sources and are excluded here, not looked up."""
+    counts = db.execute(select(R.source, R.status, func.count()).where(R.source.in_(CATALOGUE_SOURCES))
+                        .group_by(R.source, R.status)).all()
+    runs = db.execute(select(RUN.source, func.max(RUN.finished_at))
+                      .where(RUN.status == "completed", RUN.source.in_(CATALOGUE_SOURCES)).group_by(RUN.source)).all()
+    out: dict[str, Any] = {s: {"active": 0, "withdrawn": 0, "rejected": 0, "last_import_at": None} for s in CATALOGUE_SOURCES}
     for source, state, n in counts:
         out[source][state] = int(n)
     for source, finished in runs:
         out[source]["last_import_at"] = finished
     return out
+
+
+RUN_SOURCES = ("osv", "nvd", "kev", "epss")
+
+
+def latest_runs(db: Session) -> dict[str, dict[str, Any]]:
+    """The most recent import run per source (any status), without file names: status, times and counts only, so an
+    operator can see a failed or still-running import next to the last successful one."""
+    rows = db.execute(
+        select(RUN.source, RUN.status, RUN.started_at, RUN.finished_at, RUN.records_seen, RUN.inserted_count,
+               RUN.updated_count, RUN.unchanged_count, RUN.rejected_count)
+        .where(RUN.source.in_(RUN_SOURCES))
+        .order_by(RUN.source, RUN.started_at.desc(), RUN.id.desc())
+        .ext(distinct_on(RUN.source))).all()
+    return {r.source: {"status": r.status, "started_at": r.started_at, "finished_at": r.finished_at,
+                       "records_seen": int(r.records_seen), "inserted": int(r.inserted_count),
+                       "updated": int(r.updated_count), "unchanged": int(r.unchanged_count),
+                       "rejected": int(r.rejected_count)} for r in rows}
+
+
+def exploitation_status(db: Session) -> dict[str, Any]:
+    """KEV and EPSS catalogue state (2026-12-10): counts, the source's own dates and the last completed import. Global
+    intelligence, no tenant data. Missing data stays None (never a substituted value)."""
+    from app.models.vulnerability import VulnEpssScore, VulnKevEntry
+    kev_active, kev_removed, kev_latest_added = db.execute(select(
+        func.count().filter(VulnKevEntry.removed_at.is_(None)), func.count().filter(VulnKevEntry.removed_at.is_not(None)),
+        func.max(VulnKevEntry.date_added).filter(VulnKevEntry.removed_at.is_(None)))).one()
+    kev_version = db.scalar(select(VulnKevEntry.catalog_version).where(VulnKevEntry.removed_at.is_(None),
+                                                                       VulnKevEntry.catalog_version.is_not(None))
+                            .order_by(VulnKevEntry.updated_at.desc()).limit(1))
+    epss_count, epss_date = db.execute(select(func.count(), func.max(VulnEpssScore.score_date))).one()
+    epss_model = db.scalar(select(VulnEpssScore.model_version).where(VulnEpssScore.score_date == epss_date,
+                                                                    VulnEpssScore.model_version.is_not(None)).limit(1)) \
+        if epss_date is not None else None
+    completed = dict(db.execute(select(RUN.source, func.max(RUN.finished_at))
+                                .where(RUN.status == "completed", RUN.source.in_(("kev", "epss")))
+                                .group_by(RUN.source)).all())
+    return {"kev": {"active": int(kev_active), "removed": int(kev_removed), "latest_date_added": kev_latest_added,
+                    "catalog_version": kev_version, "last_import_at": completed.get("kev")},
+            "epss": {"scores": int(epss_count), "score_date": epss_date, "model_version": epss_model,
+                     "last_import_at": completed.get("epss")}}
 
 
 def exploitation_for(db: Session, cve_ids: list[str]) -> dict[str, Any]:

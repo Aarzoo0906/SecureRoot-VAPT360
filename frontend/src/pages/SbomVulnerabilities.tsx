@@ -35,6 +35,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useModules } from "../hooks/useModules";
 import { useProject } from "../hooks/useProject";
+import { projectWritable } from "../utils/permissions";
 import { useResource } from "../hooks/useResource";
 import { ApiError } from "../services/api";
 import {
@@ -48,6 +49,7 @@ import {
   VULN_PAGE_SIZE, type VulnerabilityFilters,
 } from "../utils/sbomVulnerabilities";
 import { RiskBadge } from "../components/sbom/SbomRiskCommon";
+import { IntelligenceSourcesPanel } from "../components/sbom/IntelligenceSourcesPanel";
 
 interface Props {
   /** Raw hash query (without "?"); validated here. */
@@ -72,8 +74,9 @@ const EXPLOIT_OPTIONS = EXPLOIT_FILTERS.map((e) => ({ value: e, label: EXPLOIT_F
 const VEX_OPTIONS = VEX_STATE_FILTERS.map((v) => ({ value: v, label: VEX_FILTER_LABELS[v] }));
 
 export function SbomVulnerabilitiesPage({ query, onQueryChange, onOpenProjects, onOpenVulnerability }: Props) {
-  const { projectId, select } = useProject();
+  const { projectId, project, select } = useProject();
   const { user } = useAuth();
+  const canAnalyse = canRunAnalysis(user?.role) && projectWritable(project);   // analysis needs project write
   const vexOn = useModules().enabled.has("sbom-vex");
   const parsed = useMemo(() => parseVulnerabilityQuery(query), [query]);
   const filters = parsed.filters;
@@ -169,7 +172,7 @@ export function SbomVulnerabilitiesPage({ query, onQueryChange, onOpenProjects, 
         <>
           <Button size="sm" variant="ghost" onClick={() => { latest.reload(); list.reload(); }} disabled={loading}
                   icon={<RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />}>Refresh</Button>
-          {canRunAnalysis(user?.role) && (
+          {canAnalyse && (
             <Button size="sm" variant="primary" disabled={Boolean(active) || starting || !latest.data?.can_analyse}
                     title={latest.data && !latest.data.can_analyse ? "Needs imported SBOM components and vulnerability intelligence" : undefined}
                     onClick={() => setConfirming(true)} icon={<Play className="h-3.5 w-3.5" aria-hidden="true" />}>
@@ -230,7 +233,7 @@ export function SbomVulnerabilitiesPage({ query, onQueryChange, onOpenProjects, 
     if (!shown.analysis) {
       body = (
         <EmptyState icon={<Bug className="h-6 w-6" aria-hidden="true" />} title="No completed analysis">
-          {canRunAnalysis(user?.role) ? "Run an analysis to match this project's SBOM components against imported vulnerability data."
+          {canAnalyse ? "Run an analysis to match this project's SBOM components against imported vulnerability data."
             : "No vulnerability analysis of this project has completed yet. An analyst or admin can run one."}
         </EmptyState>
       );
@@ -271,6 +274,7 @@ export function SbomVulnerabilitiesPage({ query, onQueryChange, onOpenProjects, 
         </div>
       )}
       {latest.data && <Status latest={latest.data} />}
+      <IntelligenceSourcesPanel />
       {shown?.summary && <SummaryCards page={shown} />}
       <Card className="overflow-hidden">
         <div className="flex flex-col gap-3 border-b border-border px-5 py-3 md:flex-row md:flex-wrap md:items-end">

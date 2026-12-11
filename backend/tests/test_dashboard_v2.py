@@ -1,5 +1,4 @@
 """Dashboard APIs (2026-11-23): real values, filters, organisation scope."""
-import pytest
 
 from app.models.enums import UserRole
 from tests.conftest import _login

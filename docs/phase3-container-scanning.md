@@ -38,6 +38,23 @@ There is no second vulnerability system, no second finding store and no second j
 
 * Advisories are matched by the release-qualified ecosystem and by the **binary or source package name** (OSV
   distribution advisories name source packages: `libssl3` matches `openssl`).
+* **Debian and Ubuntu: source versions (correction, 2026-12-07).** Debian/Ubuntu advisories name source packages and
+  state source versions, and a binary can carry a different version from its source:
+  - an epoch on the binary only: `bsdutils 1:2.38.1-5+deb12u3` from `util-linux 2.38.1-5+deb12u3`;
+  - a binNMU suffix: `bash 5.2.15-2+b13` from `bash 5.2.15-2`.
+
+  Syft writes the dpkg `Source:` field into the purl `upstream` qualifier:
+  - `upstream=<source>@<version>` only when the versions differ;
+  - `upstream=<source>` when only the name differs;
+  - nothing when the source has the binary's name and version.
+
+  An advisory entry that names the **source** package is therefore evaluated at that source version: the stated one,
+  otherwise the binary's. An entry that names the **binary** package is still evaluated at the binary version. The
+  evidence notes which version was compared. A stated source version or name that is not usable is never replaced
+  or guessed: the entry is `insufficient_information` with reason `source_metadata_invalid`, never confirmed.
+  Before this correction, the binary epoch made `bsdutils` look fixed against every epoch-0 `util-linux` fix (a
+  false negative). RPM and Alpine are unchanged: the source RPM version in `upstream` is not used, and Alpine origins
+  carry no version.
 * A package of another distribution (RHEL, Fedora, Wolfi, …) is identified as `unsupported_distribution`; a package
   without a usable `distro=` qualifier as `distribution_release_unknown`. Both are reported as **not evaluated**, never
   as safe. An unparseable fixed version yields `probable` (needs review), never `confirmed`.
@@ -48,7 +65,7 @@ There is no second vulnerability system, no second finding store and no second j
 
 | Requirement | Control |
 | --- | --- |
-| Registry credential protection | Credentials never enter the DB, API, UI, profiles, argv, environment or logs. A registry names only a **credential reference**; the operator mounts `<CONTAINER_REGISTRY_SECRETS_DIR>/<ref>.json` (`{"username","password"}`) into the **worker only**. Read immediately before the pull (regular file, size-capped), sent only to the registry and its token service, never to a CDN redirect target, never to Syft. |
+| Registry credential protection | Credentials never enter the DB, API, UI, profiles, argv, environment or logs. A registry names only a **credential reference**; the operator mounts `<CONTAINER_REGISTRY_SECRETS_DIR>/<organization UUID>/<ref>.json` (`{"registry","username","password"}`) into the **worker only**. **Organisation- and host-bound (SEC-1, 2026-12-09):** the worker reads only the directory of the organisation that owns the registry record it looked up itself (never a value from a request or from asset data), and only if the secret's `registry` equals the image's registry after normalisation; a secret without `registry`, a symlinked file or organisation directory, or a non-UUID organisation is refused with a fixed code. Read immediately before the pull (regular file, size-capped), sent only to the registry and its token service (a token realm on an operator-listed auxiliary host receives the Basic credentials, by design), never to a blob/CDN redirect target, never to Syft. |
 | Private registry authentication | Docker Registry v2 Bearer token flow (realm on the registry or an operator-listed auxiliary host) and Basic auth. Tested against an in-process registry (both flows); public registries tested live. |
 | Digest verification, tag immutability | Manifest digest computed from received bytes; a pinned reference must match exactly; `Docker-Content-Digest` must agree; every blob verified (sha256 and exact size) while streaming. A tag is resolved once per scan; results record the resolved digest; a tag that moves is audited (`container.tag_digest_changed`) and shown as "Tag moved". |
 | Pull restrictions | Operator allowlist **and** an enabled organisation registry record; `https` only; DNS names only (no IP literals, `localhost`, private suffixes); redirects only to the registry or listed auxiliary hosts (max 3); all traffic through the egress proxy (no proxy → no pull), which also refuses private address space. Only `linux/amd64` / `linux/arm64`; gzip or plain tar layers; zstd and foreign (URL) layers refused. |
@@ -74,7 +91,7 @@ There is no second vulnerability system, no second finding store and no second j
    | --- | --- | --- |
    | `CONTAINER_REGISTRY_ALLOWLIST` | empty (nothing allowed) | e.g. `docker.io,ghcr.io` |
    | `CONTAINER_REGISTRY_AUXILIARY_HOSTS` | empty | token services and blob CDNs, e.g. `auth.docker.io,production.cloudfront.docker.com` (Docker Hub, verified live), `pkg-containers.githubusercontent.com` (GHCR) |
-   | `CONTAINER_REGISTRY_SECRETS_DIR` | unset | directory of `<ref>.json` credential files (worker only) |
+   | `CONTAINER_REGISTRY_SECRETS_DIR` | unset | directory of per-organisation folders `<organization UUID>/<ref>.json` (worker only) |
    | `CONTAINER_SCAN_MAX_LAYERS` / `_MAX_COMPRESSED_BYTES` / `_MAX_UNCOMPRESSED_BYTES` | 128 / 512 MiB / 2 GiB | pull limits |
    | `CONTAINER_SCAN_PULL_TIMEOUT_SECONDS` / `_SCANNER_TIMEOUT_SECONDS` | 900 / 900 | time limits |
    | `CONTAINER_SCAN_MAX_SBOM_BYTES` | 20 MiB | SBOM cap (never above `SBOM_UPLOAD_MAX_BYTES`) |
@@ -82,6 +99,10 @@ There is no second vulnerability system, no second finding store and no second j
    Private registries: create the secret file with mode `0400`, mount its directory read-only into the worker (for
    example with a compose override `volumes: - ./registry-secrets:/run/secrets/registries:ro`) and set
    `CONTAINER_REGISTRY_SECRETS_DIR=/run/secrets/registries`. Use a read-only (pull-scoped) registry token.
+   Place each secret in the owning organisation's folder, `<organization UUID>/<ref>.json`, with
+   `{"registry": "<host, e.g. ghcr.io>", "username": "…", "password": "…"}`. **Migration note (SEC-1):** secrets in the
+   old flat layout (`<ref>.json` directly in the directory, no `registry`) are no longer read; move each into its
+   organisation's folder and add `registry`. No private registry has been configured in any environment so far (D-11).
    Syft on large images needs memory: consider `WORKER_MEMORY_LIMIT=2g`.
 4. **Enable the profile** (operator decision, audited):
    `python -m app.cli container-profile --enable --database <name> --expect-system-id <id>`.
@@ -120,6 +141,19 @@ POST   /api/v1/projects/{project_id}/scan-jobs  {asset_id, profile_id}       exi
   were imported through the API on PostgreSQL: every distribution package identified (Alpine 15, Debian 88, Rocky 121)
   and advisories correlated (opt-in test `test_live_pulled_image_sboms_import_identify_and_correlate`, set
   `VAPT360_LIVE_SBOM_DIR`).
+* Browser acceptance (2026-12-07, real backend, no mocked API): **Run 7 completed successfully, with 14 passed,
+  0 failed, 0 skipped, 0 not run.** The run used an isolated test API, test worker, egress proxy and a disposable
+  database on a test-only PostgreSQL cluster. Detailed results, including the Run 1–6 history, are in
+  `docs/phase3-acceptance-report.md`.
+
+## Acceptance status
+
+Browser acceptance passed (Run 7). **Overall Phase 3 acceptance remains conditional.** The following are outstanding:
+- review of the Debian source-version correction (see "Distribution packages");
+- the operational limitations: statistics maintenance is off by default in production;
+- the areas not verified live: private registries, and registries other than Docker Hub.
+
+See the acceptance report.
 
 ## Limitations (Phase 3)
 

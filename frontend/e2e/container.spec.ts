@@ -8,7 +8,7 @@
  * UI's requests and rendering, NOT the live backend (backend/tests/test_container_scanning.py covers PostgreSQL).
  */
 import { expect as baseExpect, test, type Page, type Route } from "@playwright/test";
-import { fakeAccessToken, health, mockApi, type MockApi } from "./fixtures";
+import { fakeAccessToken, health, mockApi, type MockApi, expandSidebarGroups } from "./fixtures";
 
 type Handlers = Parameters<typeof mockApi>[1];
 const expect = baseExpect.configure({ timeout: 15_000 });
@@ -87,7 +87,7 @@ function handlers(role: Role, s: Server, modules: string[]): Handlers {
     "GET /api/v1/workers/status": () => json({ status: "healthy", workers: [] }),
     "GET /api/v1/clients": () => json([client]),
     [`GET /api/v1/clients/${CLIENT_ID}/projects`]: () => json([project]),
-    [`GET /api/v1/projects/${PROJECT}`]: () => json(project),
+    [`GET /api/v1/projects/${PROJECT}`]: () => json({ ...project, my_access: role === "viewer" ? "read" : "write" }),
     "GET /api/v1/modules": () => json({ modules: modules.map((key) => ({ key, name: key, description: key, version: "0.1.0" })) }),
   };
   if (!modules.includes("container-scanning")) return h;
@@ -109,6 +109,14 @@ function handlers(role: Role, s: Server, modules: string[]): Handlers {
   h[`GET ${C}/registries`] = () => json(s.registries);
   h[`POST ${C}/registries`] = (route, body) => { post("registries")(route, body); s.registries = [registry(body as Record<string, unknown>)];
                                                    return json(s.registries[0], 201); };
+  // 2026-12-10: registry details (ownership, effective status, derived activity; no credential material).
+  h[`GET ${C}/registries/${REG}`] = () => json({ ...registry({ auth_mode: "secret_ref", credential_ref: "ghcr-acme" }),
+    organization_id: "11111111-1111-4111-8111-111111111111", status: "ok", image_count: 2, successful_scan_count: 3,
+    last_successful_access_at: STAMP,
+    latest_job: { id: "j2", project_id: PROJECT, image_reference: "ghcr.io/acme/shop:2.0", status: "failed", outcome: "failure",
+                  error_message: "authentication_failed: the registry refused the credentials", created_at: STAMP, finished_at: STAMP },
+    latest_failure: { id: "j2", project_id: PROJECT, image_reference: "ghcr.io/acme/shop:2.0", status: "failed", outcome: "failure",
+                      error_message: "authentication_failed: the registry refused the credentials", created_at: STAMP, finished_at: STAMP } });
   return h;
 }
 
@@ -148,6 +156,7 @@ test("container pages are hidden and never called while the module is not enable
 
 test("the image list shows registry and scan state and queues a scan with the container profile", async ({ page: p }) => {
   const s = await open(p);
+  await expandSidebarGroups(p);
   await expect(p.getByRole("navigation").first().getByText("Container Images")).toBeVisible();
   const table = p.getByRole("table", { name: "Container images" });
   await expect(table.getByText("ghcr.io/org/app:1.0")).toBeVisible();
@@ -215,5 +224,18 @@ test("an admin adds a private registry by secret name only; invalid hosts never 
   await expect(p.getByText("Registry added.")).toBeVisible();
   expect(s.posts.find((x) => x.path === "registries")?.body).toEqual(
     { name: "GitHub", host: "ghcr.io", auth_mode: "secret_ref", credential_ref: "ghcr-acme", is_enabled: true });
+  await clean(p, s);
+});
+
+test("registry details show ownership, status, last successful access and the latest error, never a credential", async ({ page: p }) => {
+  const s = await open(p, { role: "viewer", hash: "#/container-registries" });
+  await p.getByRole("button", { name: "Details of ghcr.io" }).click();
+  const dialog = p.getByRole("dialog", { name: "Registry ghcr.io" });
+  await expect(dialog.getByRole("definition").filter({ hasText: "Ready to scan" })).toBeVisible();
+  await expect(dialog.getByText(/^Your organisation/)).toBeVisible();
+  await expect(dialog.getByText("2 image assets reference this host")).toBeVisible();
+  await expect(dialog.getByText(/wrong, expired or revoked/).first()).toBeVisible();
+  await expect(dialog.getByText(/password|token/i)).toHaveCount(0);
+  expect(s.posts).toEqual([]);
   await clean(p, s);
 });

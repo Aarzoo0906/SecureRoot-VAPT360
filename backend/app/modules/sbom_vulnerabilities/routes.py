@@ -154,15 +154,16 @@ def list_vulnerabilities(
     if analysis is None:
         return s.VulnerabilityPage(analysis=None, items=[], total=0, limit=limit, offset=offset, summary=None)
     vex = fl.vex_enabled()
-    rows, total = prio.list_vulnerabilities(db, analysis, vex=vex, q=q, match_class=match_class, ecosystem=ecosystem,
-                                            source=source, severity=severity, risk_level=risk_level, exploited=exploited,
-                                            vex_state=vex_state if vex else None, sort=sort, limit=limit, offset=offset,
-                                            document_id=document_id)
+    # One statement for page + risk summary when they share the same per-pair facts (prio.list_with_risk_summary).
+    rows, total, risk = prio.list_with_risk_summary(db, analysis, vex=vex, q=q, match_class=match_class,
+                                                    ecosystem=ecosystem, source=source, severity=severity,
+                                                    risk_level=risk_level, exploited=exploited,
+                                                    vex_state=vex_state if vex else None, sort=sort, limit=limit,
+                                                    offset=offset, document_id=document_id)
     items = [_list_item(r, vex) for r in rows]
     kev_ok, epss_ok = prio.exploit_data_available(db)
     summary = s.VulnerabilitySummary(**repo.vulnerability_summary(db, analysis),
-                                     risk=s.RiskSummary(**prio.risk_summary(db, analysis, vex=vex, document_id=document_id),
-                                                        kev_data_available=kev_ok,
+                                     risk=s.RiskSummary(**risk, kev_data_available=kev_ok,
                                                         epss_data_available=epss_ok))
     return s.VulnerabilityPage(analysis=s.AnalysisOut.model_validate(analysis), items=items, total=total, limit=limit,
                                offset=offset, summary=summary)
@@ -270,8 +271,11 @@ def intelligence_status(current_user: User = Depends(require_tenant_member), db:
     """Global catalogue counts and last import times only; no tenant data, no file names."""
     st = repo.intelligence_status(db)
     total = st["osv"]["active"] + st["nvd"]["active"]
+    exploitation = repo.exploitation_status(db)
     return s.IntelligenceStatus(osv=s.SourceStatus(**st["osv"]), nvd=s.SourceStatus(**st["nvd"]), total_active=total,
-                                sufficient_for_analysis=total > 0)
+                                sufficient_for_analysis=total > 0, kev=s.KevStatus(**exploitation["kev"]),
+                                epss=s.EpssStatus(**exploitation["epss"]),
+                                latest_runs={k: s.ImportRunSummary(**v) for k, v in repo.latest_runs(db).items()})
 
 
 # ---------------------------------------------------------------- Finding Management integration (Phase 2 completion, C)
@@ -320,6 +324,7 @@ def promotion_eligibility(vuln_id: VulnId, project_id: uuid.UUID = Query(),
     return s.PromotionEligibility(
         canonical_id=e["canonical_id"], identity_key=e["identity_key"], match_class=e["match_class"], promotable=e["promotable"],
         requires_confirmation=e["requires_confirmation"], blocked_by_vex=e["blocked_by_vex"],
+        severity_undetermined=e["severity_undetermined"], severity_undetermined_reason=e["severity_undetermined_reason"],
         candidate_assets=[s.AssetRef.model_validate(a) for a in e["candidate_assets"]],
         links=[_link_out(link, f) for link, f in e["links"]], related_findings=[_finding_ref(f) for f in e["related_findings"]],
         vex=_vex_out(e["vex"]), cve_ids=e["cve_ids"])

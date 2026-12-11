@@ -22,7 +22,7 @@ import re
 from xml.parsers import expat
 
 from app.modules.sbom.validation.errors import LimitExceeded, SbomParseError, quote
-from app.modules.sbom.validation.limits import ParserLimits
+from app.modules.sbom.validation.limits import ParseDeadline, ParserLimits
 
 _SEP = "\x1f"
 _DECLARATION = re.compile(r"^\s*<\?xml\s[^>]*?\?>")
@@ -64,7 +64,8 @@ def _refuse(what: str):
     return handler
 
 
-def parse_xml(text: str, limits: ParserLimits) -> XmlElement:
+def parse_xml(text: str, limits: ParserLimits, deadline: ParseDeadline | None = None) -> XmlElement:
+    deadline = deadline if deadline is not None else ParseDeadline.unlimited()
     declaration = _DECLARATION.match(text)
     if declaration:
         enc = _ENCODING.search(declaration.group(0))
@@ -86,6 +87,7 @@ def parse_xml(text: str, limits: ParserLimits) -> XmlElement:
 
     def start(name: str, attrs: dict[str, str]) -> None:
         nonlocal count
+        deadline.check()        # raising here aborts expat: the parse really stops
         count += 1
         if count > limits.max_xml_elements:
             raise LimitExceeded("too_many_elements", f"the XML document has more than {limits.max_xml_elements} elements")
@@ -104,6 +106,7 @@ def parse_xml(text: str, limits: ParserLimits) -> XmlElement:
         stack.pop()
 
     def chars(data: str) -> None:
+        deadline.check()
         if stack:
             element = stack[-1]
             if element._text is None:

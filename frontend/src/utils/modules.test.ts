@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import type { PageKey } from "../types/index.ts";
 import {
   enabledModuleKeys, filterGroupsForModules, isItemAvailable, KNOWN_MODULE_KEYS, modulesInNavigation, NO_MODULES,
-  parseModuleList, type ModuleKey,
+  moduleGate, parseModuleList, type ModuleKey,
 } from "./modules.ts";
 import { filterGroupsForRole } from "./roles.ts";
 
@@ -108,16 +108,21 @@ describe("no broken module navigation", () => {
   });
 
   it("the module pages are exactly the SBOM pages (4A, 5C.3, 2A.4, 2B) and the Phase 3 container pages, all gated by their module", () => {
+    // 2026-12-10 navigation redesign: the SBOM vulnerability and VEX pages sit under Vulnerability Management,
+    // the other SBOM pages under Software Supply Chain (same pages, same modules).
     assert.deepEqual(moduleItems, [
-      ...["sbom-overview", "sbom-documents", "sbom-inventory", "sbom-vulnerabilities", "sbom-vex", "sbom-components", "sbom-dependencies"]
-        .map((k) => ({ key: k, module: k === "sbom-vulnerabilities" ? "sbom-vulnerabilities" : k === "sbom-vex" ? "sbom-vex" : "sbom" })),
+      { key: "sbom-vulnerabilities", module: "sbom-vulnerabilities" }, { key: "sbom-vex", module: "sbom-vex" },
+      ...["sbom-overview", "sbom-documents", "sbom-components", "sbom-dependencies", "sbom-inventory"].map((k) => ({ key: k, module: "sbom" })),
       { key: "container-images", module: "container-scanning" }, { key: "container-registries", module: "container-scanning" },
     ]);
     // App.tsx renders a module page only after discovery reports its module enabled, before any page branch.
-    const gate = app.indexOf("pageModule && !modules.enabled.has(pageModule)");
+    const gate = app.indexOf('moduleGate(pageModule, modules.enabled, modules.status) !== "render"');
     assert.ok(gate > 0, "module gate missing in App.tsx");
     for (const { key } of moduleItems) assert.ok(app.indexOf(`currentPage === "${key}"`) > gate, `${key} rendered before the module gate`);
     assert.match(app, /modules\.status === "loading" \? <LoadingState>/);
+    // 2026-12-10: a failed discovery shows an error with Retry, never "not enabled".
+    assert.match(app, /modules\.status === "error" \? \(\s*<ErrorState title="Could not check which modules are enabled"/);
+    assert.match(app, /onRetry=\{modules\.retry\}/);
   });
 
   it("the sidebar filters by role and by enabled modules; the app provides module discovery", () => {
@@ -125,5 +130,21 @@ describe("no broken module navigation", () => {
     assert.match(sidebar, /navigationForRole\(user\?\.role, enabled\)/);
     assert.match(navigation, /filterGroupsForModules\(filterGroupsForRole\(navigationGroups, role\), enabledModules\)/);
     assert.match(app, /<ModulesProvider>\s*<Shell \/>\s*<\/ModulesProvider>/);
+  });
+});
+
+describe("module page gate (2026-12-10: discovery failure is not 'not enabled')", () => {
+  const on = enabledModuleKeys([{ key: "sbom", name: "SBOM", description: "d", version: "1" }]);
+  it("core pages and enabled modules always render", () => {
+    for (const status of ["idle", "loading", "ready", "error"] as const) {
+      assert.equal(moduleGate(undefined, NO_MODULES, status), "render");
+      assert.equal(moduleGate("sbom", on, status), "render");
+    }
+  });
+  it("a disabled module waits while loading, reports a failed check as an error, and only then says not enabled", () => {
+    assert.equal(moduleGate("container-scanning", on, "loading"), "loading");
+    assert.equal(moduleGate("container-scanning", NO_MODULES, "error"), "error");
+    assert.equal(moduleGate("container-scanning", on, "ready"), "not-enabled");
+    assert.equal(moduleGate("sbom", NO_MODULES, "idle"), "not-enabled");
   });
 });

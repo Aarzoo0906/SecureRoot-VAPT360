@@ -147,6 +147,10 @@ def update_asset(db: Session, asset_id: uuid.UUID, data: AssetUpdate, actor=None
             approval = scope_service.current_approval(db, authorization.id)
             if approval is not None:
                 scope_service.invalidate_current_approval(db, authorization, "asset target changed")
+                from app.services import scan_job_service
+                scan_job_service.stop_jobs_for_withdrawn_authorization(
+                    db, authorization.id, reason="asset target changed after approval", actor=actor,
+                    asset_id=asset.id)
                 audit_service.record(
                     db, "authorization.approval_invalidated", outcome="success",
                     detail=f"approval v{approval.version} invalidated: target of a scoped asset changed",

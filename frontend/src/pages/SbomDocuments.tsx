@@ -26,7 +26,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useProject } from "../hooks/useProject";
 import { useResource } from "../hooks/useResource";
 import { listSbomDocuments, type SbomDocumentSummary, type SbomImportStatus } from "../services/sbom";
-import { can } from "../utils/permissions";
+import { canInProject } from "../utils/permissions";
 import { detailTab, documentMatches, documentTitle, formatLabel, IMPORT_STATUS_FILTERS, SBOM_MAX_PAGE, type DetailTab } from "../utils/sbom";
 
 const PAGE = 25;
@@ -41,7 +41,7 @@ interface Props {
 export function SbomDocumentsPage({ selectedId, section, onOpen, onOpenProjects }: Props) {
   const { projectId, project } = useProject();
   const { user } = useAuth();
-  const canUpload = can(user?.role, "uploadArtifacts");
+  const canUpload = canInProject(user?.role, "uploadArtifacts", project);
   const assetNames = useAssetNames(projectId);
   const [status, setStatus] = useState<SbomImportStatus | "">("");
   const [assetId, setAssetId] = useState("");

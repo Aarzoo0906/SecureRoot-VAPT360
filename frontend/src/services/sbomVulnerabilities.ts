@@ -137,6 +137,8 @@ export interface VulnerabilityMatch {
   match_class: MatchClass;
   matched_identifier: string | null;
   evaluated_version: string | null;
+  /** Installed (binary) version; differs from evaluated_version when a deb advisory names the source package (D-07). */
+  component_version?: string | null;
   comparator: string | null;
   matched_range: Record<string, unknown> | null;
   fixed_versions: string[];
@@ -304,12 +306,25 @@ export interface FindingSbomLinks { finding_id: string; items: FindingSbomLink[]
 
 export interface SourceStatus { active: number; withdrawn: number; rejected: number; last_import_at: string | null }
 
+export interface ImportRunSummary {
+  status: string; started_at: string; finished_at: string | null; records_seen: number; inserted: number; updated: number;
+  unchanged: number; rejected: number;
+}
+export interface KevStatus {
+  active: number; removed: number; latest_date_added: string | null; catalog_version: string | null; last_import_at: string | null;
+}
+export interface EpssStatus { scores: number; score_date: string | null; model_version: string | null; last_import_at: string | null }
+
 export interface IntelligenceStatus {
   osv: SourceStatus;
   nvd: SourceStatus;
   total_active: number;
   sufficient_for_analysis: boolean;
   live_synchronisation: false;
+  /** 2026-12-10 (additive; absent from older servers). */
+  kev?: KevStatus;
+  epss?: EpssStatus;
+  latest_runs?: Partial<Record<"osv" | "nvd" | "kev" | "epss", ImportRunSummary>>;
 }
 
 // ---------------------------------------------------------------- validation

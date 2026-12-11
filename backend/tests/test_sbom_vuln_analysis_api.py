@@ -96,12 +96,19 @@ def env(monkeypatch):
     monkeypatch.setattr(repo, "catalogue_state", lambda db: (NOW, data["catalogue"]))
     monkeypatch.setattr(repo, "mark_abandoned", lambda db, pid: [])
     monkeypatch.setattr(prio, "list_vulnerabilities", list_v)
-    monkeypatch.setattr(prio, "risk_summary", lambda db, a, vex, document_id=None: {"by_level": {"high": 1}, "kev": 0, "epss_elevated": 0,
-                                                                  "calculated_only": 0, "unscored": 0, "with_stale_decisions": 0,
-                                                                  "linked_to_findings": 1})
+    risk_stub = lambda db, a, vex, document_id=None: {"by_level": {"high": 1}, "kev": 0, "epss_elevated": 0,  # noqa: E731
+                                                      "calculated_only": 0, "unscored": 0, "with_stale_decisions": 0,
+                                                      "linked_to_findings": 1}
+    monkeypatch.setattr(prio, "risk_summary", risk_stub)
+    # 2026-12-10 (RW-11): the route reads page + summary through one call; the seam delegates to the same two stubs.
+    monkeypatch.setattr(prio, "list_with_risk_summary", lambda db, a, **kw: (
+        *list_v(db, a, **kw), risk_stub(db, a, kw["vex"], kw.get("document_id"))))
     monkeypatch.setattr(prio, "exploit_data_available", lambda db: (False, False))
     monkeypatch.setattr(prio, "pair_rows", lambda db, a, **kw: (data["calls"].append(("pairs", a.project_id, kw)), [])[1])
     monkeypatch.setattr(repo, "exploitation_for", lambda db, cves: {"kev": [], "epss": []})
+    # 2026-12-10: the status route also reports the KEV/EPSS catalogue state (global, no tenant data).
+    monkeypatch.setattr(repo, "exploitation_status", lambda db: {"kev": {"active": 0, "removed": 0}, "epss": {"scores": 0}})
+    monkeypatch.setattr(repo, "latest_runs", lambda db: {})
     monkeypatch.setattr(repo, "vulnerability_summary", lambda db, a: {"vulnerabilities": 1, "with_confirmed": 1, "probable_only": 0,
                                                                        "insufficient_only": 0, "affected_components": 2})
     monkeypatch.setattr(repo, "matches_for", matches_for)
@@ -349,6 +356,7 @@ def test_intelligence_status_shows_global_counts_only(env):
     body = client(env, "viewer").get(f"{API}/vulnerability-intelligence/status").json()
     assert body["osv"]["active"] == 7 and body["nvd"]["rejected"] == 2 and body["total_active"] == 10
     assert body["sufficient_for_analysis"] is True and body["live_synchronisation"] is False
+    assert body["kev"]["active"] == 0 and body["epss"]["scores"] == 0 and body["latest_runs"] == {}
 
 
 # ---------------------------------------------------------------- repository SQL (compiled offline)
@@ -374,6 +382,17 @@ def test_related_findings_sql_is_project_scoped_contained_and_limited():
     assert "findings.project_id = %(project_id_1)s" in sql and sql.count("findings.cve_ids @>") == 2 and "LIMIT" in sql
     assert db.statements[0]._limit_clause.value == 50
     assert repo.related_findings(CaptureDb(), pid_, []) == []
+
+
+def test_intelligence_status_reads_only_catalogue_sources():
+    """Regression (KeyError 'epss'): vuln_sync_runs also holds KEV/EPSS runs; both queries are limited to osv/nvd."""
+    db = CaptureDb()
+    assert repo.intelligence_status(db) == {s: {"active": 0, "withdrawn": 0, "rejected": 0, "last_import_at": None}
+                                            for s in ("osv", "nvd")}                       # empty catalogue
+    counts, runs = (_sql(st) for st in db.statements)
+    assert "vuln_source_records.source IN" in counts
+    assert "vuln_sync_runs.source IN" in runs and "vuln_sync_runs.status =" in runs
+    assert repo.CATALOGUE_SOURCES == ("osv", "nvd")
 
 
 def test_inventory_chunks_are_keyset_paged_and_limited_to_500():

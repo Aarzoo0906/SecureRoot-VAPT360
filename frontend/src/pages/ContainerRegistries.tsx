@@ -6,7 +6,7 @@
  * Private registries name a credential REFERENCE: the operator mounts the secret file into the scanner worker; no
  * password or token is ever entered, stored or shown in VAPT360.
  */
-import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Info, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { SbomPageHeader } from "../components/sbom/SbomCommon";
 import { Button } from "../components/ui/Button";
@@ -21,9 +21,11 @@ import { useResource } from "../hooks/useResource";
 import { useToast } from "../hooks/useToast";
 import { ApiError } from "../services/api";
 import {
-  createRegistry, deleteRegistry, listRegistries, updateRegistry, type ContainerRegistry, type RegistryAuthMode, type RegistryInput,
+  createRegistry, deleteRegistry, getRegistry, listRegistries, updateRegistry, type ContainerRegistry, type RegistryActivityJob,
+  type RegistryAuthMode, type RegistryInput,
 } from "../services/container";
-import { validateRegistryForm } from "../utils/container";
+import { pullErrorHint, registryErrorMessage, validateRegistryForm } from "../utils/container";
+import { formatDateTime } from "../utils/findings";
 import { can } from "../utils/permissions";
 
 const EMPTY: RegistryInput = { name: "", host: "", auth_mode: "anonymous", credential_ref: null, is_enabled: true };
@@ -35,6 +37,7 @@ export function ContainerRegistriesPage({ onOpenImages }: { onOpenImages: () => 
   const registries = useResource("container-registries", (signal) => listRegistries(signal), { keepPreviousOnReload: true });
   const [editor, setEditor] = useState<{ mode: "create" } | { mode: "edit"; registry: ContainerRegistry } | null>(null);
   const [removing, setRemoving] = useState<ContainerRegistry | null>(null);
+  const [detail, setDetail] = useState<ContainerRegistry | null>(null);
   const [busy, setBusy] = useState(false);
 
   const remove = async () => {
@@ -46,7 +49,8 @@ export function ContainerRegistriesPage({ onOpenImages }: { onOpenImages: () => 
       setRemoving(null);
       registries.reload();
     } catch (error) {
-      toast.error(error instanceof ApiError ? error.message : "The registry could not be removed.");
+      toast.error(registryErrorMessage(error instanceof Error ? error.message : null,
+                                      error instanceof ApiError ? error.message : "The registry could not be removed."));
     } finally {
       setBusy(false);
     }
@@ -65,12 +69,16 @@ export function ContainerRegistriesPage({ onOpenImages }: { onOpenImages: () => 
           {r.operator_allowed ? "Allowed by operator" : "Not on operator allowlist"}</span>
       </div>) },
     { key: "updated", header: "Updated", render: (r) => new Date(r.updated_at).toLocaleString(), hideBelow: "lg" },
-    { key: "actions", header: <span className="sr-only">Actions</span>, align: "right", render: (r) => canManage && (
+    { key: "actions", header: <span className="sr-only">Actions</span>, align: "right", render: (r) => (
       <div className="flex justify-end gap-1">
+        <Button size="sm" variant="ghost" aria-label={`Details of ${r.host}`} onClick={() => setDetail(r)}
+                icon={<Info className="h-3.5 w-3.5" aria-hidden="true" />}>Details</Button>
+        {canManage && <>
         <Button size="sm" variant="ghost" aria-label={`Edit ${r.host}`} onClick={() => setEditor({ mode: "edit", registry: r })}
                 icon={<Pencil className="h-3.5 w-3.5" aria-hidden="true" />}>Edit</Button>
         <Button size="sm" variant="ghost" aria-label={`Remove ${r.host}`} onClick={() => setRemoving(r)}
                 icon={<Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}>Remove</Button>
+        </>}
       </div>) },
   ];
 
@@ -96,6 +104,7 @@ export function ContainerRegistriesPage({ onOpenImages }: { onOpenImages: () => 
           {(rows) => <Table rows={rows} rowKey={(r) => r.id} columns={columns} caption="Container registries" />}
         </ResourceState>
       </Card>
+      {detail && <RegistryDetailDrawer registry={detail} onClose={() => setDetail(null)} />}
       {editor && <RegistryDrawer editor={editor} onClose={() => setEditor(null)} onSaved={() => { setEditor(null); registries.reload(); }} />}
       <ConfirmDialog open={removing !== null} title={`Remove ${removing?.host ?? "registry"}?`} tone="danger" busy={busy}
                      confirmLabel="Remove" onConfirm={remove} onCancel={() => setRemoving(null)}>
@@ -133,7 +142,8 @@ function RegistryDrawer({ editor, onClose, onSaved }: {
       toast.success(editing ? "Registry updated." : "Registry added.");
       onSaved();
     } catch (error) {
-      toast.error(error instanceof ApiError ? error.message : "The registry could not be saved.");
+      toast.error(registryErrorMessage(error instanceof Error ? error.message : null,
+                                      error instanceof ApiError ? error.message : "The registry could not be saved."));
     } finally {
       setBusy(false);
     }
@@ -169,6 +179,62 @@ function RegistryDrawer({ editor, onClose, onSaved }: {
           Enabled (images from this registry may be scanned)
         </label>
       </form>
+    </Drawer>
+  );
+}
+
+const DETAIL_STATUS: Record<"ok" | "disabled" | "not_allowed_by_operator", { label: string; tone: string; hint: string }> = {
+  ok: { label: "Ready to scan", tone: "text-emerald-300", hint: "Registered, enabled and allowed by the platform operator." },
+  disabled: { label: "Disabled", tone: "text-text-muted", hint: "An organisation admin disabled this registry; its images are not pulled." },
+  not_allowed_by_operator: { label: "Not on operator allowlist", tone: "text-amber-300",
+                             hint: "The platform operator has not allowed this host; scans are refused until it is added." },
+};
+
+function JobLine({ job }: { job: RegistryActivityJob }) {
+  const hint = pullErrorHint(job.error_message);
+  return (
+    <div className="space-y-0.5 text-xs">
+      <p className="font-mono text-text-main break-all">{job.image_reference}</p>
+      <p className="text-text-muted">
+        {job.status}{job.outcome ? ` (${job.outcome})` : ""} · {formatDateTime(job.finished_at ?? job.created_at)}
+      </p>
+      {job.error_message && <p className="text-critical-fg wrap-break-word">{job.error_message}</p>}
+      {hint && <p className="text-text-muted">{hint}</p>}
+    </div>
+  );
+}
+
+/** 2026-12-10: one registry's ownership, effective status and derived activity. Shows no credential material. */
+function RegistryDetailDrawer({ registry, onClose }: { registry: ContainerRegistry; onClose: () => void }) {
+  const detail = useResource(`container-registry-${registry.id}`, (signal) => getRegistry(registry.id, signal));
+  return (
+    <Drawer open onClose={onClose} title={`Registry ${registry.host}`} description={registry.name}>
+      <ResourceState state={detail.state} onRetry={detail.reload}>
+        {(d) => {
+          const st = DETAIL_STATUS[d.status];
+          return (
+            <dl className="grid grid-cols-[minmax(0,10rem)_1fr] gap-x-4 gap-y-3 text-sm" aria-label="Registry details">
+              <dt className="text-text-muted">Status</dt>
+              <dd><span className={st.tone}>{st.label}</span><p className="text-xs text-text-muted">{st.hint}</p></dd>
+              <dt className="text-text-muted">Host</dt><dd className="font-mono">{d.host}</dd>
+              <dt className="text-text-muted">Authentication</dt>
+              <dd>{d.auth_mode === "anonymous" ? "Anonymous (public images)" : (
+                <>Operator-managed secret <span className="font-mono text-xs">{d.credential_ref}</span>
+                  <p className="text-xs text-text-muted">The secret file lives on the scanner worker; whether it exists and is valid is checked only at pull time.</p></>)}
+              </dd>
+              <dt className="text-text-muted">Owner</dt><dd>Your organisation <span className="font-mono text-xs text-text-muted">({d.organization_id})</span></dd>
+              <dt className="text-text-muted">Images</dt><dd>{d.image_count} image asset{d.image_count === 1 ? "" : "s"} reference this host</dd>
+              <dt className="text-text-muted">Successful scans</dt><dd>{d.successful_scan_count}</dd>
+              <dt className="text-text-muted">Last successful access</dt>
+              <dd>{d.last_successful_access_at ? formatDateTime(d.last_successful_access_at) : "Never (no image from this host has been pulled)"}</dd>
+              <dt className="text-text-muted">Latest scan job</dt><dd>{d.latest_job ? <JobLine job={d.latest_job} /> : "None"}</dd>
+              <dt className="text-text-muted">Latest error</dt><dd>{d.latest_failure ? <JobLine job={d.latest_failure} /> : "None"}</dd>
+              <dt className="text-text-muted">Added</dt><dd>{formatDateTime(d.created_at)}</dd>
+              <dt className="text-text-muted">Updated</dt><dd>{formatDateTime(d.updated_at)}</dd>
+            </dl>
+          );
+        }}
+      </ResourceState>
     </Drawer>
   );
 }

@@ -16,6 +16,7 @@ Any error rolls the whole batch back. A session-level advisory lock
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -42,6 +43,17 @@ def calculated_columns(kind: str, vector: str | None, cvss_version: str | None) 
     from app.modules.sbom.vulnerabilities.cvss import calculate
     result = calculate(vector, cvss_version)
     return {"calculated_base_score": result.score, "calculation_code": "calculated" if result.calculated else result.reason}
+
+
+def keep_assigned_key(rec: CatalogueRecord, previous: str | None) -> CatalogueRecord:
+    """P1-6 C: the record with the canonical id identifiers.stable_canonical_id keeps for it (decisions and finding
+    links are keyed by it). Unchanged when the stored and the freshly computed ids agree."""
+    from app.modules.sbom.vulnerabilities.identifiers import stable_canonical_id
+    try:
+        stable = stable_canonical_id(rec.source_id, list(rec.aliases), previous)
+    except ValueError:                                   # not an identifier: keep what the parser computed
+        return rec
+    return rec if stable == rec.canonical_id else dataclasses.replace(rec, canonical_id=stable)
 
 
 class ImportBusy(RuntimeError):
@@ -106,7 +118,7 @@ class SqlCatalogueStore:
         counts = BatchCounts()
         with self.engine.begin() as conn:                      # one transaction; any error rolls it all back
             source = records[0].source
-            rows = conn.execute(select(R.c.id, R.c.source_id, R.c.raw_sha256, R.c.modified_at)
+            rows = conn.execute(select(R.c.id, R.c.source_id, R.c.raw_sha256, R.c.modified_at, R.c.canonical_id)
                                 .where(R.c.source == source, R.c.source_id.in_([r.source_id for r in records]))).all()
             existing = {row.source_id: row for row in rows}
             for rec in records:
@@ -122,6 +134,7 @@ class SqlCatalogueStore:
                     continue
                 else:
                     record_id = old.id
+                    rec = keep_assigned_key(rec, old.canonical_id)       # P1-6 C: never move an assigned CVE key
                     conn.execute(update(R).where(R.c.id == record_id).values(**_record_values(rec, run_id)))
                     for child in CHILDREN:
                         conn.execute(delete(child).where(child.c.record_id == record_id))

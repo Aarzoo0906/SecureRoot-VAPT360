@@ -19,7 +19,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useProject } from "../hooks/useProject";
 import { useResource } from "../hooks/useResource";
 import { listSbomDocuments } from "../services/sbom";
-import { can } from "../utils/permissions";
+import { canInProject } from "../utils/permissions";
 import { computeOverview, documentTitle, formatLabel, SBOM_MAX_PAGE } from "../utils/sbom";
 
 interface Props {
@@ -44,7 +44,7 @@ function Kpi({ label, value, icon, note }: { label: string; value: ReactNode; ic
 export function SbomOverviewPage({ onOpenProjects, onOpenDocuments, onOpenDocument }: Props) {
   const { projectId, project } = useProject();
   const { user } = useAuth();
-  const canUpload = can(user?.role, "uploadArtifacts");
+  const canUpload = canInProject(user?.role, "uploadArtifacts", project);
   const [uploadOpen, setUploadOpen] = useState(false);
   const overview = useResource(`sbom-overview:${projectId ?? ""}`, async (signal) => {
     const id = projectId ?? "";

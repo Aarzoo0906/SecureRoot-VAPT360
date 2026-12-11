@@ -16,6 +16,14 @@ containment with explicit relationships).
 Structural problems (a line that is not `Tag: value`, an unterminated
 <text>, a tag outside the section it belongs to, a repeated single-valued
 tag) are errors; unknown tags are kept in the provenance with a warning.
+
+Resource use (P1-1, 2026-12-11): the line count and the longest line are
+checked before any per-line work; a multi-line <text> value is collected in
+a list and joined once, and only each newly read line is searched for
+</text> (the former loop rescanned and copied the growing value for every
+line: quadratic on an unterminated <text>); PackageVerificationCode is split
+by hand instead of by a backtracking regex; the parse budget (ctx.deadline)
+is checked for every line.
 """
 from __future__ import annotations
 
@@ -26,10 +34,14 @@ from app.modules.sbom.normalization.models import CanonicalSbom
 from app.modules.sbom.parsers.base import MappingContext
 from app.modules.sbom.parsers.spdx.mapper import map_spdx
 from app.modules.sbom.validation.errors import quote
+from app.modules.sbom.validation.limits import check_line_count, check_line_lengths
 
 _LINE = re.compile(r"^\s*([A-Za-z][A-Za-z0-9]*)\s*:\s?(.*)$", re.S)
 _CHECKSUM = re.compile(r"^\s*([A-Za-z0-9-]+)\s*:\s*(\S+)\s*$")
-_VERIFICATION = re.compile(r"^\s*(\S+)(?:\s*\(\s*excludes\s*:\s*(.*?)\s*\))?\s*$", re.I | re.S)
+# The "(excludes:" opener of a PackageVerificationCode, matched anchored at
+# one position (linear); see _verification_code.
+_EXCLUDES_OPEN = re.compile(r"\s*\(\s*excludes\s*:", re.I)
+_TEXT_OPEN, _TEXT_CLOSE = "<text>", "</text>"
 _MAX_UNRECOGNISED = 100
 
 # tag -> (JSON property, kind) with kind "one" (single value) or "many" (list).
@@ -67,10 +79,19 @@ _SECTION_STARTS = {"PackageName": "packages", "FileName": "files", "SnippetSPDXI
 
 
 def _tokens(text: str, ctx: MappingContext):
-    """(tag, value, line number) for every entry; multi-line <text> values joined."""
+    """(tag, value, line number) for every entry; multi-line <text> values joined.
+
+    Linear in the document: every line is read once. "</text>" cannot span
+    two lines (lines never contain a line break), so only the line just
+    read has to be searched; the pieces are joined once at the end."""
+    check_line_count(text, ctx.limits)          # C-speed, before splitting
     lines = text.splitlines()
+    check_line_lengths(lines, ctx.limits)       # before any per-line regex
+    deadline = ctx.deadline
+    total = len(lines)
     i = 0
-    while i < len(lines):
+    while i < total:
+        deadline.check()
         line, number = lines[i], i + 1
         i += 1
         stripped = line.strip()
@@ -81,18 +102,55 @@ def _tokens(text: str, ctx: MappingContext):
             ctx.issues.error("malformed_line", "line is not 'Tag: value'", f"line {number}")
             continue
         tag, value = match.group(1), match.group(2)
-        if value.lstrip().startswith("<text>"):
-            body = value.lstrip()[len("<text>"):]
-            while "</text>" not in body:
-                if i >= len(lines):
+        opened = value.lstrip()
+        if opened.startswith(_TEXT_OPEN):
+            first = opened[len(_TEXT_OPEN):]
+            parts = [first]
+            closed = _TEXT_CLOSE in first
+            while not closed:
+                if i >= total:
                     ctx.issues.error("unterminated_text", f"<text> value of {quote(tag)} is never closed", f"line {number}")
                     return
-                body += "\n" + lines[i]
+                deadline.check()
+                part = lines[i]
                 i += 1
-            value, _, trailing = body.partition("</text>")
+                parts.append(part)
+                closed = _TEXT_CLOSE in part
+            body = parts[0] if len(parts) == 1 else "\n".join(parts)
+            value, _, trailing = body.partition(_TEXT_CLOSE)
             if trailing.strip():
                 ctx.issues.error("malformed_line", "unexpected content after </text>", f"line {number}")
         yield tag, value.strip(), number
+
+
+def _verification_code(value: str) -> tuple[str, str | None] | None:
+    r"""PackageVerificationCode 'value [(excludes: files)]' -> (value, excludes).
+
+    Same result as the former regex
+    `^\s*(\S+)(?:\s*\(\s*excludes\s*:\s*(.*?)\s*\))?\s*$` (re.I | re.S),
+    which backtracked cubically on long whitespace runs, computed in linear
+    time: the code is the longest prefix of the first non-space run after
+    which the rest is empty or an "(excludes: ...)" group closing at the end."""
+    text = value.strip()
+    if not text:
+        return None
+    run_end = len(text)
+    for index, ch in enumerate(text):
+        if ch.isspace():
+            run_end = index
+            break
+    if run_end == len(text):
+        return text, None            # one token: the excludes group cannot follow
+    if not text.endswith(")"):
+        return None
+    # Candidate split points, longest code first: the end of the run, then
+    # every "(" inside the run (the group must start right there).
+    candidates = [run_end] + [k for k in range(run_end - 1, 0, -1) if text[k] == "("]
+    for k in candidates:
+        opener = _EXCLUDES_OPEN.match(text, k)
+        if opener is not None and opener.end() <= len(text) - 1:
+            return text[:k], text[opener.end():-1].strip()
+    return None
 
 
 def _checksum(value: str, ctx: MappingContext, where: str) -> dict[str, str] | None:
@@ -218,13 +276,13 @@ class _Builder:
                 self.current.setdefault("checksums", []).append(checksum)
             return
         elif self.section == "packages" and tag == "PackageVerificationCode":
-            match = _VERIFICATION.match(value)
-            if match is None:
+            parsed = _verification_code(value)
+            if parsed is None:
                 self.ctx.issues.error("invalid_value", "PackageVerificationCode is not 'value [(excludes: files)]'", where)
                 return
-            code: dict[str, Any] = {"packageVerificationCodeValue": match.group(1)}
-            if match.group(2):
-                code["packageVerificationCodeExcludedFiles"] = [f.strip() for f in match.group(2).split(",") if f.strip()]
+            code: dict[str, Any] = {"packageVerificationCodeValue": parsed[0]}
+            if parsed[1]:
+                code["packageVerificationCodeExcludedFiles"] = [f.strip() for f in parsed[1].split(",") if f.strip()]
             self._set(self.current, "packageVerificationCode", "one", code, tag, where)
             return
         elif self.section == "packages" and tag == "ExternalRef":

@@ -12,13 +12,15 @@
 import { CheckCircle2, ExternalLink, Link2, Unlink, Upload } from "lucide-react";
 import { useState } from "react";
 import { useAuth } from "../../hooks/useAuth";
+import { useProject } from "../../hooks/useProject";
 import { useResource } from "../../hooks/useResource";
+import { projectWritable } from "../../utils/permissions";
 import { ApiError } from "../../services/api";
 import { listProjectAssets } from "../../services/assets";
 import {
   getPromotionEligibility, linkFinding, promoteVulnerability, unlinkFinding, type PromotionEligibility,
 } from "../../services/sbomVulnerabilities";
-import { canPromote, MATCH_CLASS_VIEW, MIN_PROMOTION_REASON, promotionErrorMessage } from "../../utils/sbomVulnerabilities";
+import { canPromote, MATCH_CLASS_VIEW, MIN_PROMOTION_REASON, promotionErrorMessage, unlinkedAssetOptions } from "../../utils/sbomVulnerabilities";
 import { Button } from "../ui/Button";
 import { FormField, Select, Textarea } from "../ui/FormField";
 import { ResourceState } from "../ui/States";
@@ -49,6 +51,9 @@ type Message = { tone: "ok" | "error"; text: string } | null;
 
 function Body({ vulnId, identityKey, projectId, onOpenFinding }: Omit<Props, "label">) {
   const { user } = useAuth();
+  const { project } = useProject();
+  // Promotion and linking need project write; the selected project must be the one this panel acts on.
+  const canAct = canPromote(user?.role) && project?.id === projectId && projectWritable(project);
   const eligibility = useResource(`sbom-promotion:${projectId}:${vulnId}:${identityKey}`,
                                   (signal) => getPromotionEligibility(vulnId, projectId, identityKey, signal));
   // Kept here, outside the reloading content, so a result survives the eligibility reload that follows a change.
@@ -56,7 +61,7 @@ function Body({ vulnId, identityKey, projectId, onOpenFinding }: Omit<Props, "la
   return (
     <div className="space-y-3 border-t border-border px-3 py-3 text-xs">
       <ResourceState state={eligibility.state} onRetry={eligibility.reload} compact>
-        {(e) => <Content e={e} canAct={canPromote(user?.role)} projectId={projectId} vulnId={vulnId} identityKey={identityKey}
+        {(e) => <Content e={e} canAct={canAct} projectId={projectId} vulnId={vulnId} identityKey={identityKey}
                          onChanged={eligibility.reload} onOpenFinding={onOpenFinding} onMessage={setMessage} />}
       </ResourceState>
       {message && (
@@ -76,9 +81,12 @@ function Content({ e, canAct, projectId, vulnId, identityKey, onChanged, onOpenF
   // No SBOM of this component is linked to an asset: the analyst chooses one of the project's assets explicitly.
   const projectAssets = useResource(`sbom-promotion-assets:${projectId}`, (signal) => listProjectAssets(projectId, {}, signal),
                                     { enabled: canAct && e.candidate_assets.length === 0 });
-  const assetOptions = e.candidate_assets.length
+  // D-05: an asset that already has a link for this pair is not offered again; other assets stay promotable.
+  const assetOptions = unlinkedAssetOptions(e.candidate_assets.length
     ? e.candidate_assets.map((a) => ({ value: a.id, label: `${a.name} (${a.target})` }))
-    : (projectAssets.data ?? []).map((a) => ({ value: a.id, label: `${a.name} (${a.target})` }));
+    : (projectAssets.data ?? []).map((a) => ({ value: a.id, label: `${a.name} (${a.target})` })), e.links);
+  const furtherAsset = e.links.length > 0;
+  const selectedAsset = assetOptions.some((o) => o.value === assetId) ? assetId : "";   // a just-linked asset drops out
   const [confirmed, setConfirmed] = useState(false);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -98,7 +106,7 @@ function Content({ e, canAct, projectId, vulnId, identityKey, onChanged, onOpenF
   const reasonOk = reason.trim().length >= MIN_PROMOTION_REASON;
   const promote = (allowRelated = false) => run(async () => {
     const result = await promoteVulnerability(vulnId, projectId, {
-      identityKey, assetId: assetId || null, reason: reason.trim() || null, confirmUncertain: e.requires_confirmation && confirmed,
+      identityKey, assetId: selectedAsset || null, reason: reason.trim() || null, confirmUncertain: e.requires_confirmation && confirmed,
       allowRelated });
     return result.created ? "Finding created in Finding Management." : "Already promoted: the existing finding is linked.";
   });
@@ -155,12 +163,13 @@ function Content({ e, canAct, projectId, vulnId, identityKey, onChanged, onOpenF
           An analyst decided this component is {e.vex?.effective_status?.replace(/_/g, " ")}; it is not promoted. Reopen the VEX decision to reassess.
         </p>
       )}
-      {canAct && !e.blocked_by_vex && e.links.length === 0 && (
+      {canAct && !e.blocked_by_vex && (!furtherAsset || assetOptions.length > 0) && (
         <div className="space-y-2">
-          {e.candidate_assets.length !== 1 && (
+          {furtherAsset && <p className="font-medium text-text-main">Promote for another asset</p>}
+          {(furtherAsset || e.candidate_assets.length !== 1) && (
             <FormField label="Asset of the finding" hint={e.candidate_assets.length ? "The component is in SBOMs of several assets."
               : "No SBOM of this component is linked to an asset: choose the project asset the finding belongs to."}>
-              {(field) => <Select {...field} value={assetId} placeholder="Choose an asset" options={assetOptions}
+              {(field) => <Select {...field} value={selectedAsset} placeholder="Choose an asset" options={assetOptions}
                                   onChange={(v) => setAssetId(v)} />}
             </FormField>
           )}
@@ -174,7 +183,7 @@ function Content({ e, canAct, projectId, vulnId, identityKey, onChanged, onOpenF
             {(field) => <Textarea {...field} rows={2} maxLength={1000} value={reason} onChange={(ev) => setReason(ev.target.value)} />}
           </FormField>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="primary" disabled={busy || (!assetId && e.candidate_assets.length !== 1) || (e.requires_confirmation && (!confirmed || !reasonOk))}
+            <Button size="sm" variant="primary" disabled={busy || (!selectedAsset && (furtherAsset || e.candidate_assets.length !== 1)) || (e.requires_confirmation && (!confirmed || !reasonOk))}
                     onClick={() => promote(false)} icon={<Upload className="h-3.5 w-3.5" aria-hidden="true" />}>Promote to finding</Button>
             {e.related_findings.length > 0 && (
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => promote(true)}>Create a separate finding anyway</Button>
