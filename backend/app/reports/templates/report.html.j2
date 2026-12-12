@@ -394,7 +394,7 @@
     <h4>Review history</h4>
     {% if f.history %}
       <table class="grid compact">
-        <thead><tr><th class="w-when">When</th><th class="w-change">Change</th><th class="w-by">By</th><th>Reason</th></tr></thead>
+        <thead><tr><th class="w-stamp">When</th><th class="w-change">Change</th><th class="w-by">By</th><th>Reason</th></tr></thead>
         <tbody>
         {% for h in f.history %}
           <tr><td class="nowrap">{{ h.at | dt }}</td><td>{{ h.from or "Created" }} → {{ h.to }}</td><td>{{ h.by }}</td><td class="wrap">{{ h.reason or "—" }}</td></tr>
@@ -746,12 +746,12 @@
   {% if fm.findings %}
   <h3>Findings by weakness theme and published category</h3>
   <table class="grid compact">
-    <thead><tr><th class="w-ref">Ref</th><th class="w-title">Finding</th><th class="w-type">CWE</th><th class="w-name">Theme</th><th>Published categories</th></tr></thead>
+    <thead><tr><th class="w-ref">Ref</th><th class="w-find">Finding</th><th class="w-cwe">CWE</th><th class="w-theme">Theme</th><th>Published categories</th></tr></thead>
     <tbody>
     {% for r in fm.findings %}<tr><td class="mono">{{ r.ref }}</td><td class="wrap">{{ r.title }}</td>
       <td class="mono">{% if r.cwe %}{{ r.cwe }}{% else %}<span class="na">None</span>{% endif %}</td>
       <td class="wrap">{{ r.theme }}<br><span class="muted small">by {{ r.basis }}</span></td>
-      <td class="wrap small">{% for c in r.categories %}{{ c.taxonomy }}: {{ c.label }}{{ "" if loop.last else "; " }}{% else %}<span class="na">No published category lists this CWE</span>{% endfor %}</td></tr>{% endfor %}
+      <td class="wrap small">{% for c in r.categories %}<strong>{{ c.taxonomy }}:</strong> {{ c.label }}{% if not loop.last %}<br>{% endif %}{% else %}<span class="na">No published category lists this CWE</span>{% endfor %}</td></tr>{% endfor %}
     </tbody>
   </table>
   {% else %}<p class="na">No findings match the selected report options, so nothing is mapped.</p>{% endif %}
