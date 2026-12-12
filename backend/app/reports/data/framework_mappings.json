@@ -1797,6 +1797,176 @@
    }
   },
   {
+   "key": "mobile_component_exposure",
+   "label": "Mobile component exposure and inter-app communication",
+   "cwe_ids": [
+    925,
+    926,
+    927,
+    939
+   ],
+   "controls": {
+    "iso27001": [
+     {
+      "id": "A.8.26",
+      "title": "Application security requirements"
+     },
+     {
+      "id": "A.8.28",
+      "title": "Secure coding"
+     },
+     {
+      "id": "A.8.3",
+      "title": "Information access restriction"
+     }
+    ],
+    "iso27701": [
+     {
+      "id": "A.3.28",
+      "title": "Application security requirements"
+     }
+    ],
+    "iso42001": [],
+    "pci_dss": [
+     {
+      "id": "6.2.4",
+      "title": "Bespoke and custom software are developed securely"
+     }
+    ],
+    "soc2": [
+     {
+      "id": "CC6.1",
+      "title": "Logical and Physical Access Controls"
+     }
+    ],
+    "hipaa": [
+     {
+      "id": "164.312(a)(1)",
+      "title": "Standard: Access control"
+     }
+    ],
+    "gdpr": [
+     {
+      "id": "Art. 32(1)(b)",
+      "title": "Security of processing - ongoing confidentiality, integrity, availability and resilience"
+     },
+     {
+      "id": "Art. 25",
+      "title": "Data protection by design and by default"
+     }
+    ],
+    "nist_800_53": [
+     {
+      "id": "AC-3",
+      "title": "Access Enforcement"
+     },
+     {
+      "id": "AC-6",
+      "title": "Least Privilege"
+     }
+    ],
+    "cis_v8_1": [
+     {
+      "id": "16.10",
+      "title": "Apply Secure Design Principles in Application Architectures"
+     }
+    ],
+    "dpdp": [
+     {
+      "id": "Rule 6(1)(b)",
+      "title": "DPDP Rules 2025 - Reasonable security safeguards (access control)"
+     }
+    ]
+   }
+  },
+  {
+   "key": "debug_code",
+   "label": "Debug code and features left enabled",
+   "cwe_ids": [
+    11,
+    489
+   ],
+   "controls": {
+    "iso27001": [
+     {
+      "id": "A.8.9",
+      "title": "Configuration management"
+     },
+     {
+      "id": "A.8.25",
+      "title": "Secure development life cycle"
+     },
+     {
+      "id": "A.8.29",
+      "title": "Security testing in development and acceptance"
+     }
+    ],
+    "iso27701": [
+     {
+      "id": "A.3.27",
+      "title": "Secure development life cycle"
+     }
+    ],
+    "iso42001": [],
+    "pci_dss": [
+     {
+      "id": "6.2.3",
+      "title": "Bespoke and custom software are developed securely"
+     },
+     {
+      "id": "2.2.4",
+      "title": "System components are configured and managed securely"
+     }
+    ],
+    "soc2": [
+     {
+      "id": "CC8.1",
+      "title": "Change Management"
+     },
+     {
+      "id": "CC7.1",
+      "title": "System Operations"
+     }
+    ],
+    "hipaa": [],
+    "gdpr": [
+     {
+      "id": "Art. 32(1)(b)",
+      "title": "Security of processing - ongoing confidentiality, integrity, availability and resilience"
+     },
+     {
+      "id": "Art. 25",
+      "title": "Data protection by design and by default"
+     }
+    ],
+    "nist_800_53": [
+     {
+      "id": "CM-7",
+      "title": "Least Functionality"
+     },
+     {
+      "id": "CM-6",
+      "title": "Configuration Settings"
+     },
+     {
+      "id": "SA-11",
+      "title": "Developer Testing and Evaluation"
+     }
+    ],
+    "cis_v8_1": [
+     {
+      "id": "4.8",
+      "title": "Uninstall or Disable Unnecessary Services on Enterprise Assets and Software"
+     },
+     {
+      "id": "16.12",
+      "title": "Implement Code-Level Security Checks"
+     }
+    ],
+    "dpdp": []
+   }
+  },
+  {
    "key": "network_exposure",
    "label": "Network exposure",
    "cwe_ids": [],
