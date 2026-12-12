@@ -2099,9 +2099,10 @@
    "short": "OWASP Top 10:2025",
    "applies_to": [
     "web",
-    "api"
+    "api",
+    "mobile"
    ],
-   "note": "Categories and their mapped CWE lists are OWASP's own. Shown for web application and API findings.",
+   "note": "Categories and their mapped CWE lists are OWASP's own. Shown for web application, API and mobile application findings. OWASP wrote this list for web applications; a mobile finding is placed by its CWE alone, as a cross-reference.",
    "categories": [
     {
      "id": "A01:2025",
@@ -2420,9 +2421,10 @@
    "short": "OWASP Top 10:2021",
    "applies_to": [
     "web",
-    "api"
+    "api",
+    "mobile"
    ],
-   "note": "Superseded by the 2025 edition and shown because it is still widely referenced. CWE-259 is listed by OWASP under two categories.",
+   "note": "Superseded by the 2025 edition and shown because it is still widely referenced. Applied to the same findings as the 2025 edition. CWE-259 is listed by OWASP under two categories.",
    "categories": [
     {
      "id": "A01:2021",

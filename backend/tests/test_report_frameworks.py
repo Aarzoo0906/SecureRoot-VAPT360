@@ -157,3 +157,13 @@ def test_request_accepts_known_framework_keys_only():
         ReportRequest(frameworks=["not-a-framework"])
     with pytest.raises(ValidationError):
         ReportRequest(frameworks=[])
+
+
+def test_shipped_web_top_ten_lists_also_cover_mobile_findings():
+    """A mobile finding is placed in the OWASP web lists by its CWE, as a cross-reference; the API list stays API-only."""
+    finding = {"ref": "F-001", "title": "t", "cwe": "CWE-489", "category_key": "mobile", "cve": None}
+    result = frameworks.build([finding], selected=None)
+    labels = {c["taxonomy"]: c["label"] for c in finding["mapping"]["categories"]}
+    assert labels.get("OWASP Top 10:2025", "").startswith("A02:2025")
+    assert not any(t.startswith("OWASP API") for t in labels)
+    assert result["finding_total"] == 1
