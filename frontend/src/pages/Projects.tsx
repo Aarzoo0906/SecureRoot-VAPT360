@@ -45,10 +45,10 @@ import {
 import { currentProjectAction, filterProjects, formatDate, projectErrorMessage, sortProjects } from "../utils/projects";
 
 const PRIORITY_STYLE: Record<ProjectPriority, string> = {
-  low: "bg-info/15 text-slate-300 ring-info/40",
-  medium: "bg-primary/15 text-blue-300 ring-primary/40",
-  high: "bg-high/15 text-orange-300 ring-high/40",
-  critical: "bg-critical/15 text-red-300 ring-critical/40",
+  low: "bg-info/15 text-text-muted ring-info/40",
+  medium: "bg-primary/15 text-primary-fg ring-primary/40",
+  high: "bg-high/15 text-high-fg ring-high/40",
+  critical: "bg-critical/15 text-critical-fg ring-critical/40",
 };
 
 function PriorityBadge({ priority }: { priority: ProjectPriority }) {
@@ -137,7 +137,7 @@ export function ProjectsPage({ selectedId, onSelect, onOpenClient, onOpenAsset, 
         <span className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
           <Button size="sm" variant="ghost" aria-label={`Edit ${p.name}`} icon={<Pencil className="h-3.5 w-3.5" aria-hidden="true" />}
                   onClick={() => setEditor({ mode: "edit", project: p, clientName: clientNames.get(p.client_id) ?? p.client_id })} />
-          <Button size="sm" variant="ghost" aria-label={`Delete ${p.name}`} icon={<Trash2 className="h-3.5 w-3.5 text-red-300" aria-hidden="true" />}
+          <Button size="sm" variant="ghost" aria-label={`Delete ${p.name}`} icon={<Trash2 className="h-3.5 w-3.5 text-critical-fg" aria-hidden="true" />}
                   onClick={() => setDeleting(p)} />
         </span>
       ) : null },
@@ -278,7 +278,7 @@ function ProjectDetailDrawer({ id, version, clientNames, canManage, onClose, onO
             description={p ? `${clientNames.get(p.client_id) ?? "Client"} · created ${formatDateTime(p.created_at)} · updated ${formatDateTime(p.updated_at)}` : undefined}
             footer={p ? (
               <>
-                {canManage && <Button size="sm" variant="ghost" onClick={() => onDelete(p)} icon={<Trash2 className="h-3.5 w-3.5 text-red-300" aria-hidden="true" />}>Delete</Button>}
+                {canManage && <Button size="sm" variant="ghost" onClick={() => onDelete(p)} icon={<Trash2 className="h-3.5 w-3.5 text-critical-fg" aria-hidden="true" />}>Delete</Button>}
                 {canManage && <Button size="sm" variant="secondary" onClick={() => onEdit(p)} icon={<Pencil className="h-3.5 w-3.5" aria-hidden="true" />}>Edit</Button>}
                 <Button size="sm" variant="primary" title={contextAction.hint} onClick={() => onContextAction(p)}
                         icon={<ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />}>
@@ -413,7 +413,7 @@ export function DeleteProjectDialog({ project, clientName, onCancel, onDeleted }
                    confirmLabel="Delete project" busy={busy} requireText={project?.name}
                    onConfirm={confirm} onCancel={() => { setConflict(null); onCancel(); }}>
       <p>{clientName ? `Client: ${clientName}. ` : ""}Projects with assets, scan jobs or authorization records cannot be deleted; the server refuses and suggests archiving instead.</p>
-      {conflict && <p role="alert" className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-amber-200">{conflict}</p>}
+      {conflict && <p role="alert" className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-warning-fg">{conflict}</p>}
     </ConfirmDialog>
   );
 }

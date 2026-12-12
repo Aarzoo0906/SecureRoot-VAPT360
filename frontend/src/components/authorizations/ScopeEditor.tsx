@@ -99,20 +99,20 @@ export function ScopeEditor({ authorization, entries, assets, canManage, onChang
       </div>
       {entries.length === 0 && <EmptyState compact title="No scope entries yet">Add the assets this authorization covers. At least one entry is needed before approval.</EmptyState>}
       <div className="grid gap-4 sm:grid-cols-2">
-        <EntryList title="Included" rows={included} tone="text-emerald-300" Icon={ShieldCheck} canRemove={canManage && !locked} onRemove={(e) => { setRemoveError(null); setRemoving(e); }} />
-        <EntryList title="Excluded" rows={excluded} tone="text-red-300" Icon={ShieldAlert} canRemove={canManage && !locked} onRemove={(e) => { setRemoveError(null); setRemoving(e); }} />
+        <EntryList title="Included" rows={included} tone="text-success-fg" Icon={ShieldCheck} canRemove={canManage && !locked} onRemove={(e) => { setRemoveError(null); setRemoving(e); }} />
+        <EntryList title="Excluded" rows={excluded} tone="text-critical-fg" Icon={ShieldAlert} canRemove={canManage && !locked} onRemove={(e) => { setRemoveError(null); setRemoving(e); }} />
       </div>
 
       {canManage && !locked && (
         <form onSubmit={submit} noValidate className="space-y-3 rounded-lg border border-border p-3">
           <h4 className="text-xs font-semibold text-text-main">Add to scope</h4>
           {hasApproval && (
-            <p className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[11px] text-amber-200">
+            <p className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[11px] text-warning-fg">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               Adding or removing an entry invalidates approval v{authorization.current_approval_version}; the scope must be approved again afterwards.
             </p>
           )}
-          {errors.banner && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300">{errors.banner}</p>}
+          {errors.banner && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-critical-fg">{errors.banner}</p>}
           <FormField label="Asset" required error={errors.asset} hint={available.length === 0 ? "Every registered asset already has an entry, or the project has no assets yet." : "Only assets registered in this project are listed."}>
             {(c) => <Select {...c} value={assetId} onChange={(v) => { setAssetId(v); setErrors((e) => ({ ...e, asset: undefined })); }} placeholder="Select an asset…" disabled={busy || available.length === 0}
                             options={available.map((a) => ({ value: a.id, label: `${a.name} — ${assetTypeLabel[a.asset_type]} · ${a.target}` }))} />}
@@ -135,8 +135,8 @@ export function ScopeEditor({ authorization, entries, assets, canManage, onChang
       <ConfirmDialog open={removing !== null} title={removing ? `Remove ${removing.asset_target} from scope?` : "Remove scope entry"} tone="danger"
                      confirmLabel="Remove entry" busy={removeBusy} onConfirm={confirmRemove} onCancel={() => { setRemoving(null); setRemoveError(null); }}>
         <p>The {removing?.decision} entry for this asset will be deleted. {hasApproval ? `Approval v${authorization.current_approval_version} will be invalidated and the scope must be approved again.` : ""}</p>
-        {removing?.decision === "excluded" && <p className="mt-2 text-amber-200">Removing an exclusion may make the asset assessable under another authorization that includes it.</p>}
-        {removeError && <p role="alert" className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-amber-200">{removeError}</p>}
+        {removing?.decision === "excluded" && <p className="mt-2 text-warning-fg">Removing an exclusion may make the asset assessable under another authorization that includes it.</p>}
+        {removeError && <p role="alert" className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-warning-fg">{removeError}</p>}
       </ConfirmDialog>
     </section>
   );
@@ -159,7 +159,7 @@ function EntryList({ title, rows, tone, Icon, canRemove, onRemove }: {
               </span>
               {canRemove && (
                 <Button size="sm" variant="ghost" aria-label={`Remove ${e.asset_target} from scope`} onClick={() => onRemove(e)}
-                        icon={<Trash2 className="h-3.5 w-3.5 text-red-300" aria-hidden="true" />} />
+                        icon={<Trash2 className="h-3.5 w-3.5 text-critical-fg" aria-hidden="true" />} />
               )}
             </li>
           ))}

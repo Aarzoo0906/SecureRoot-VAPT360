@@ -20,15 +20,15 @@ const icons: Record<KpiId, LucideIcon> = {
 
 const toneClasses: Record<Exclude<KpiTone, "score">, string> = {
   primary: "bg-primary/15 text-primary ring-primary/30",
-  secondary: "bg-secondary/15 text-secondary ring-secondary/30",
-  warning: "bg-warning/15 text-warning ring-warning/30",
+  secondary: "bg-secondary/15 text-secondary-fg ring-secondary/30",
+  warning: "bg-warning/15 text-warning-fg ring-warning/30",
   critical: "bg-critical/15 text-critical-fg ring-critical/30",
   high: "bg-high/15 text-high-fg ring-high/30",
-  success: "bg-success/15 text-success ring-success/30",
+  success: "bg-success/15 text-success-fg ring-success/30",
 };
 
 const scoreToneClasses = {
-  good: { chip: "bg-success/15 text-success ring-success/30", stroke: "stroke-success" },
+  good: { chip: "bg-success/15 text-success-fg ring-success/30", stroke: "stroke-success" },
   fair: { chip: "bg-low/15 text-low-fg ring-low/30", stroke: "stroke-low" },
   poor: { chip: "bg-high/15 text-high-fg ring-high/30", stroke: "stroke-high" },
   bad: { chip: "bg-critical/15 text-critical-fg ring-critical/30", stroke: "stroke-critical" },

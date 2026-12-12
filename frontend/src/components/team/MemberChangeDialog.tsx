@@ -70,7 +70,7 @@ export function MemberChangeDialog({ change, busy, onCancel, onConfirm }: Props)
           </FormField>
           {confirmation && <p className="text-text-main">{confirmation.body}</p>}
           {promotion && (
-            <label className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-amber-100">
+            <label className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-fg">
               <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} disabled={busy} className="mt-0.5" />
               <span>{ADMIN_ACK}</span>
             </label>

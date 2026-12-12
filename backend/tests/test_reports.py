@@ -177,7 +177,7 @@ def test_clean_redacts_strips_and_bounds():
 ])
 def test_safe_filename(client_name, project_name):
     name = report_context.safe_filename(client_name, project_name, datetime(2026, 11, 13).date())
-    assert re.fullmatch(r"VAPT360-Report-[A-Za-z0-9-]+-[A-Za-z0-9-]+-20261113\.pdf", name), name
+    assert re.fullmatch(r"AutoInspect-Report-[A-Za-z0-9-]+-[A-Za-z0-9-]+-20261113\.pdf", name), name
     assert len(name) <= 130 and "/" not in name and "\\" not in name and ".." not in name
 
 
@@ -215,7 +215,7 @@ def test_pdf_generated_from_project_records_only(client, db, seeded, project_a, 
     assert r.status_code == 200, r.text
     assert r.headers["content-type"] == "application/pdf" and r.content.startswith(b"%PDF")
     disposition = r.headers["content-disposition"]
-    assert re.fullmatch(r'attachment; filename="VAPT360-Report-[A-Za-z0-9-]+-[A-Za-z0-9-]+-\d{8}\.pdf"', disposition), disposition
+    assert re.fullmatch(r'attachment; filename="AutoInspect-Report-[A-Za-z0-9-]+-[A-Za-z0-9-]+-\d{8}\.pdf"', disposition), disposition
     assert r.headers["cache-control"] == "no-store" and r.headers["x-content-type-options"] == "nosniff"
     text, pages = text_of(r.content)
     t = flat(text)

@@ -9,18 +9,18 @@ import {
 import { usePrefersReducedMotion } from "../../../hooks/useMotion";
 import type { ScanPoint, TrendPoint } from "../../../utils/dashboardData";
 
-const AXIS = { stroke: "#8a99b0", fontSize: 11, tickLine: false, axisLine: false } as const;
-const GRID = "#1e293b";
+const AXIS = { stroke: "#5a6480", fontSize: 11, tickLine: false, axisLine: false } as const;
+const GRID = "#dfe5f1";
 const tooltipStyle = {
-  contentStyle: { background: "#16233b", border: "1px solid #273449", borderRadius: 8, fontSize: 12, color: "#f8fafc" },
-  labelStyle: { color: "#f8fafc", fontWeight: 600 },
-  itemStyle: { color: "#cbd5e1" },
-  cursor: { fill: "rgba(148, 163, 184, 0.08)" },
+  contentStyle: { background: "#ffffff", border: "1px solid #c5cfe3", borderRadius: 6, fontSize: 12, color: "#030a35", boxShadow: "0 2px 6px rgb(11 37 69 / 0.08)" },
+  labelStyle: { color: "#030a35", fontWeight: 600 },
+  itemStyle: { color: "#465068" },
+  cursor: { fill: "rgba(11, 37, 69, 0.05)" },
 };
-const legendStyle = { fontSize: 11, color: "#94a3b8", paddingTop: 8 };
+const legendStyle = { fontSize: 11, color: "#465068", paddingTop: 8 };
 
-const TREND_COLORS = { new: "#f87171", resolved: "#10b981", reopened: "#a78bfa", open: "#60a5fa" } as const;
-const SCAN_COLORS = { completed: "#10b981", failed: "#ef4444", other: "#64748b" } as const;
+const TREND_COLORS = { new: "#b3261e", resolved: "#1b7f5a", reopened: "#6b4fa0", open: "#125bfe" } as const;
+const SCAN_COLORS = { completed: "#1b7f5a", failed: "#b3261e", other: "#7c8a99" } as const;
 
 export function TrendChart({ data }: { data: TrendPoint[] }) {
   const reduced = usePrefersReducedMotion();

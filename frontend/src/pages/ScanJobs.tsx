@@ -129,7 +129,7 @@ export function ScanJobsPage({ selectedId, onSelect, onOpenProjects, onOpenAsset
                     icon={<X className="h-3.5 w-3.5" aria-hidden="true" />}>Clear filters</Button>
           )}
         </div>
-        {filterError && <p role="alert" className="px-5 pb-3 text-xs text-red-300">{filterError}</p>}
+        {filterError && <p role="alert" className="px-5 pb-3 text-xs text-critical-fg">{filterError}</p>}
         {!filterError && (
           <ResourceState state={jobs.state} onRetry={refresh} loading={<LoadingState>Loading scan history…</LoadingState>} isEmpty={(r) => r.items.length === 0}
                          empty={<EmptyState icon={<History className="h-6 w-6" aria-hidden="true" />} title={isFiltered(filters) ? "No jobs match these filters" : "No scan jobs yet"}

@@ -55,7 +55,7 @@ export function InvitationsTable<I extends Row>({ rows, caption, scope, currentR
       return (
         <span className="block">
           <span className="block">{formatDateTime(r.expires_at)}</span>
-          {relative && <span className={`block text-[11px] ${r.status === "expired" ? "text-amber-300" : "text-text-dim"}`}>{relative}</span>}
+          {relative && <span className={`block text-[11px] ${r.status === "expired" ? "text-warning-fg" : "text-text-dim"}`}>{relative}</span>}
         </span>
       );
     } },

@@ -121,14 +121,14 @@ export function FindingComments({ findingId, canComment, onAdded }: Props) {
           />
           <div className="flex items-center justify-between gap-2">
             <span id={`comment-help-${findingId}`}
-                  className={`text-[11px] ${length > MAX_COMMENT_LENGTH ? "text-red-300" : "text-text-dim"}`}>
+                  className={`text-[11px] ${length > MAX_COMMENT_LENGTH ? "text-critical-fg" : "text-text-dim"}`}>
               {length}/{MAX_COMMENT_LENGTH} · comments cannot be edited or deleted
             </span>
             <Button type="submit" size="sm" variant="primary" disabled={busy || !draft.trim()}>
               {busy ? "Saving…" : "Add comment"}
             </Button>
           </div>
-          {error && <p role="alert" className="text-[11px] text-red-300">{error}</p>}
+          {error && <p role="alert" className="text-[11px] text-critical-fg">{error}</p>}
         </form>
       ) : (
         <p className="text-[11px] text-text-dim">Viewers can read comments; analysts and admins add them.</p>

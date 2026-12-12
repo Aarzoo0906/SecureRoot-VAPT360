@@ -3,10 +3,10 @@ import type { SbomDocumentSummary, SbomResolutionStatus } from "../../services/s
 import { importStatusView, isUnresolved, RESOLUTION_LABELS, type ImportTone } from "../../utils/sbom";
 
 const TONES: Record<ImportTone, string> = {
-  success: "bg-success/15 text-emerald-300 ring-success/40",
-  warning: "bg-warning/15 text-amber-300 ring-warning/40",
+  success: "bg-success/15 text-success-fg ring-success/40",
+  warning: "bg-warning/15 text-warning-fg ring-warning/40",
   critical: "bg-critical/15 text-critical-fg ring-critical/40",
-  info: "bg-info/15 text-slate-300 ring-info/40",
+  info: "bg-info/15 text-text-muted ring-info/40",
 };
 
 const BASE = "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset";

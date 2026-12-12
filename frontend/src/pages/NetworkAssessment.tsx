@@ -131,7 +131,7 @@ export function NetworkAssessmentPage({ selectedJobId, onSelectJob, onOpenProjec
     { key: "queued", header: "Created", hideBelow: "lg", className: "whitespace-nowrap text-text-muted", render: (j) => formatDateTime(j.queued_at ?? j.created_at) },
     { key: "started", header: "Started", hideBelow: "lg", className: "whitespace-nowrap text-text-muted", render: (j) => formatDateTime(j.started_at) },
     { key: "finished", header: "Finished", hideBelow: "xl", className: "whitespace-nowrap text-text-muted", render: (j) => j.cancelled_at ? `${formatDateTime(j.cancelled_at)} (cancelled)` : (formatDateTime(j.finished_at) + (jobDuration(j) ? ` · ${jobDuration(j)}` : "")) },
-    { key: "error", header: "Error", hideBelow: "md", className: "max-w-xs text-text-muted", render: (j) => j.error_message ? <span className="line-clamp-2 text-red-300">{j.error_message}</span> : "—" },
+    { key: "error", header: "Error", hideBelow: "md", className: "max-w-xs text-text-muted", render: (j) => j.error_message ? <span className="line-clamp-2 text-critical-fg">{j.error_message}</span> : "—" },
   ];
 
   const header = (
@@ -144,7 +144,7 @@ export function NetworkAssessmentPage({ selectedJobId, onSelectJob, onOpenProjec
         {projectId && <Button size="sm" variant="ghost" onClick={refresh} icon={<RefreshCw className={`h-3.5 w-3.5 ${jobs.refreshing ? "animate-spin" : ""}`} aria-hidden="true" />}>Refresh</Button>}
       </div>
       <p className="flex items-start gap-2 rounded-lg border border-border bg-surface-card px-3 py-2 text-xs text-text-muted">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" aria-hidden="true" />
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success-fg" aria-hidden="true" />
         Only assets explicitly covered by an active, approved authorization may be assessed. The backend decides eligibility when the job is queued and again when a worker picks it up; this page shows those decisions and cannot override them.
       </p>
     </div>
@@ -200,7 +200,7 @@ export function NetworkAssessmentPage({ selectedJobId, onSelectJob, onOpenProjec
         <Card>
           <CardHeader title="3. Authorization review" description="Decision returned by the backend for this asset and the network module." />
           <div className="px-5 pb-5">
-            {decisions.state.kind === "error" ? <p role="alert" className="text-xs text-red-300">Could not load the decision: {decisions.state.message}</p>
+            {decisions.state.kind === "error" ? <p role="alert" className="text-xs text-critical-fg">Could not load the decision: {decisions.state.message}</p>
               : decision ? <NetworkAuthorizationReview decision={decision} onOpenAuthorization={onOpenAuthorization} />
               : <LoadingState>Evaluating authorization…</LoadingState>}
           </div>
@@ -222,14 +222,14 @@ export function NetworkAssessmentPage({ selectedJobId, onSelectJob, onOpenProjec
           </div>
           {warnings.length > 0 && (
             <ul className="space-y-2 px-5 pb-5" aria-label="Warnings">
-              {warnings.map((w) => <li key={w} className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-amber-200"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{w}</li>)}
+              {warnings.map((w) => <li key={w} className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-fg"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{w}</li>)}
             </ul>
           )}
           <div className="flex flex-wrap items-center gap-3 border-t border-border px-5 py-3">
             {canSubmit
               ? <Button size="sm" variant="primary" disabled={!approved || busy} onClick={() => { setSubmitError(null); setConfirming(true); }} icon={<Play className="h-3.5 w-3.5" aria-hidden="true" />}>Review and queue assessment</Button>
               : <p className="text-xs text-text-dim">Analysts and administrators can queue assessments; your role can view this page only.</p>}
-            {canSubmit && !approved && decision && <p className="text-xs text-amber-200">Blocked by the authorization decision above.</p>}
+            {canSubmit && !approved && decision && <p className="text-xs text-warning-fg">Blocked by the authorization decision above.</p>}
           </div>
         </Card>
       )}

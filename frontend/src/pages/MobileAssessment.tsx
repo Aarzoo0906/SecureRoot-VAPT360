@@ -143,7 +143,7 @@ export function MobileAssessmentPage({ selectedJobId, onSelectJob, onOpenProject
     { key: "outcome", header: "Outcome", hideBelow: "md", className: "text-text-muted", render: (j) => outcomeText(j) ?? "—" },
     { key: "queued", header: "Queued", hideBelow: "lg", className: "whitespace-nowrap text-text-muted", render: (j) => formatDateTime(j.queued_at ?? j.created_at) },
     { key: "finished", header: "Finished", hideBelow: "lg", className: "whitespace-nowrap text-text-muted", render: (j) => formatDateTime(j.finished_at) + (jobDuration(j) ? ` · ${jobDuration(j)}` : "") },
-    { key: "error", header: "Error", hideBelow: "md", className: "max-w-xs", render: (j) => j.error_message ? <span className="line-clamp-2 text-red-300">{j.error_message}</span> : "—" },
+    { key: "error", header: "Error", hideBelow: "md", className: "max-w-xs", render: (j) => j.error_message ? <span className="line-clamp-2 text-critical-fg">{j.error_message}</span> : "—" },
   ];
 
   const header = (
@@ -156,7 +156,7 @@ export function MobileAssessmentPage({ selectedJobId, onSelectJob, onOpenProject
         {projectId && <Button size="sm" variant="ghost" onClick={refresh} icon={<RefreshCw className={`h-3.5 w-3.5 ${jobs.refreshing ? "animate-spin" : ""}`} aria-hidden="true" />}>Refresh</Button>}
       </div>
       <p className="flex items-start gap-2 rounded-lg border border-border bg-surface-card px-3 py-2 text-xs text-text-muted">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" aria-hidden="true" />
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success-fg" aria-hidden="true" />
         Static analysis only. The app is never installed or run, and MobSF has no network access. Upload only apps you are authorized to assess. iOS (IPA) and dynamic analysis are not part of this release.
       </p>
     </div>
@@ -207,7 +207,7 @@ export function MobileAssessmentPage({ selectedJobId, onSelectJob, onOpenProject
                 <span className="text-[11px] text-text-dim">.apk only · up to 100 MiB</span>
               </div>
             )}
-            {uploadError && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300">{uploadError}</p>}
+            {uploadError && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-critical-fg">{uploadError}</p>}
             <ResourceState state={artifacts.state} onRetry={artifacts.reload} compact isEmpty={(rows) => rows.length === 0}
                            empty={<p className="text-xs text-text-dim">No APK uploaded for this app yet.</p>}>
               {(rows) => (
@@ -221,7 +221,7 @@ export function MobileAssessmentPage({ selectedJobId, onSelectJob, onOpenProject
                           <span className="block truncate font-mono text-[11px] text-text-dim">{formatBytes(a.size_bytes)} · {a.entry_count} entries · SHA-256 {a.sha256.slice(0, 16)}… · {formatDateTime(a.created_at)}</span>
                         </span>
                       </label>
-                      {canDeleteArtifact && <Button size="sm" variant="ghost" aria-label={`Delete ${a.file_name}`} onClick={() => setDeleting(a)} icon={<Trash2 className="h-3.5 w-3.5 text-red-300" aria-hidden="true" />} />}
+                      {canDeleteArtifact && <Button size="sm" variant="ghost" aria-label={`Delete ${a.file_name}`} onClick={() => setDeleting(a)} icon={<Trash2 className="h-3.5 w-3.5 text-critical-fg" aria-hidden="true" />} />}
                     </li>
                   ))}
                 </ul>
@@ -238,15 +238,15 @@ export function MobileAssessmentPage({ selectedJobId, onSelectJob, onOpenProject
           <div className="space-y-3 px-5 pb-5 text-xs">
             <ResourceState state={decision.state} onRetry={decision.reload} compact>
               {(d) => (
-                <div className={`rounded-lg border px-3 py-2 ${d.approved ? "border-success/40 bg-success/10 text-emerald-200" : "border-warning/40 bg-warning/10 text-amber-200"}`}>
+                <div className={`rounded-lg border px-3 py-2 ${d.approved ? "border-success/40 bg-success/10 text-success-fg" : "border-warning/40 bg-warning/10 text-warning-fg"}`}>
                   <p className="font-medium">{d.approved ? `Approved under ${d.authorization_reference ?? "an authorization"} (approval v${d.approval_version ?? "?"})` : "Not approved for mobile assessment"}</p>
                   <p className="mt-0.5">{d.detail}</p>
                   {d.authorization_id && <button type="button" className="mt-1 inline-flex items-center gap-1 text-primary hover:underline" onClick={() => onOpenAuthorization(d.authorization_id ?? "")}>Open authorization <ExternalLink className="h-3 w-3" aria-hidden="true" /></button>}
                 </div>
               )}
             </ResourceState>
-            {!profile && profiles.state.kind === "ready" && <p className="flex items-center gap-2 text-amber-200"><AlertTriangle className="h-4 w-4" aria-hidden="true" />No enabled mobile static-analysis profile is available.</p>}
-            {queueError && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-red-300">{queueError}</p>}
+            {!profile && profiles.state.kind === "ready" && <p className="flex items-center gap-2 text-warning-fg"><AlertTriangle className="h-4 w-4" aria-hidden="true" />No enabled mobile static-analysis profile is available.</p>}
+            {queueError && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-critical-fg">{queueError}</p>}
             {canSubmit ? (
               <div className="flex flex-wrap items-center gap-3">
                 <Button size="sm" variant="primary" disabled={!approved || !artifact || !profile || queueing} onClick={queue} icon={<Play className="h-3.5 w-3.5" aria-hidden="true" />}>
@@ -302,7 +302,7 @@ function MobileResults({ job, isAdmin, onOpenFinding }: { job: ScanJob; isAdmin:
                          empty={<p className="mt-1 text-text-dim">No completed-analysis summary for this job (it did not complete successfully).</p>}>
             {(rows) => (
               <dl className="mt-2 grid grid-cols-[10rem_1fr] gap-x-3 gap-y-1">
-                {mobileExecutionSummary(rows[0].metadata).map((r) => <div key={r.label} className="contents"><dt className="text-text-dim">{r.label}</dt><dd className={r.value.startsWith("INCOMPLETE") ? "text-amber-200" : "text-text-main"}>{r.value}</dd></div>)}
+                {mobileExecutionSummary(rows[0].metadata).map((r) => <div key={r.label} className="contents"><dt className="text-text-dim">{r.label}</dt><dd className={r.value.startsWith("INCOMPLETE") ? "text-warning-fg" : "text-text-main"}>{r.value}</dd></div>)}
               </dl>
             )}
           </ResourceState>
@@ -311,7 +311,7 @@ function MobileResults({ job, isAdmin, onOpenFinding }: { job: ScanJob; isAdmin:
       <section className="rounded-lg border border-border p-3" aria-labelledby="mobile-perm-title">
         <h4 id="mobile-perm-title" className="font-semibold text-text-main">Dangerous permissions</h4>
         {findings.state.kind === "ready" && (permissions.length
-          ? <ul className="mt-1 flex flex-wrap gap-1">{permissions.map((p) => <li key={p} className="rounded bg-surface-base px-1.5 py-0.5 font-mono text-[11px] text-amber-200">{p}</li>)}</ul>
+          ? <ul className="mt-1 flex flex-wrap gap-1">{permissions.map((p) => <li key={p} className="rounded bg-surface-base px-1.5 py-0.5 font-mono text-[11px] text-warning-fg">{p}</li>)}</ul>
           : <p className="mt-1 text-text-dim">None reported for this app.</p>)}
       </section>
       <section className="rounded-lg border border-border p-3" aria-labelledby="mobile-findings-title">

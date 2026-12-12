@@ -125,7 +125,7 @@ function ReviewBody({ projectId, pair, canWrite, onChanged }: { projectId: strin
           <dd><ReviewStateBadge state={pair.review_state} /></dd>
           <dt className="text-text-dim">Stated VEX status (advisory)</dt>
           <dd className="flex flex-wrap items-center gap-2"><VexStatusBadge status={pair.vex_status} />
-            {pair.conflict && <span className="text-amber-300">Publishers disagree</span>}</dd>
+            {pair.conflict && <span className="text-warning-fg">Publishers disagree</span>}</dd>
           <dt className="text-text-dim">Effective status</dt>
           <dd className="flex flex-wrap items-center gap-2"><VexStatusBadge status={pair.effective_status} /><SourceBadge source={pair.effective_source} /></dd>
           {pair.component?.purl && <><dt className="text-text-dim">Package URL</dt><dd className="font-mono break-all text-text-main">{pair.component.purl}</dd></>}
@@ -170,7 +170,7 @@ function ReviewBody({ projectId, pair, canWrite, onChanged }: { projectId: strin
         <section aria-label="Current decision" className="space-y-1 rounded-lg border border-border bg-surface-raised/40 p-3 text-xs">
           <p className="flex flex-wrap items-center gap-2 font-medium text-text-main">
             Analyst decision v{decision.version}: <VexStatusBadge status={decision.status} />
-            {decision.state === "reopened" && <span className="text-amber-300">Reopened</span>}
+            {decision.state === "reopened" && <span className="text-warning-fg">Reopened</span>}
           </p>
           <p className="text-text-muted">{justificationLabel(decision.justification)} · updated {when(decision.updated_at)}</p>
           {decision.comment && <p className="whitespace-pre-line break-words text-text-main">{decision.comment}</p>}

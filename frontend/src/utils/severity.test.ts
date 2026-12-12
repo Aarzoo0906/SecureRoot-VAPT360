@@ -24,7 +24,7 @@ describe("contrast computation", () => {
   it("text-dim reaches 4.5:1 on the card surface (and on the page base)", () => {
     const dim = token("color-text-dim");
     const card = token("color-surface-card");
-    assert.equal(card, "#111c30");
+    assert.equal(card, "#ffffff");
     assert.ok(contrastRatio(dim, card) >= 4.5, `text-dim ${dim} on card: ${contrastRatio(dim, card).toFixed(2)}`);
     assert.ok(contrastRatio(dim, token("color-surface-base")) >= 4.5);
     assert.ok(contrastRatio(dim, token("color-surface-raised")) >= 4.5);

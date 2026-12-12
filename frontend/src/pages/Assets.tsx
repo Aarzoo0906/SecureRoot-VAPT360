@@ -78,7 +78,7 @@ export function AssetsPage({ selectedId, onSelect, onOpenProjects, onOpenAuthori
         <span className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
           <Button size="sm" variant="ghost" aria-label={`Edit ${a.name}`} icon={<Pencil className="h-3.5 w-3.5" aria-hidden="true" />}
                   onClick={() => setEditor({ mode: "edit", asset: a, projectName })} />
-          <Button size="sm" variant="ghost" aria-label={`Delete ${a.name}`} icon={<Trash2 className="h-3.5 w-3.5 text-red-300" aria-hidden="true" />}
+          <Button size="sm" variant="ghost" aria-label={`Delete ${a.name}`} icon={<Trash2 className="h-3.5 w-3.5 text-critical-fg" aria-hidden="true" />}
                   onClick={() => setDeleting(a)} />
         </span>
       ) : null },
@@ -124,7 +124,7 @@ export function AssetsPage({ selectedId, onSelect, onOpenProjects, onOpenAuthori
   return (
     <div className="space-y-4">
       {header}
-      {projectState === "error" && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300">The selected project could not be loaded.</p>}
+      {projectState === "error" && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-critical-fg">The selected project could not be loaded.</p>}
 
       <Card>
         <div className="flex flex-wrap items-end gap-3 px-5 py-3">
@@ -185,11 +185,11 @@ export function AssetsPage({ selectedId, onSelect, onOpenProjects, onOpenAuthori
 
 export function ScopeBadge({ approved }: { approved: boolean }) {
   return approved ? (
-    <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300 ring-1 ring-inset ring-success/40">
+    <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success-fg ring-1 ring-inset ring-success/40">
       <ShieldCheck className="h-3 w-3" aria-hidden="true" /> Approved scope
     </span>
   ) : (
-    <span className="inline-flex items-center gap-1 rounded-full bg-info/15 px-2 py-0.5 text-[11px] font-medium text-slate-300 ring-1 ring-inset ring-info/40">
+    <span className="inline-flex items-center gap-1 rounded-full bg-info/15 px-2 py-0.5 text-[11px] font-medium text-text-muted ring-1 ring-inset ring-info/40">
       <ShieldAlert className="h-3 w-3" aria-hidden="true" /> Not approved
     </span>
   );
@@ -210,7 +210,7 @@ function AssetDetailDrawer({ id, version, projectName, canManage, onClose, onOpe
             description={a ? `${assetTypeLabel[a.asset_type]} in ${projectName} · registered ${formatDateTime(a.created_at)} · updated ${formatDateTime(a.updated_at)}` : undefined}
             footer={a && canManage ? (
               <>
-                <Button size="sm" variant="ghost" onClick={() => onDelete(a)} icon={<Trash2 className="h-3.5 w-3.5 text-red-300" aria-hidden="true" />}>Delete</Button>
+                <Button size="sm" variant="ghost" onClick={() => onDelete(a)} icon={<Trash2 className="h-3.5 w-3.5 text-critical-fg" aria-hidden="true" />}>Delete</Button>
                 <Button size="sm" variant="primary" onClick={() => onEdit(a)} icon={<Pencil className="h-3.5 w-3.5" aria-hidden="true" />}>Edit</Button>
               </>
             ) : undefined}>
@@ -249,7 +249,7 @@ function AssetDetailDrawer({ id, version, projectName, canManage, onClose, onOpe
               <ResourceState state={decision.state} onRetry={decision.reload} compact>
                 {(d) => (
                   <div className="mt-3 space-y-2 text-xs">
-                    <p className={`font-medium ${d.approved ? "text-emerald-300" : "text-amber-200"}`}>{decisionLabel[d.reason] ?? d.reason}</p>
+                    <p className={`font-medium ${d.approved ? "text-success-fg" : "text-warning-fg"}`}>{decisionLabel[d.reason] ?? d.reason}</p>
                     <p className="text-text-muted">{d.detail}</p>
                     {d.authorization_reference && (
                       <p className="text-text-dim">Authorization{" "}
@@ -311,7 +311,7 @@ export function DeleteAssetDialog({ asset, onCancel, onDeleted }: { asset: Asset
     <ConfirmDialog open={asset !== null} title={asset ? `Delete ${asset.name}?` : "Delete asset"} tone="danger" confirmLabel="Delete asset"
                    busy={busy} requireText={asset?.name} onConfirm={confirm} onCancel={() => { setConflict(null); onCancel(); }}>
       <p><span className="font-mono text-text-main">{asset?.target}</span>. Assets with scan jobs, findings or scope entries cannot be deleted; the server refuses rather than erasing history.</p>
-      {conflict && <p role="alert" className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-amber-200">{conflict}</p>}
+      {conflict && <p role="alert" className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-warning-fg">{conflict}</p>}
     </ConfirmDialog>
   );
 }

@@ -42,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     from app.core.config import get_settings
 
     settings = get_settings()
-    parser = argparse.ArgumentParser(description="VAPT360 worker healthcheck")
+    parser = argparse.ArgumentParser(description="AutoInspect worker healthcheck")
     parser.add_argument("--max-age", type=float, default=float(settings.worker_stale_seconds))
     args = parser.parse_args(argv)
     if not settings.worker_health_file:

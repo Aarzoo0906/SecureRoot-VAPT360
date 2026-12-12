@@ -343,3 +343,33 @@ def test_nothing_recorded_is_not_sent_to_the_model(api, analyst, project_b, fake
         assert body["empty"] is True and body["ai_generated"] is False and body["model"] is None
         assert "not evidence that the systems are secure" in body["content"]
     assert fake.calls == []
+
+
+# ---------------------------------------------------------------- attack-path analysis (2026-12-12)
+
+def test_attack_path_analysis_sends_path_fields_for_one_project(api, db, analyst, project_a, asset_a, seeded, fake):
+    asset_a.name, asset_a.exposure, asset_a.criticality = "Customer portal", "internet_facing", "high"
+    xss = seeded["Cross Site Scripting (Reflected)"]
+    xss.cvss_vector = "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+    db.commit()
+    r = as_user(api, analyst).post("/api/v1/ai/attack-paths", json={"project_id": str(project_a.id)})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["feature"] == "attack_path" and body["ai_generated"] is True
+    assert body["scope"]["findings_total"] == 2 and body["scope"]["findings_sent"] == 2
+    data = _scan_data(fake.last_prompt)
+    listed = {f["title"]: f for f in data["active_findings_listed"]}
+    assert "Project B header" not in listed
+    item = listed["Cross Site Scripting (Reflected)"]
+    assert item["attack_vector"] == "N" and item["user_interaction"] == "R" and item["impact_availability"] == "N"
+    assert item["asset"] == "Customer portal" and item["asset_exposure"] == "internet_facing"
+    # A finding without a vector is sent as unknown, never as a default.
+    assert listed["Missing Anti-clickjacking Header"]["attack_vector"] is None
+    assert "a.example.com" not in json.dumps([f["asset"] for f in data["active_findings_listed"]])
+    assert "Likely attack paths:" in fake.last_prompt and LEAKED_TOKEN not in fake.last_prompt
+
+
+def test_attack_path_analysis_access_and_empty_scope(api, db, analyst, viewer, project_a, project_b, fake):
+    assert as_user(api, viewer).post("/api/v1/ai/attack-paths", json={"project_id": str(project_a.id)}).status_code == 403
+    body = as_user(api, analyst).post("/api/v1/ai/attack-paths", json={"project_id": str(project_a.id)}).json()
+    assert body["empty"] is True and body["ai_generated"] is False and fake.calls == []

@@ -28,11 +28,11 @@ export function ScannerCapabilityPanel({ scanner, profile, warnings }: Props) {
           <h4 id="cap-templates" className="font-medium text-text-main">Template inventory — Nuclei {NUCLEI_VERSION}, nuclei-templates {NUCLEI_TEMPLATES_RELEASE}</h4>
           <div className="mt-2 grid gap-3 md:grid-cols-2">
             <div>
-              <p className="text-[11px] font-medium text-emerald-300">Enabled HTTP templates: {NUCLEI_ENABLED_TEMPLATES.length}</p>
+              <p className="text-[11px] font-medium text-success-fg">Enabled HTTP templates: {NUCLEI_ENABLED_TEMPLATES.length}</p>
               <ul className="mt-1 space-y-0.5 text-[11px] text-text-muted">{NUCLEI_ENABLED_TEMPLATES.map((t) => <li key={t.file}>{t.label} <span className="font-mono text-text-dim">{t.file}</span> — {t.requests}</li>)}</ul>
             </div>
             <div>
-              <p className="text-[11px] font-medium text-amber-200">Vendored but disabled TLS templates: {NUCLEI_DISABLED_TEMPLATES.length}</p>
+              <p className="text-[11px] font-medium text-warning-fg">Vendored but disabled TLS templates: {NUCLEI_DISABLED_TEMPLATES.length}</p>
               <ul className="mt-1 space-y-0.5 text-[11px] text-text-dim">{NUCLEI_DISABLED_TEMPLATES.map((t) => <li key={t.file}>{t.label} <span className="font-mono">{t.file}</span></li>)}</ul>
               <p className="mt-1 text-[11px] text-text-dim">{NUCLEI_TLS_DISABLED_REASON}</p>
             </div>
@@ -52,7 +52,7 @@ export function ScannerCapabilityPanel({ scanner, profile, warnings }: Props) {
 
       {warnings.length > 0 && (
         <ul className="space-y-2" aria-label="Warnings">
-          {warnings.map((w) => <li key={w} className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-amber-200"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{w}</li>)}
+          {warnings.map((w) => <li key={w} className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-fg"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{w}</li>)}
         </ul>
       )}
     </div>

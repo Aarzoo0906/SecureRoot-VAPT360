@@ -9,11 +9,11 @@
  * States: idle, loading, answer, "nothing recorded", not configured, unavailable, rate limited, timeout,
  * invalid input, not permitted, session expired.
  */
-import { AlertTriangle, Bot, Sparkles, Wrench } from "lucide-react";
+import { AlertTriangle, Bot, Download, Sparkles, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useAiAssistant } from "../../hooks/useAiAssistant";
-import { executiveSummary, explainFinding, remediateFinding, summariseFindings } from "../../services/ai";
-import { FEATURE_LABEL, describeAiError, provenance, type AiAnswer, type AiErrorView, type AiFeature } from "../../utils/ai";
+import { attackPathAnalysis, executiveSummary, explainFinding, remediateFinding, summariseFindings } from "../../services/ai";
+import { FEATURE_LABEL, answerAsMarkdown, describeAiError, provenance, type AiAnswer, type AiErrorView, type AiFeature } from "../../utils/ai";
 import { formatDateTime } from "../../utils/findings";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
@@ -186,5 +186,58 @@ export function AiSummaryPanel({ feature, projectId, projectName }: {
         <RunBody run={run} retry={go} />
       </div>
     </Card>
+  );
+}
+
+function download(name: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+/** Attack-path map card: AI-written attack-path and vulnerability analysis of the project, downloadable as Markdown. */
+export function AiAttackPathAnalysis({ projectId, projectName, mapSummary }: { projectId: string; projectName: string | null; mapSummary: string }) {
+  const ai = useAiAssistant();
+  const { run, start } = useAiRun();
+  if (!ai.enabled) {
+    return <p className="border-t border-border pt-3 text-[11px] text-text-dim">AI attack-path analysis is off: the AI assistant module is not enabled on this server.</p>;
+  }
+  const usable = ai.canUse && ai.configured !== false;
+  const go = () => void start("attack_path", (signal) => attackPathAnalysis(projectId, signal));
+  const answer = run.kind === "answer" && !run.answer.empty ? run.answer : null;
+  const save = () => {
+    if (!answer) return;
+    const scope = projectName ?? "selected project";
+    download(`attack-path-analysis-${scope.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project"}.md`,
+      answerAsMarkdown(answer, `Attack-path and vulnerability analysis: ${scope}`, [mapSummary ? `Attack path map: ${mapSummary}` : ""]));
+  };
+  return (
+    <section aria-label="AI attack-path analysis" className="space-y-2 border-t border-border pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="flex items-center gap-1.5 text-xs font-semibold text-text-main">
+          <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />{FEATURE_LABEL.attack_path}
+        </h4>
+        {usable && (
+          <div className="flex flex-wrap gap-2">
+            {answer && <Button size="sm" variant="ghost" onClick={save} icon={<Download className="h-3.5 w-3.5" aria-hidden="true" />}>Download (.md)</Button>}
+            <Button size="sm" variant={run.kind === "answer" ? "ghost" : "primary"} onClick={go} disabled={run.kind === "loading"}
+                    icon={<Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}>
+              {run.kind === "answer" ? "Regenerate" : "Analyse paths with AI"}
+            </Button>
+          </div>
+        )}
+      </div>
+      <Unavailable canUse={ai.canUse} configured={ai.configured} reason={ai.reason} />
+      {run.kind === "idle" && usable && (
+        <p className="text-[11px] text-text-dim">
+          Writes likely attack paths, a vulnerability analysis and remediation priorities from the recorded findings. Advisory only: every path is a
+          hypothesis for an analyst to verify, and asset host names and addresses are not sent to the model.
+        </p>
+      )}
+      <RunBody run={run} retry={go} />
+    </section>
   );
 }

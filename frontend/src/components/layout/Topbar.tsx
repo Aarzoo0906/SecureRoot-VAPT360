@@ -26,7 +26,7 @@ export function Topbar({ title, breadcrumbs, onOpenMobileNav, health }: TopbarPr
   // The platform operator has no tenant data: tenant widgets would only 403.
   const tenantUser = user?.role !== "super_admin";
   return (
-    <header className="sticky top-0 z-20 flex h-16 items-center gap-1.5 border-b border-border bg-surface-base/90 px-3 backdrop-blur sm:gap-3 sm:px-6">
+    <header className="sticky top-0 z-20 flex h-16 items-center gap-1.5 border-b border-border bg-surface-card px-3 sm:gap-3 sm:px-6">
       <button
         type="button"
         onClick={onOpenMobileNav}

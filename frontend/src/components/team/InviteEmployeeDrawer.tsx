@@ -101,7 +101,7 @@ export function InviteEmployeeDrawer({ open, onClose, onCreated }: Props) {
             </>}>
       {result ? <InviteResult result={result} /> : (
         <form id="invite-employee-form" onSubmit={submit} className="space-y-4" noValidate>
-          {errors.form && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300">{errors.form}</p>}
+          {errors.form && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-critical-fg">{errors.form}</p>}
           <FormField label="Employee name" error={errors.name} hint="Optional. They can change it when they accept.">
             {(field) => <Input {...field} autoComplete="off" value={name} maxLength={150} onChange={(e) => setName(e.target.value)} />}
           </FormField>
@@ -113,7 +113,7 @@ export function InviteEmployeeDrawer({ open, onClose, onCreated }: Props) {
           </FormField>
           {role === "admin" && (
             <div className="space-y-1">
-              <label className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-amber-100">
+              <label className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-fg">
                 <input type="checkbox" checked={ack} onChange={(e) => { setAck(e.target.checked); setErrors((x) => ({ ...x, adminAcknowledged: undefined })); }}
                        disabled={busy} className="mt-0.5" aria-invalid={errors.adminAcknowledged ? true : undefined} />
                 <span>{ADMIN_ACK}</span>
@@ -134,7 +134,7 @@ function InviteResult({ result }: { result: InvitationCreated }) {
       <p className="text-text-main">
         Invitation created for <strong>{result.invitation.email}</strong> as {roleLabel(result.invitation.role)}.
       </p>
-      <p className={result.emailed ? "text-text-main" : "font-medium text-amber-200"}>{deliveryText(result)}</p>
+      <p className={result.emailed ? "text-text-main" : "font-medium text-warning-fg"}>{deliveryText(result)}</p>
       {!result.emailed && result.dev_invite_url && (
         <DevLinkBox title="Development/testing link — no e-mail was sent" url={result.dev_invite_url}
                     note="E-mail delivery is not configured, so the backend returned the invitation link for testing. Send it to the person over a trusted channel; it works once." />

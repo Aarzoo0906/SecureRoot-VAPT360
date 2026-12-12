@@ -41,7 +41,7 @@ export function JobComparison({ job, projectId, onOpenFinding }: { job: ScanJob;
         <GitCompare className="h-3.5 w-3.5" aria-hidden="true" /> Compare with an earlier scan
       </h4>
       {candidates.state.kind === "loading" && <LoadingState compact>Finding earlier scans…</LoadingState>}
-      {candidates.state.kind === "error" && <p role="alert" className="text-xs text-red-300">{candidates.state.message}</p>}
+      {candidates.state.kind === "error" && <p role="alert" className="text-xs text-critical-fg">{candidates.state.message}</p>}
       {unavailable && <p className="text-xs text-text-dim">{unavailable}</p>}
 
       {!unavailable && baselines.length > 0 && (
@@ -60,7 +60,7 @@ export function JobComparison({ job, projectId, onOpenFinding }: { job: ScanJob;
 
       {baselineId && comparison.state.kind === "loading" && <LoadingState compact>Comparing…</LoadingState>}
       {baselineId && comparison.state.kind === "error" && (
-        <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-amber-200">
+        <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-fg">
           {comparisonErrorMessage(comparison.state.error)}
         </p>
       )}
@@ -74,7 +74,7 @@ export function JobComparison({ job, projectId, onOpenFinding }: { job: ScanJob;
               Matching uses the platform's finding fingerprints; nothing is changed by viewing this comparison.
             </p>
             {c.warnings.length > 0 && (
-              <ul role="note" aria-label="Comparison caveats" className="space-y-1 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[11px] text-amber-200">
+              <ul role="note" aria-label="Comparison caveats" className="space-y-1 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[11px] text-warning-fg">
                 {c.warnings.map((w) => <li key={w}>Caveat: {w}</li>)}
               </ul>
             )}

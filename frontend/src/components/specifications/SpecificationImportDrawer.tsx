@@ -21,7 +21,7 @@ import { InventoryTable } from "./InventoryTable";
 
 interface Props { asset: Asset; onClose: () => void; onImported: (spec: Specification) => void }
 
-const TONE = { ok: "text-emerald-300", warn: "text-amber-200", dim: "text-text-dim", bad: "text-red-300" } as const;
+const TONE = { ok: "text-success-fg", warn: "text-warning-fg", dim: "text-text-dim", bad: "text-critical-fg" } as const;
 
 export function SpecificationImportDrawer({ asset, onClose, onImported }: Props) {
   const toast = useToast();
@@ -118,7 +118,7 @@ export function SpecificationImportDrawer({ asset, onClose, onImported }: Props)
         </section>
 
         {error && (
-          <div role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300">
+          <div role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-critical-fg">
             <p className="flex items-start gap-2"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{error}</p>
             {Object.keys(issues).length > 0 && <ul className="mt-2 space-y-0.5 pl-6">{Object.entries(issues).slice(0, 20).map(([p, m]) => <li key={p}><span className="font-mono text-text-dim">{prettyPath(p)}</span>: {m}</li>)}</ul>}
           </div>
@@ -128,16 +128,16 @@ export function SpecificationImportDrawer({ asset, onClose, onImported }: Props)
           <section aria-labelledby="val-title" className="space-y-4 rounded-lg border border-border p-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 id="val-title" className="flex items-center gap-2 text-xs font-semibold text-text-main">
-                {result.valid ? <CheckCircle2 className="h-4 w-4 text-emerald-300" aria-hidden="true" /> : <ShieldAlert className="h-4 w-4 text-red-300" aria-hidden="true" />}
+                {result.valid ? <CheckCircle2 className="h-4 w-4 text-success-fg" aria-hidden="true" /> : <ShieldAlert className="h-4 w-4 text-critical-fg" aria-hidden="true" />}
                 {result.valid ? (result.warnings.length ? "Valid with warnings" : "Valid") : "Invalid"} — OpenAPI {result.spec_version || "?"}{result.title ? ` · ${result.title}` : ""}
               </h3>
               <p className="text-text-dim">{result.path_count} path(s) · {result.operation_count} operation(s) · {result.servers.length} server(s) · {result.size_bytes.toLocaleString()} bytes · SHA-256 <span className="font-mono">{result.content_sha256.slice(0, 12)}…</span></p>
             </div>
-            {stale && <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-amber-200">The document changed since this validation. Validate again before importing.</p>}
+            {stale && <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-warning-fg">The document changed since this validation. Validate again before importing.</p>}
 
             {result.errors.length > 0 && (
               <div>
-                <h4 className="font-medium text-red-300">{result.errors.length} error(s) — the document cannot be imported until these are fixed</h4>
+                <h4 className="font-medium text-critical-fg">{result.errors.length} error(s) — the document cannot be imported until these are fixed</h4>
                 {groupIssues(result.errors).map((g) => (
                   <ul key={g.area} className="mt-1 space-y-0.5">{g.items.slice(0, 30).map((i, n) => <li key={n}><span className="font-mono text-text-dim">{prettyPath(i.path)}</span>: <span className="text-text-main">{i.message}</span></li>)}</ul>
                 ))}
@@ -145,7 +145,7 @@ export function SpecificationImportDrawer({ asset, onClose, onImported }: Props)
             )}
             {result.warnings.length > 0 && (
               <details>
-                <summary className="cursor-pointer font-medium text-amber-200">{result.warnings.length} warning(s)</summary>
+                <summary className="cursor-pointer font-medium text-warning-fg">{result.warnings.length} warning(s)</summary>
                 <ul className="mt-1 space-y-0.5">{result.warnings.slice(0, 30).map((i, n) => <li key={n}><span className="font-mono text-text-dim">{prettyPath(i.path)}</span>: {i.message}</li>)}</ul>
               </details>
             )}
@@ -169,11 +169,11 @@ export function SpecificationImportDrawer({ asset, onClose, onImported }: Props)
               <div>
                 <h4 className="font-medium text-text-main">Security-related observations (from the document, not from the live API)</h4>
                 <ul className="mt-1 grid gap-1 sm:grid-cols-2">
-                  <li className={obs.undeclared ? "text-amber-200" : "text-text-dim"}>{obs.undeclared} operation(s) without any declared security</li>
-                  <li className={obs.none ? "text-amber-200" : "text-text-dim"}>{obs.none} operation(s) explicitly “security: []”</li>
-                  <li className={obs.httpServers ? "text-amber-200" : "text-text-dim"}>{obs.httpServers} plaintext http:// server(s)</li>
-                  <li className={obs.mismatchedServers ? "text-amber-200" : "text-text-dim"}>{obs.mismatchedServers} server(s) on another origin</li>
-                  <li className={obs.redactions ? "text-amber-200" : "text-text-dim"}>{obs.redactions} secret-like value(s) redacted before storage</li>
+                  <li className={obs.undeclared ? "text-warning-fg" : "text-text-dim"}>{obs.undeclared} operation(s) without any declared security</li>
+                  <li className={obs.none ? "text-warning-fg" : "text-text-dim"}>{obs.none} operation(s) explicitly “security: []”</li>
+                  <li className={obs.httpServers ? "text-warning-fg" : "text-text-dim"}>{obs.httpServers} plaintext http:// server(s)</li>
+                  <li className={obs.mismatchedServers ? "text-warning-fg" : "text-text-dim"}>{obs.mismatchedServers} server(s) on another origin</li>
+                  <li className={obs.redactions ? "text-warning-fg" : "text-text-dim"}>{obs.redactions} secret-like value(s) redacted before storage</li>
                 </ul>
                 <p className="mt-1 text-[11px] text-text-dim">Counts cover the first {result.inventory_preview.length} operations shown below. Secret detection is pattern-based and best effort.</p>
               </div>

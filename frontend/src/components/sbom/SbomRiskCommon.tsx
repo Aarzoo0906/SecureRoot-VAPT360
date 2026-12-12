@@ -13,9 +13,9 @@ import { Card } from "../ui/Card";
 const BASE = "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset";
 const TONES = {
   danger: "bg-critical/15 text-critical-fg ring-critical/40",
-  warning: "bg-warning/15 text-amber-300 ring-warning/40",
-  neutral: "bg-info/15 text-slate-300 ring-info/40",
-  success: "bg-success/15 text-emerald-300 ring-success/40",
+  warning: "bg-warning/15 text-warning-fg ring-warning/40",
+  neutral: "bg-info/15 text-text-muted ring-info/40",
+  success: "bg-success/15 text-success-fg ring-success/40",
 } as const;
 
 export function RiskBadge({ risk, title }: { risk: RiskOut; title?: string }) {
@@ -79,7 +79,7 @@ export function PairRiskCard({ risks, title = "Contextual risk by component", sh
               <div><dt className="inline text-text-dim">Asset criticality: </dt><dd className="inline text-text-main">{contextText(r.criticality, r.criticality_known_worst)}</dd></div>
               <div><dt className="inline text-text-dim">Asset exposure: </dt><dd className="inline text-text-main">{contextText(r.exposure, r.exposure_known_worst)}</dd></div>
               {r.unknowns.length > 0 && (
-                <div><dt className="inline text-text-dim">Unknown: </dt><dd className="inline text-amber-300">{unknownsLabel(r.unknowns)}</dd></div>
+                <div><dt className="inline text-text-dim">Unknown: </dt><dd className="inline text-warning-fg">{unknownsLabel(r.unknowns)}</dd></div>
               )}
             </dl>
             <p className="text-xs text-text-muted whitespace-pre-line break-words">{r.explanation}</p>

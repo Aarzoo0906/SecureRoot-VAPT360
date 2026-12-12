@@ -87,7 +87,7 @@ export function JobDetailDrawer({ id, version, assetName, profileName, projectNa
         <Button size="sm" variant="primary" onClick={() => { setRerunError(null); setRerunOpen(true); }}
                 icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />}>Rerun as new job</Button>
       )}
-      {canCancel(j, user) && <Button size="sm" variant="ghost" onClick={() => setCancelling(true)} icon={<Ban className="h-3.5 w-3.5 text-red-300" aria-hidden="true" />}>Cancel job</Button>}
+      {canCancel(j, user) && <Button size="sm" variant="ghost" onClick={() => setCancelling(true)} icon={<Ban className="h-3.5 w-3.5 text-critical-fg" aria-hidden="true" />}>Cancel job</Button>}
     </div>
   ) : undefined;
 
@@ -117,12 +117,12 @@ export function JobDetailDrawer({ id, version, assetName, profileName, projectNa
                 {active && <span className="text-[11px] text-text-dim">· auto-refresh on</span>}
               </div>
               {outcomeText(job) && (
-                <p className={`rounded-lg border px-3 py-2 text-xs ${job.outcome === "succeeded" ? "border-success/30 bg-success/10 text-emerald-200" : job.outcome === "partial" || job.cancel_requested_at ? "border-warning/40 bg-warning/10 text-amber-200" : "border-border text-text-muted"}`}>
+                <p className={`rounded-lg border px-3 py-2 text-xs ${job.outcome === "succeeded" ? "border-success/30 bg-success/10 text-success-fg" : job.outcome === "partial" || job.cancel_requested_at ? "border-warning/40 bg-warning/10 text-warning-fg" : "border-border text-text-muted"}`}>
                   <span className="font-medium">Outcome:</span> {outcomeText(job)}
                 </p>
               )}
               {job.error_message && job.status !== "completed" && (
-                <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300"><span className="font-medium">Failure reason:</span> {job.error_message}</p>
+                <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-critical-fg"><span className="font-medium">Failure reason:</span> {job.error_message}</p>
               )}
               <dl className="grid grid-cols-1 gap-x-4 gap-y-2 text-xs sm:grid-cols-[9rem_1fr]">
                 {([
@@ -156,7 +156,7 @@ export function JobDetailDrawer({ id, version, assetName, profileName, projectNa
           <p className="mt-2">The server checks everything again now: the current authorization and approved scope, that the profile is enabled and
             supports the asset, that the asset's target is unchanged and, for OpenAPI checks, that the same specification is still current. If any
             of that differs, nothing is queued and you are told why.</p>
-          {rerunError && <p role="alert" className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-amber-200">{rerunError}</p>}
+          {rerunError && <p role="alert" className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-warning-fg">{rerunError}</p>}
         </ConfirmDialog>
       )}
 
@@ -169,7 +169,7 @@ export function JobDetailDrawer({ id, version, assetName, profileName, projectNa
           <div className="mt-3">
             <FormField label="Reason (optional)">{(c) => <Textarea {...c} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} rows={2} maxLength={500} disabled={cancelBusy} />}</FormField>
           </div>
-          {cancelError && <p role="alert" className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-amber-200">{cancelError}</p>}
+          {cancelError && <p role="alert" className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-warning-fg">{cancelError}</p>}
         </ConfirmDialog>
       )}
     </Drawer>

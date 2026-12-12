@@ -103,7 +103,7 @@ export function safeDownloadName(serverName: string | null, projectName: string,
   }
   const slug = projectName.replace(UNSAFE, "-").replace(/-+/g, "-").replace(/^[-.]+|[-.]+$/g, "").slice(0, 40) || "project";
   const ymd = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, "0")}${String(today.getDate()).padStart(2, "0")}`;
-  return `VAPT360-Report-${slug}-${ymd}.pdf`;
+  return `AutoInspect-Report-${slug}-${ymd}.pdf`;
 }
 
 /** One-line summary of what the options include, for the confirmation step. */

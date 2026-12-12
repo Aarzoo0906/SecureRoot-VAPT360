@@ -50,7 +50,7 @@ export function RevokeDialog({ open, authorization, onCancel, onRevoked }: Props
           {(c) => <Textarea {...c} value={reason} onChange={(e) => { setReason(e.target.value); setError(null); }} rows={3} maxLength={AUTHORIZATION_LIMITS.reason} disabled={busy} />}
         </FormField>
         {reasonOk && <p className="text-[11px] text-text-dim">Then type the reference below to confirm.</p>}
-        {error && reasonOk && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-red-300">{error}</p>}
+        {error && reasonOk && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-critical-fg">{error}</p>}
       </div>
     </ConfirmDialog>
   );

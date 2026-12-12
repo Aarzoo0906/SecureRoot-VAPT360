@@ -93,14 +93,14 @@ function InviteResultPanel({ result, orgName }: { result: InvitationCreated; org
         Invitation created for <strong>{result.invitation.email}</strong> as {roleLabel(result.invitation.role)} of {orgName}.
       </p>
       {view.emailed ? (
-        <p role="status" className="rounded-lg border border-success/40 bg-success/10 p-3 text-emerald-200">{view.message}</p>
+        <p role="status" className="rounded-lg border border-success/40 bg-success/10 p-3 text-success-fg">{view.message}</p>
       ) : (
         <div role="note" className="rounded-lg border border-warning/40 bg-warning/10 p-3">
-          <p className="font-medium text-amber-100">{view.message}</p>
+          <p className="font-medium text-warning-fg">{view.message}</p>
           {view.devUrl && (
             <>
               <CopyLink url={view.devUrl} />
-              <p className="mt-2 text-amber-100/80">Share it over a trusted channel. It works once and expires with the invitation.</p>
+              <p className="mt-2 text-warning-fg/80">Share it over a trusted channel. It works once and expires with the invitation.</p>
             </>
           )}
         </div>
@@ -256,7 +256,7 @@ export function CreateOrganizationDrawer({ open, existing, onClose, onCreated, o
         </div>
       ) : (
         <div className="space-y-4">
-          <p role="status" className="rounded-lg border border-success/40 bg-success/10 p-3 text-xs text-emerald-200">
+          <p role="status" className="rounded-lg border border-success/40 bg-success/10 p-3 text-xs text-success-fg">
             {created?.name} was created. Invite its first Organisation Admin now, or skip and do it later.
           </p>
           <InviteFields id="create-org-invite-form" draft={invite.draft} errors={invite.errors} onChange={invite.setDraft} onSubmit={submitInvite} />
@@ -288,7 +288,7 @@ export function InviteAdminDrawer({ org, onClose, onCreated }: { org: Pick<Platf
       {invite.result && org ? <InviteResultPanel result={invite.result} orgName={org.name} /> : (
         <div className="space-y-4">
           {org?.status === "suspended" && (
-            <p role="note" className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-amber-100">
+            <p role="note" className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-warning-fg">
               This organisation is suspended; the server will refuse the invitation until it is activated.
             </p>
           )}
@@ -367,7 +367,7 @@ export function OrganizationDetailDrawer({ org, invitationsVersion, onClose, onE
                 <DetailRow label="Updated">{formatDateTime(org.updated_at)}</DetailRow>
               </dl>
               {org.status === "suspended" && (
-                <p role="note" className="text-[11px] text-amber-200">Suspended: its users cannot sign in. Activate it to restore access; its data has been kept.</p>
+                <p role="note" className="text-[11px] text-warning-fg">Suspended: its users cannot sign in. Activate it to restore access; its data has been kept.</p>
               )}
             </Section>
 

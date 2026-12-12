@@ -6,6 +6,7 @@
     POST /ai/findings/{finding_id}/remediation    analyst/admin with read access to the finding's project
     POST /ai/findings/summary      {project_id?}  analyst/admin; one project or every visible project
     POST /ai/executive-summary     {project_id?}  analyst/admin; one project or every visible project
+    POST /ai/attack-paths          {project_id?}  analyst/admin; attack-path and vulnerability analysis (2026-12-12)
 
 Order of checks on every generating route: role -> project access (404 hides existence) -> configuration (503,
 consumes no budget) -> "nothing recorded" short-circuit (no model call, no budget) -> per-user and per-organisation
@@ -161,3 +162,17 @@ def executive_summary(body: s.ScopeRequest, current_user: User = Depends(require
         return _nothing_recorded("executive_summary", scope, data.get("assessment_activity"))
     _budget(current_user)
     return _generate(db, current_user, "executive_summary", data, scope, body.project_id)
+
+
+@router.post("/attack-paths", response_model=s.AiAnswer)
+def attack_path_analysis(body: s.ScopeRequest, current_user: User = Depends(require_analyst_or_admin),
+                         db: Session = Depends(get_db)):
+    if body.project_id is not None:
+        ensure_project(db, current_user, body.project_id)
+    _require_configured()
+    data, total, sent = service.attack_path_context(db, current_user, body.project_id)
+    scope = s.AiScope(project_id=body.project_id, findings_total=total, findings_sent=sent)
+    if total == 0:
+        return _nothing_recorded("attack_path", scope)
+    _budget(current_user)
+    return _generate(db, current_user, "attack_path", data, scope, body.project_id)

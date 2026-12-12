@@ -72,14 +72,14 @@ export function ResetPasswordPage({ token: routeToken, onDropToken, onSignIn, on
                  aria-invalid={errors.password ? true : undefined} aria-describedby="reset-password-help"
                  onChange={(e) => { setPassword(e.target.value); setErrors((p) => ({ ...p, password: undefined })); }} className={publicInputClass} />
         </label>
-        {errors.password && <p role="alert" className="text-[11px] text-red-300">{errors.password}</p>}
+        {errors.password && <p role="alert" className="text-[11px] text-critical-fg">{errors.password}</p>}
         <label className="block text-xs font-medium text-text-muted">
           Confirm new password
           <input type="password" name="confirm_password" autoComplete="new-password" required value={confirm}
                  aria-invalid={errors.confirm ? true : undefined}
                  onChange={(e) => { setConfirm(e.target.value); setErrors((p) => ({ ...p, confirm: undefined })); }} className={publicInputClass} />
         </label>
-        {errors.confirm && <p role="alert" className="text-[11px] text-red-300">{errors.confirm}</p>}
+        {errors.confirm && <p role="alert" className="text-[11px] text-critical-fg">{errors.confirm}</p>}
         <p id="reset-password-help" className="text-[11px] text-text-dim">12–128 characters; not only lower-case letters; no leading or trailing spaces.</p>
         {error && <FormAlert>{error}</FormAlert>}
         <Button type="submit" variant="primary" className="w-full justify-center" disabled={busy || !password || !confirm}

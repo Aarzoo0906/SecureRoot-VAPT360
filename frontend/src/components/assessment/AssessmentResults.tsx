@@ -30,8 +30,8 @@ export function AssessmentResults({ scanner, job, onOpenFindings }: Props) {
   return (
     <section aria-labelledby="assess-results-title" className="space-y-3 rounded-lg border border-border p-3 text-xs">
       <h4 id="assess-results-title" className="font-semibold text-text-main">{scanner.shortName} assessment results</h4>
-      <p className="flex items-start gap-2 rounded-lg border border-info/40 bg-info/10 px-3 py-2 text-slate-300"><Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />{scanner.resultsNote}</p>
-      {scanner.key === "nuclei" && <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-amber-200">{NUCLEI_ZERO_WARNING}</p>}
+      <p className="flex items-start gap-2 rounded-lg border border-info/40 bg-info/10 px-3 py-2 text-text-muted"><Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />{scanner.resultsNote}</p>
+      {scanner.key === "nuclei" && <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-warning-fg">{NUCLEI_ZERO_WARNING}</p>}
 
       {admin ? (
         !terminal ? <p className="text-text-dim">Execution summary appears once the job reaches a terminal state.</p>
@@ -41,11 +41,11 @@ export function AssessmentResults({ scanner, job, onOpenFindings }: Props) {
         : (
           <div className="space-y-2">
             <p className="text-text-muted">
-              <span className={`font-medium ${summary.outcome === "completed" ? "text-emerald-300" : "text-red-300"}`}>{summary.outcome === "completed" ? "Execution completed" : summary.outcome === "timed_out" ? "Execution timed out" : "Execution failed"}</span>
+              <span className={`font-medium ${summary.outcome === "completed" ? "text-success-fg" : "text-critical-fg"}`}>{summary.outcome === "completed" ? "Execution completed" : summary.outcome === "timed_out" ? "Execution timed out" : "Execution failed"}</span>
               {" · "}{formatDateTime(summary.occurredAt)}
             </p>
             {summary.targetResponseObserved === false && (
-              <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-amber-200">target_response_observed = false: Nuclei recorded no response from the target through the proxy. Nothing was evaluated; this is not a clean result.</p>
+              <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-warning-fg">target_response_observed = false: Nuclei recorded no response from the target through the proxy. Nothing was evaluated; this is not a clean result.</p>
             )}
             {summary.facts.length > 0 ? (
               <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3" aria-label="Run facts">

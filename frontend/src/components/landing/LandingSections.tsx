@@ -24,7 +24,7 @@ export function Section({ id, eyebrow, title, intro, children, className = "" }:
     <section id={id} aria-labelledby={`${id}-title`} className={`scroll-mt-20 py-20 sm:py-24 ${className}`}>
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="reveal max-w-2xl">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-secondary">{eyebrow}</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-secondary-fg">{eyebrow}</p>
           <h2 id={`${id}-title`} className="mt-3 text-3xl font-semibold tracking-tight text-text-main sm:text-4xl">{title}</h2>
           {intro && <p className="mt-4 text-base leading-relaxed text-text-muted">{intro}</p>}
         </div>
@@ -39,7 +39,6 @@ function TiltCard({ children, className = "", style }: { children: ReactNode; cl
   return (
     <div {...tilt} style={style}
          className={`${tilt.className} group relative rounded-card border border-border bg-surface-card/80 p-6 shadow-card transition-[border-color,box-shadow,transform] duration-300 hover:-translate-y-1 hover:border-primary/50 hover:shadow-[0_20px_50px_-20px_rgb(59_130_246/0.35)] ${className}`}>
-      <div className="pointer-events-none absolute inset-0 rounded-card bg-[radial-gradient(400px_circle_at_var(--mx,50%)_var(--my,0%),rgb(59_130_246/0.08),transparent_60%)] opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
       {children}
     </div>
   );
@@ -57,8 +56,6 @@ export function Hero({ onExplore, onSignIn, signedIn }: { onExplore: () => void;
     <section id="home" aria-labelledby="hero-title" className="relative isolate overflow-hidden pt-28 pb-16 sm:pt-36 sm:pb-24">
       {/* Layered background: grid, radial lights, soft violet accent */}
       <div className="bg-grid mask-fade-b absolute inset-0 -z-10" aria-hidden="true" />
-      <div className="absolute -top-40 left-1/2 -z-10 h-[40rem] w-[60rem] -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,rgb(59_130_246/0.22),transparent)] blur-3xl animate-pulse-soft" aria-hidden="true" />
-      <div className="absolute right-[-10rem] top-32 -z-10 h-[26rem] w-[26rem] rounded-full bg-[radial-gradient(closest-side,rgb(139_92_246/0.14),transparent)] blur-3xl" aria-hidden="true" />
 
       <div className="mx-auto grid max-w-7xl items-center gap-12 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
         <div className="lg:col-span-6">
@@ -68,7 +65,7 @@ export function Hero({ onExplore, onSignIn, signedIn }: { onExplore: () => void;
           </p>
           <h1 id="hero-title" className="animate-rise mt-6 text-4xl font-semibold leading-[1.05] tracking-tight text-text-main sm:text-5xl lg:text-6xl" style={{ animationDelay: "80ms" }}>
             See Every Vulnerability.<br />
-            <span className="bg-gradient-to-r from-primary via-secondary to-violet-400 bg-clip-text text-transparent">Secure Every Asset.</span>
+            <span className="text-primary">Secure Every Asset.</span>
           </h1>
           <p className="animate-rise mt-6 max-w-xl text-base leading-relaxed text-text-muted sm:text-lg" style={{ animationDelay: "160ms" }}>
             An integrated vulnerability assessment and security management platform designed to help security
@@ -76,7 +73,7 @@ export function Hero({ onExplore, onSignIn, signedIn }: { onExplore: () => void;
           </p>
           <div className="animate-rise mt-8 flex flex-wrap gap-3" style={{ animationDelay: "240ms" }}>
             <Button variant="primary" onClick={onExplore} icon={<ArrowRight className="h-4 w-4" aria-hidden="true" />}>Explore the Platform</Button>
-            <Button variant="secondary" onClick={onSignIn}>{signedIn ? "Enter VAPT360" : "Sign In"}</Button>
+            <Button variant="secondary" onClick={onSignIn}>{signedIn ? "Enter AutoInspect" : "Sign In"}</Button>
           </div>
           <dl className="animate-rise mt-10 grid max-w-lg grid-cols-3 gap-4 border-t border-border pt-6 text-sm" style={{ animationDelay: "320ms" }}>
             {[["4", "scanners integrated"], ["4", "assessment categories"], ["1", "source of truth"]].map(([v, l]) => (
@@ -102,7 +99,7 @@ const CAPABILITIES = ["Nmap", "OWASP ZAP", "Nuclei", "Vulnerability Management",
 export function Marquee() {
   const items = [...CAPABILITIES, ...CAPABILITIES];
   return (
-    <div className="border-y border-border bg-surface-sidebar/60 py-4" aria-label="Supported technologies and capabilities">
+    <div className="border-y border-border bg-surface-card py-4" aria-label="Supported technologies and capabilities">
       <div className="mask-fade-x overflow-hidden">
         <ul className="animate-marquee flex w-max gap-10 whitespace-nowrap text-sm text-text-muted" aria-hidden="false">
           {items.map((item, i) => (
@@ -119,17 +116,17 @@ export function Marquee() {
 // ---------------------------------------------------------------- platform overview
 const OVERVIEW: { Icon: LucideIcon; title: string; text: string; tone: string }[] = [
   { Icon: Boxes, title: "Asset Management", text: "Clients, projects and typed assets (domains, hosts, ranges, URLs, APIs, apps) in one inventory.", tone: "text-primary" },
-  { Icon: Radar, title: "Security Assessment", text: "Authorized, scope-checked scans run by a worker through a controlled egress path.", tone: "text-secondary" },
-  { Icon: ShieldAlert, title: "Vulnerability Management", text: "One finding per unique issue per asset, with occurrence history and an analyst-controlled lifecycle.", tone: "text-red-300" },
-  { Icon: Target, title: "Risk Prioritization", text: "Normalized severity with scanner provenance, CVSS where available, and correlation across tools.", tone: "text-amber-300" },
-  { Icon: Eye, title: "Evidence Management", text: "Redacted, bounded excerpts hashed as stored. Raw requests, responses and secrets never persist.", tone: "text-violet-300" },
-  { Icon: FileText, title: "Security Reporting", text: "Dashboards, PDF assessment reports and report history, scoped to each client project.", tone: "text-emerald-300" },
+  { Icon: Radar, title: "Security Assessment", text: "Authorized, scope-checked scans run by a worker through a controlled egress path.", tone: "text-secondary-fg" },
+  { Icon: ShieldAlert, title: "Vulnerability Management", text: "One finding per unique issue per asset, with occurrence history and an analyst-controlled lifecycle.", tone: "text-critical-fg" },
+  { Icon: Target, title: "Risk Prioritization", text: "Normalized severity with scanner provenance, CVSS where available, and correlation across tools.", tone: "text-warning-fg" },
+  { Icon: Eye, title: "Evidence Management", text: "Redacted, bounded excerpts hashed as stored. Raw requests, responses and secrets never persist.", tone: "text-accent-violet-fg" },
+  { Icon: FileText, title: "Security Reporting", text: "Dashboards, PDF assessment reports and report history, scoped to each client project.", tone: "text-success-fg" },
 ];
 
 export function PlatformOverview() {
   return (
     <Section id="platform" eyebrow="Platform" title="One place for the whole assessment lifecycle"
-             intro="VAPT360 replaces spreadsheets and scattered scanner output with a single, auditable record of what was tested, what was found and what was decided.">
+             intro="AutoInspect replaces spreadsheets and scattered scanner output with a single, auditable record of what was tested, what was found and what was decided.">
       <div className="reveal reveal-stagger mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {OVERVIEW.map((item, i) => (
           <TiltCard key={item.title} style={{ "--i": i } as React.CSSProperties}>
@@ -164,7 +161,7 @@ export function Modules() {
           return (
             <TiltCard key={m.key} style={{ "--i": i } as React.CSSProperties}>
               <div className="flex items-start justify-between gap-3">
-                <IconTile Icon={Icon} tone={m.status === "Integrated" ? "text-emerald-300" : m.status === "In Development" ? "text-primary" : "text-text-muted"} />
+                <IconTile Icon={Icon} tone={m.status === "Integrated" ? "text-success-fg" : m.status === "In Development" ? "text-primary" : "text-text-muted"} />
                 <StatusBadge status={m.status} />
               </div>
               <h3 className="mt-5 text-base font-semibold text-text-main">{m.name}</h3>
@@ -197,8 +194,8 @@ export function Workflow() {
       <ol className="reveal reveal-stagger relative mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {/* Connecting line with a travelling pulse (desktop) */}
         <svg className="pointer-events-none absolute inset-x-6 top-7 hidden h-px lg:block" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 100 1">
-          <line x1="0" y1="0.5" x2="100" y2="0.5" stroke="#273449" strokeWidth="1" vectorEffect="non-scaling-stroke" />
-          <line x1="0" y1="0.5" x2="100" y2="0.5" stroke="#3b82f6" strokeWidth="1" strokeDasharray="2 10" className="animate-dash" vectorEffect="non-scaling-stroke" />
+          <line x1="0" y1="0.5" x2="100" y2="0.5" stroke="#c5cfe3" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+          <line x1="0" y1="0.5" x2="100" y2="0.5" stroke="#125bfe" strokeWidth="1" strokeDasharray="2 10" className="animate-dash" vectorEffect="non-scaling-stroke" />
         </svg>
         {STAGES.map((s, i) => (
           <li key={s.title} style={{ "--i": i } as React.CSSProperties} className="relative rounded-card border border-border bg-surface-card/80 p-5 transition-colors hover:border-primary/50">
@@ -220,11 +217,11 @@ export function Workflow() {
 
 // ---------------------------------------------------------------- vulnerability intelligence (illustrative)
 const SEVERITIES = [
-  { label: "Critical", value: 4, color: "bg-critical", text: "text-red-300" },
-  { label: "High", value: 11, color: "bg-high", text: "text-orange-300" },
-  { label: "Medium", value: 23, color: "bg-medium", text: "text-amber-300" },
-  { label: "Low", value: 17, color: "bg-low", text: "text-blue-300" },
-  { label: "Informational", value: 9, color: "bg-info", text: "text-slate-300" },
+  { label: "Critical", value: 4, color: "bg-critical", text: "text-critical-fg" },
+  { label: "High", value: 11, color: "bg-high", text: "text-high-fg" },
+  { label: "Medium", value: 23, color: "bg-medium", text: "text-warning-fg" },
+  { label: "Low", value: 17, color: "bg-low", text: "text-primary-fg" },
+  { label: "Informational", value: 9, color: "bg-info", text: "text-text-muted" },
 ];
 const LIFECYCLE = ["New", "Confirmed", "In Progress", "Resolved", "Accepted Risk", "False Positive"] as const;
 
@@ -237,7 +234,7 @@ export function Intelligence() {
         <figure className="rounded-card border border-border bg-surface-card/80 p-6 lg:col-span-3">
           <figcaption className="flex items-center justify-between text-xs">
             <span className="font-semibold text-text-main">Active findings by severity</span>
-            <span className="rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-amber-200">Illustrative values</span>
+            <span className="rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-warning-fg">Illustrative values</span>
           </figcaption>
           <ul className="mt-5 space-y-3" aria-label="Illustrative severity distribution">
             {SEVERITIES.map((s, i) => (
@@ -286,26 +283,25 @@ const CONTROLS: { Icon: LucideIcon; title: string; text: string }[] = [
 export function Governance() {
   return (
     <Section id="about" eyebrow="Security & governance" title="Built to test carefully"
-             intro="These are the controls implemented in the platform today. VAPT360 makes no compliance certification claims.">
+             intro="These are the controls implemented in the platform today. AutoInspect makes no compliance certification claims.">
       <div className="mt-12 grid items-start gap-10 lg:grid-cols-12">
         <div className="reveal relative mx-auto w-full max-w-sm lg:col-span-5" aria-hidden="true">
-          <div className="absolute inset-0 rounded-full bg-[radial-gradient(closest-side,rgb(16_185_129/0.18),transparent)] blur-2xl" />
           <svg viewBox="0 0 320 320" className="relative w-full">
-            <circle cx="160" cy="160" r="140" fill="none" stroke="#273449" strokeDasharray="3 9" className="animate-spin-slower" style={{ transformOrigin: "160px 160px" }} />
-            <circle cx="160" cy="160" r="112" fill="none" stroke="#1e293b" />
-            <path d="M160 70 l70 28 v56 c0 44 -30 78 -70 94 c-40 -16 -70 -50 -70 -94 v-56z" fill="#0f172a" stroke="#10b981" strokeWidth="1.5" />
-            <path d="M160 86 l54 22 v46 c0 34 -23 62 -54 76 c-31 -14 -54 -42 -54 -76 v-46z" fill="rgb(16 185 129 / 0.08)" stroke="#10b981" strokeOpacity="0.5" />
-            <path d="M136 160 l16 16 l34 -38" fill="none" stroke="#6ee7b7" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="160" cy="160" r="140" fill="none" stroke="#c5cfe3" strokeDasharray="3 9" className="animate-spin-slower" style={{ transformOrigin: "160px 160px" }} />
+            <circle cx="160" cy="160" r="112" fill="none" stroke="#dfe5f1" />
+            <path d="M160 70 l70 28 v56 c0 44 -30 78 -70 94 c-40 -16 -70 -50 -70 -94 v-56z" fill="#ffffff" stroke="#1b7f5a" strokeWidth="1.5" />
+            <path d="M160 86 l54 22 v46 c0 34 -23 62 -54 76 c-31 -14 -54 -42 -54 -76 v-46z" fill="rgb(27 127 90 / 0.08)" stroke="#1b7f5a" strokeOpacity="0.5" />
+            <path d="M136 160 l16 16 l34 -38" fill="none" stroke="#1b7f5a" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
             {CONTROLS.map((_, i) => {
               const a = (i / CONTROLS.length) * Math.PI * 2 - Math.PI / 2;
-              return <circle key={i} cx={160 + Math.cos(a) * 140} cy={160 + Math.sin(a) * 140} r="4" fill="#06b6d4" className="animate-pulse-soft" style={{ animationDelay: `${i * 0.3}s` }} />;
+              return <circle key={i} cx={160 + Math.cos(a) * 140} cy={160 + Math.sin(a) * 140} r="4" fill="#0891b2" className="animate-pulse-soft" style={{ animationDelay: `${i * 0.3}s` }} />;
             })}
           </svg>
         </div>
         <ul className="reveal reveal-stagger grid gap-4 sm:grid-cols-2 lg:col-span-7">
           {CONTROLS.map((c, i) => (
             <li key={c.title} style={{ "--i": i } as React.CSSProperties} className="flex gap-3 rounded-card border border-border bg-surface-card/80 p-4 transition-colors hover:border-success/50">
-              <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-success/10 text-emerald-300 ring-1 ring-inset ring-success/30">
+              <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-success/10 text-success-fg ring-1 ring-inset ring-success/30">
                 <c.Icon className="h-4 w-4" aria-hidden="true" />
               </span>
               <div>
@@ -327,14 +323,13 @@ export function Experience({ onSignIn, signedIn }: { onSignIn: () => void; signe
     <section id="experience" aria-labelledby="experience-title" className="scroll-mt-20 py-20 sm:py-24">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="reveal mx-auto max-w-2xl text-center">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-secondary">Platform experience</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-secondary-fg">Platform experience</p>
           <h2 id="experience-title" className="mt-3 text-3xl font-semibold tracking-tight text-text-main sm:text-4xl">The analyst workspace</h2>
           <p className="mt-4 text-base text-text-muted">Dashboard, findings table and detail panel share one dark, information-dense design system.</p>
         </div>
         <div className="reveal perspective-1200 mt-12">
-          <div {...tilt} className={`${tilt.className} relative mx-auto max-w-5xl overflow-hidden rounded-2xl border border-border bg-surface-card shadow-[0_40px_80px_-30px_rgb(0_0_0/0.8)]`}>
-            <span className="absolute right-3 top-3 z-10 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] text-amber-200">Illustrative product preview — not live data</span>
-            <div className="animate-scan pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-transparent via-primary/10 to-transparent" aria-hidden="true" />
+          <div {...tilt} className={`${tilt.className} relative mx-auto max-w-5xl overflow-hidden rounded-2xl border border-border bg-surface-card shadow-card`}>
+            <span className="absolute right-3 top-3 z-10 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] text-warning-fg">Illustrative product preview — not live data</span>
             <DashboardMockup />
           </div>
         </div>
@@ -355,15 +350,15 @@ function DashboardMockup() {
   ] as const;
   return (
     <div className="grid grid-cols-[3.5rem_1fr] text-[10px] sm:grid-cols-[11rem_1fr] sm:text-xs" aria-hidden="true">
-      <aside className="border-r border-border bg-surface-sidebar p-3">
-        <div className="mb-4 flex items-center gap-2 text-text-main"><ShieldCheck className="h-4 w-4 text-primary" /><span className="hidden font-semibold sm:inline">VAPT360</span></div>
+      <aside className="on-navy border-r border-border bg-surface-sidebar p-3">
+        <div className="mb-4 flex items-center gap-2 text-text-main"><ShieldCheck className="h-4 w-4 text-primary" /><span className="hidden font-semibold sm:inline">AutoInspect</span></div>
         {["Dashboard", "Clients", "Projects", "Assets", "Scan Center", "Vulnerabilities", "Reports"].map((item, i) => (
           <div key={item} className={`mb-1 rounded-md px-2 py-1.5 ${i === 5 ? "bg-primary/15 text-text-main" : "text-text-dim"}`}><span className="hidden sm:inline">{item}</span><span className="sm:hidden">·</span></div>
         ))}
       </aside>
       <div className="p-4">
         <div className="mb-4 grid grid-cols-5 gap-2">
-          {[["Critical", "4", "text-red-300"], ["High", "11", "text-orange-300"], ["Medium", "23", "text-amber-300"], ["Low", "17", "text-blue-300"], ["Info", "9", "text-slate-300"]].map(([l, v, c]) => (
+          {[["Critical", "4", "text-critical-fg"], ["High", "11", "text-high-fg"], ["Medium", "23", "text-warning-fg"], ["Low", "17", "text-primary-fg"], ["Info", "9", "text-text-muted"]].map(([l, v, c]) => (
             <div key={l} className="rounded-lg border border-border bg-surface-base p-2"><p className="text-text-dim">{l}</p><p className={`text-base font-semibold ${c}`}>{v}</p></div>
           ))}
         </div>
@@ -390,17 +385,16 @@ export function FinalCta({ onEnter, signedIn }: { onEnter: () => void; signedIn:
   return (
     <section aria-labelledby="cta-title" className="py-20 sm:py-24">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="reveal relative overflow-hidden rounded-3xl border border-primary/30 bg-gradient-to-br from-surface-card via-surface-raised to-surface-card px-6 py-14 text-center sm:px-12">
+        <div className="reveal relative overflow-hidden rounded-3xl border border-primary/30 bg-surface-card px-6 py-14 text-center sm:px-12">
           <div className="bg-grid absolute inset-0 opacity-60" aria-hidden="true" />
-          <div className="absolute -top-24 left-1/2 h-64 w-[36rem] -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,rgb(6_182_212/0.25),transparent)] blur-3xl" aria-hidden="true" />
           <h2 id="cta-title" className="relative text-3xl font-semibold tracking-tight text-text-main sm:text-4xl">Bring Your Security Assessment Workflow Together.</h2>
           <p className="relative mx-auto mt-4 max-w-2xl text-base text-text-muted">
-            VAPT360 centralizes asset management, security assessment, vulnerability review and reporting so your team
+            AutoInspect centralizes asset management, security assessment, vulnerability review and reporting so your team
             works from one authoritative, auditable record.
           </p>
           <div className="relative mt-8">
             <Button variant="primary" onClick={onEnter} icon={<ArrowRight className="h-4 w-4" aria-hidden="true" />}>
-              {signedIn ? "Enter VAPT360" : "Enter VAPT360 — Sign In"}
+              {signedIn ? "Enter AutoInspect" : "Enter AutoInspect — Sign In"}
             </Button>
           </div>
         </div>

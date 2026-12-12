@@ -270,7 +270,7 @@ function ReportBuilder({ projectId, projectName, onGenerated }: { projectId: str
           {previewing && <LoadingState compact>Counting findings…</LoadingState>}
           {current && <ScopeSummary data={current} />}
 
-          {error && <p role="alert" className="text-red-300">{error}</p>}
+          {error && <p role="alert" className="text-critical-fg">{error}</p>}
 
           <Button variant="primary" onClick={generate} disabled={generating || hasErrors(errors) || Boolean(current?.too_large)}
                   icon={generating ? <FileText className="h-4 w-4 animate-pulse" aria-hidden="true" /> : <Download className="h-4 w-4" aria-hidden="true" />}>
@@ -293,7 +293,7 @@ function Group({ label, hint, error, children }: { label: string; hint?: string;
       <legend className="mb-1 text-xs font-semibold text-text-main">{label}</legend>
       {children}
       {hint && <p className="text-[11px] text-text-dim">{hint}</p>}
-      {error && <p role="alert" className="text-[11px] text-red-300">{error}</p>}
+      {error && <p role="alert" className="text-[11px] text-critical-fg">{error}</p>}
     </fieldset>
   );
 }
@@ -303,13 +303,13 @@ function ScopeSummary({ data }: { data: ReportScopePreview }) {
     <div className="space-y-2 rounded-lg border border-border p-3" aria-live="polite">
       <p className="text-text-main"><span className="text-lg font-semibold">{data.finding_count}</span> finding(s) for {data.client_name} · {data.project_name}</p>
       {data.too_large && (
-        <p role="alert" className="text-amber-300">More than {data.max_findings} findings match. Narrow the options before generating.</p>
+        <p role="alert" className="text-warning-fg">More than {data.max_findings} findings match. Narrow the options before generating.</p>
       )}
       {data.finding_count === 0 && (
-        <p className="text-amber-300">No findings match. The report will say so; it will not describe the assets as secure.</p>
+        <p className="text-warning-fg">No findings match. The report will say so; it will not describe the assets as secure.</p>
       )}
       {(data.excluded_by_category ?? 0) > 0 && (
-        <p className="text-amber-300">
+        <p className="text-warning-fg">
           {data.excluded_by_category} finding(s) match the other options but are outside the selected categories and will not be
           included. The report states this count.
         </p>
@@ -347,10 +347,10 @@ function SupplyChainSummary({ data }: { data: SupplyChainPreview }) {
         The combined figure is a record count, not a count of unique vulnerabilities.
       </p>
       {!data.analysis_available && (
-        <p className="text-amber-300">No completed SBOM vulnerability analysis: the report will state that components were not assessed.</p>
+        <p className="text-warning-fg">No completed SBOM vulnerability analysis: the report will state that components were not assessed.</p>
       )}
       {data.severity_filter_applies && (
-        <p className="text-amber-300">The severity filter also applies to vulnerability records; excluded records are counted in the report.</p>
+        <p className="text-warning-fg">The severity filter also applies to vulnerability records; excluded records are counted in the report.</p>
       )}
     </section>
   );
@@ -467,7 +467,7 @@ function OrganizationReports({ currentProjectId, version }: { currentProjectId: 
         {(applied.from || applied.to || applied.projectId) && (
           <Button size="sm" variant="ghost" onClick={() => { setDraft(NO_FILTER); setApplied(NO_FILTER); }}>Clear</Button>
         )}
-        {draftError && <p role="alert" className="w-full text-[11px] text-red-300">{draftError}</p>}
+        {draftError && <p role="alert" className="w-full text-[11px] text-critical-fg">{draftError}</p>}
       </form>
       <ResourceState state={reports.state} onRetry={reports.reload} isEmpty={(rows) => rows.length === 0}
                      empty={<EmptyState compact>No reports match these filters.</EmptyState>}>

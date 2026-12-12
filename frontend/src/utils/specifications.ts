@@ -69,7 +69,7 @@ export function groupIssues(issues: SpecIssue[]): Array<{ area: string; items: S
 export const prettyPath = (pointer: string): string =>
   pointer ? pointer.split("/").slice(1).map((t) => t.replace(/~1/g, "/").replace(/~0/g, "~")).join(" › ") : "document";
 
-export const methodTone: Record<string, string> = { GET: "text-emerald-300", POST: "text-blue-300", PUT: "text-amber-200", PATCH: "text-amber-200", DELETE: "text-red-300", HEAD: "text-text-dim", OPTIONS: "text-text-dim", TRACE: "text-text-dim" };
+export const methodTone: Record<string, string> = { GET: "text-success-fg", POST: "text-primary-fg", PUT: "text-warning-fg", PATCH: "text-warning-fg", DELETE: "text-critical-fg", HEAD: "text-text-dim", OPTIONS: "text-text-dim", TRACE: "text-text-dim" };
 
 export const inventoryRowKey = (r: InventoryRow): string => `${r.method} ${r.path}`;
 

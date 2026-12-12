@@ -102,6 +102,24 @@ Recommended next actions:
 Data limitations:
 Avoid jargon. Use only the numbers given. Do not give a security grade or score that is not in the data. Do not \
 claim that systems are secure; describe what the recorded assessments show and what they do not cover.""",
+    "attack_path": """Task: write an attack-path and vulnerability analysis of the recorded findings, for a security \
+analyst preparing a report.
+Use these sections:
+Scope and data used: (counts exactly as given; say if only part of the findings is listed)
+Entry points: (group the listed findings by attack_vector and asset exposure; say where either is not recorded)
+Likely attack paths: (numbered; each path names the starting position, the weakness or weaknesses by title, the \
+asset by its label, and the objective at risk. Combine findings into one path only when they are on the same asset \
+or the data gives a reason, and say what the reason is)
+Vulnerability analysis: (for the most severe findings: what the weakness allows, what an attacker needs, what it \
+puts at risk)
+Objectives at risk: (confidentiality, integrity, availability, from the impact values given)
+Where to break the paths: (remediation priorities in order; prefer fixes that remove several paths)
+Validation status and gaps: (which findings an analyst has confirmed and which are scanner detections only; what \
+is missing from the data)
+Every path is a hypothesis built from scan findings, not an observed attack: say this once at the start of "Likely \
+attack paths" and mark each path "confirmed finding" or "unconfirmed detection" from the status values given. Do \
+not state that one finding leads to another as fact. Conceptual description only: no exploit code, payloads or \
+step-by-step attack instructions.""",
 }
 
 

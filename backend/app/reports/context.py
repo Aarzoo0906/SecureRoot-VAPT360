@@ -648,4 +648,4 @@ def safe_filename(client_name: str, project_name: str, generated: date) -> str:
     """ASCII-only, no path separators, bounded: safe in Content-Disposition."""
     def slug(text: str) -> str:
         return _SLUG.sub("-", text).strip("-")[:40].strip("-") or "unnamed"
-    return f"VAPT360-Report-{slug(client_name)}-{slug(project_name)}-{generated:%Y%m%d}.pdf"
+    return f"AutoInspect-Report-{slug(client_name)}-{slug(project_name)}-{generated:%Y%m%d}.pdf"

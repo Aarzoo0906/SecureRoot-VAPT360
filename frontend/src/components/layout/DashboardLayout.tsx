@@ -38,7 +38,7 @@ export function DashboardLayout({ currentPage, onNavigate, children }: Dashboard
   const navItem = findNavItem(currentPage);
   const title = navItem?.label ?? "Dashboard";
   const breadcrumbs =
-    currentPage === "dashboard" ? ["VAPT360", "Dashboard"] : ["VAPT360", title];
+    currentPage === "dashboard" ? ["AutoInspect", "Dashboard"] : ["AutoInspect", title];
 
   return (
     <div className="flex min-h-screen bg-surface-base">
@@ -65,7 +65,7 @@ export function DashboardLayout({ currentPage, onNavigate, children }: Dashboard
           </div>
         </main>
         <footer className="border-t border-border px-6 py-3 text-[11px] text-text-dim">
-          SecureRoot VAPT360 v0.1.0 (development) · SecureRoot Risk Advisory LLP
+          AutoInspect by SecureRoot v0.1.0 (development) · SecureRoot Risk Advisory LLP
         </footer>
       </div>
     </div>

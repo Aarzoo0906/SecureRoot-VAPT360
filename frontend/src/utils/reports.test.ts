@@ -54,18 +54,18 @@ describe("report options", () => {
 describe("safeDownloadName", () => {
   const day = new Date(2026, 10, 13);
   it("keeps a well-formed server filename", () => {
-    assert.equal(safeDownloadName("VAPT360-Report-Acme-Web-20261113.pdf", "Web", day), "VAPT360-Report-Acme-Web-20261113.pdf");
+    assert.equal(safeDownloadName("AutoInspect-Report-Acme-Web-20261113.pdf", "Web", day), "AutoInspect-Report-Acme-Web-20261113.pdf");
   });
   it("never keeps a path or a suspicious name", () => {
-    assert.equal(safeDownloadName("../../evil.pdf", "Web", day), "VAPT360-Report-Web-20261113.pdf");
-    assert.equal(safeDownloadName("C:\\temp\\x.pdf", "Web", day), "VAPT360-Report-Web-20261113.pdf");
-    assert.equal(safeDownloadName("report.exe", "Web", day), "VAPT360-Report-Web-20261113.pdf");
-    assert.equal(safeDownloadName("a..b.pdf", "Web", day), "VAPT360-Report-Web-20261113.pdf");
+    assert.equal(safeDownloadName("../../evil.pdf", "Web", day), "AutoInspect-Report-Web-20261113.pdf");
+    assert.equal(safeDownloadName("C:\\temp\\x.pdf", "Web", day), "AutoInspect-Report-Web-20261113.pdf");
+    assert.equal(safeDownloadName("report.exe", "Web", day), "AutoInspect-Report-Web-20261113.pdf");
+    assert.equal(safeDownloadName("a..b.pdf", "Web", day), "AutoInspect-Report-Web-20261113.pdf");
   });
   it("builds a safe local name from the project when the header is missing", () => {
     // Non-ASCII is dropped, never transliterated into something misleading.
-    assert.equal(safeDownloadName(null, "Acme / Prod <API> ünï", day), "VAPT360-Report-Acme-Prod-API-n-20261113.pdf");
-    assert.equal(safeDownloadName(null, "../..", day), "VAPT360-Report-project-20261113.pdf");
+    assert.equal(safeDownloadName(null, "Acme / Prod <API> ünï", day), "AutoInspect-Report-Acme-Prod-API-n-20261113.pdf");
+    assert.equal(safeDownloadName(null, "../..", day), "AutoInspect-Report-project-20261113.pdf");
   });
 });
 

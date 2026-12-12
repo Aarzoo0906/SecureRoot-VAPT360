@@ -53,7 +53,7 @@ export function GreenboneImportCard({ projectId, asset, approved, onImported, on
                   description={`Add results from a Greenbone / OpenVAS XML export for ${asset.name}. The asset must be approved for network assessment; the file is read once and not stored.`} />
       <div className="space-y-3 px-5 pb-5 text-xs">
         {!approved && (
-          <p role="status" className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-amber-200">
+          <p role="status" className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-warning-fg">
             This asset is not approved for network assessment, so a report cannot be imported for it.
           </p>
         )}
@@ -67,8 +67,8 @@ export function GreenboneImportCard({ projectId, asset, approved, onImported, on
             {busy ? "Importing…" : "Import report"}
           </Button>
         </div>
-        {file && fileError && <p role="alert" className="text-red-300">{fileError}</p>}
-        {error && <p role="alert" className="text-red-300">{error}</p>}
+        {file && fileError && <p role="alert" className="text-critical-fg">{fileError}</p>}
+        {error && <p role="alert" className="text-critical-fg">{error}</p>}
         {result && (
           <div role="status" className="rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-text-main">
             <p className="font-semibold">Report imported.</p>

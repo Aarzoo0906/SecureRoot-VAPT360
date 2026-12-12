@@ -18,7 +18,7 @@ interface Props { decision: AssetAuthorizationStatus; onOpenAuthorization?: (id:
 export function NetworkAuthorizationReview({ decision: d, onOpenAuthorization, module = "network" }: Props) {
   return (
     <div className="space-y-3 text-xs">
-      <p className={`flex items-center gap-1.5 text-sm font-medium ${d.approved ? "text-emerald-300" : "text-amber-200"}`}>
+      <p className={`flex items-center gap-1.5 text-sm font-medium ${d.approved ? "text-success-fg" : "text-warning-fg"}`}>
         {d.approved ? <ShieldCheck className="h-4 w-4" aria-hidden="true" /> : <ShieldAlert className="h-4 w-4" aria-hidden="true" />}
         {d.approved ? "Eligible for assessment" : "Not eligible"} — {decisionLabel[d.reason] ?? d.reason}
       </p>

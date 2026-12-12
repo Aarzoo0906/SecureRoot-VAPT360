@@ -102,7 +102,7 @@ export function ScanJobForm({ onClose, onQueued, onOpenProjects, initialAssetId 
             }>
       <ol className="mb-4 flex flex-wrap gap-2 text-[11px]" aria-label="Steps">
         {steps.map((s) => (
-          <li key={s.n} className={`rounded-full border px-2 py-0.5 ${s.done ? "border-success/40 bg-success/10 text-emerald-300" : "border-border text-text-dim"}`}>{s.n}. {s.label}</li>
+          <li key={s.n} className={`rounded-full border px-2 py-0.5 ${s.done ? "border-success/40 bg-success/10 text-success-fg" : "border-border text-text-dim"}`}>{s.n}. {s.label}</li>
         ))}
       </ol>
 
@@ -126,7 +126,7 @@ export function ScanJobForm({ onClose, onQueued, onOpenProjects, initialAssetId 
           {asset && (
             <ResourceState state={profiles.state} onRetry={profiles.reload} compact>
               {() => eligible.length === 0 ? (
-                <p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-amber-200">
+                <p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-warning-fg">
                   No enabled scan profile supports {assetTypeLabel[asset.asset_type].toLowerCase()} assets.
                 </p>
               ) : (
@@ -144,7 +144,7 @@ export function ScanJobForm({ onClose, onQueued, onOpenProjects, initialAssetId 
               <ResourceState state={decision.state} onRetry={decision.reload} compact>
                 {(d) => (
                   <div className="mt-2 space-y-1 text-xs">
-                    <p className={`flex items-center gap-1.5 font-medium ${d.approved ? "text-emerald-300" : "text-amber-200"}`}>
+                    <p className={`flex items-center gap-1.5 font-medium ${d.approved ? "text-success-fg" : "text-warning-fg"}`}>
                       {d.approved ? <ShieldCheck className="h-4 w-4" aria-hidden="true" /> : <ShieldAlert className="h-4 w-4" aria-hidden="true" />}
                       {decisionLabel[d.reason] ?? d.reason}
                     </p>
@@ -166,10 +166,10 @@ export function ScanJobForm({ onClose, onQueued, onOpenProjects, initialAssetId 
                 <dt className="text-text-dim">Profile</dt><dd className="text-text-main">{profile.name} <span className="text-text-dim">· {profile.scanner_adapter}</span></dd>
                 <dt className="text-text-dim">Module</dt><dd className="text-text-main">{moduleLabel[profile.module]}</dd>
                 <dt className="text-text-dim">Configuration</dt><dd className="text-text-main">{configSummary(profile.config).join(" · ") || "profile defaults"}</dd>
-                <dt className="text-text-dim">Decision</dt><dd className="text-emerald-300">approved{decision.data?.authorization_reference ? ` under ${decision.data.authorization_reference} v${decision.data.approval_version}` : ""}</dd>
+                <dt className="text-text-dim">Decision</dt><dd className="text-success-fg">approved{decision.data?.authorization_reference ? ` under ${decision.data.authorization_reference} v${decision.data.approval_version}` : ""}</dd>
               </dl>
               {!profile.adapter_implemented && (
-                <p className="mt-2 flex items-start gap-2 text-[11px] text-amber-200"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />This profile's scanner is registered but not implemented in this release; the server will not queue it.</p>
+                <p className="mt-2 flex items-start gap-2 text-[11px] text-warning-fg"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />This profile's scanner is registered but not implemented in this release; the server will not queue it.</p>
               )}
               <label className="mt-3 flex items-start gap-2 text-xs text-text-main">
                 <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={busy} className="mt-0.5" />
@@ -178,8 +178,8 @@ export function ScanJobForm({ onClose, onQueued, onOpenProjects, initialAssetId 
             </section>
           )}
 
-          {error && <p role="alert" className="flex items-start gap-2 rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{error}</p>}
-          {confirmed && approved && !error && <p className="flex items-center gap-1.5 text-[11px] text-text-dim"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />Ready to queue.</p>}
+          {error && <p role="alert" className="flex items-start gap-2 rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-critical-fg"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{error}</p>}
+          {confirmed && approved && !error && <p className="flex items-center gap-1.5 text-[11px] text-text-dim"><CheckCircle2 className="h-3.5 w-3.5 text-success-fg" aria-hidden="true" />Ready to queue.</p>}
         </div>
       )}
     </Drawer>

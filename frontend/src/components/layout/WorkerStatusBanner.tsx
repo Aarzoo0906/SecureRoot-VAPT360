@@ -9,8 +9,8 @@ import { workerBanner, type WorkerStatusView } from "../../utils/workerStatus";
 
 const toneClass = {
   ok: "border-transparent text-text-dim",
-  warning: "border-amber-500/40 bg-amber-500/10 text-amber-200",
-  danger: "border-red-500/40 bg-red-500/10 text-red-200",
+  warning: "border-warning/40 bg-warning/10 text-warning-fg",
+  danger: "border-critical/40 bg-critical/10 text-critical-fg",
   muted: "border-border text-text-dim",
 } as const;
 

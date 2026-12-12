@@ -20,7 +20,7 @@ interface Props {
 
 export function NmapProfileSelector({ profiles, assetType, selectedId, onSelect, disabled = false }: Props) {
   if (profiles.length === 0) {
-    return <p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-amber-200">No enabled network profile supports {assetTypeLabel[assetType].toLowerCase()} assets, as reported by the server.</p>;
+    return <p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-warning-fg">No enabled network profile supports {assetTypeLabel[assetType].toLowerCase()} assets, as reported by the server.</p>;
   }
   return (
     <ul className="grid gap-3 md:grid-cols-2" aria-label="Nmap profiles">

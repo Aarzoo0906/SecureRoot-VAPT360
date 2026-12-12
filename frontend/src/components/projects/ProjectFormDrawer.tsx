@@ -92,7 +92,7 @@ export function ProjectFormDrawer({ editor, onClose, onSaved }: Props) {
               </>
             }>
       <form id="project-form" onSubmit={submit} noValidate className="space-y-4">
-        {banner && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300">{banner}</p>}
+        {banner && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-critical-fg">{banner}</p>}
         {editor.mode === "create" && !fixedClient && (
           <FormField label="Client" required error={errors.client_id} hint="Projects cannot be moved to another client later.">
             {(control) => (

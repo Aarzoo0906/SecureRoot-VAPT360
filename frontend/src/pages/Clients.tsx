@@ -111,7 +111,7 @@ export function ClientsPage({ selectedId, onSelect, onOpenProject }: ClientsPage
           <Button size="sm" variant="ghost" aria-label={`Edit ${c.name}`} onClick={() => setEditor({ mode: "edit", client: c })}
                   icon={<Pencil className="h-3.5 w-3.5" aria-hidden="true" />} />
           <Button size="sm" variant="ghost" aria-label={`Delete ${c.name}`} onClick={() => setDeleting(c)}
-                  icon={<Trash2 className="h-3.5 w-3.5 text-red-300" aria-hidden="true" />} />
+                  icon={<Trash2 className="h-3.5 w-3.5 text-critical-fg" aria-hidden="true" />} />
         </span>
       ) : null },
   ];
@@ -225,7 +225,7 @@ function ClientDetailDrawer({ id, version, canManage, onClose, onOpenProject, on
     <Drawer open onClose={onClose} title={client?.name ?? "Client"} description={client ? `Created ${formatDateTime(client.created_at)} · updated ${formatDateTime(client.updated_at)}` : undefined}
             footer={client && canManage ? (
               <>
-                <Button size="sm" variant="ghost" onClick={() => onDelete(client)} icon={<Trash2 className="h-3.5 w-3.5 text-red-300" aria-hidden="true" />}>Delete</Button>
+                <Button size="sm" variant="ghost" onClick={() => onDelete(client)} icon={<Trash2 className="h-3.5 w-3.5 text-critical-fg" aria-hidden="true" />}>Delete</Button>
                 <Button size="sm" variant="primary" onClick={() => onEdit(client)} icon={<Pencil className="h-3.5 w-3.5" aria-hidden="true" />}>Edit</Button>
               </>
             ) : undefined}>
@@ -363,7 +363,7 @@ function ClientFormDrawer({ editor, onClose, onSaved }: {
               </>
             }>
       <form id="client-form" onSubmit={submit} noValidate className="space-y-4">
-        {banner && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300">{banner}</p>}
+        {banner && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-critical-fg">{banner}</p>}
         {field("name", "Client name", { required: true, hint: "Unique across all clients (case-insensitive)." })}
         <FormField label="Status" required error={errors.status}>
           {(control) => (
@@ -420,7 +420,7 @@ function DeleteClientDialog({ client, onCancel, onDeleted }: { client: Client | 
       <p>This removes the client record. Clients that still own projects cannot be deleted; the server refuses rather than cascading.</p>
       {client?.contact_email && <p className="mt-2 flex items-center gap-1.5 text-text-dim"><Mail className="h-3 w-3" aria-hidden="true" />{client.contact_email}</p>}
       {client?.contact_name && <p className="mt-1 flex items-center gap-1.5 text-text-dim"><UserRound className="h-3 w-3" aria-hidden="true" />{client.contact_name}</p>}
-      {conflict && <p role="alert" className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-amber-200">{conflict}</p>}
+      {conflict && <p role="alert" className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-warning-fg">{conflict}</p>}
     </ConfirmDialog>
   );
 }

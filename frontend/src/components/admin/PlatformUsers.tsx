@@ -55,7 +55,7 @@ export function StatusActionButton({ user, currentRole, busy, onStatus, showReas
         {action === "deactivate" ? "Deactivate" : "Activate"}
       </Button>
       {blocked && (
-        <span id={reasonId} className={`text-[11px] text-amber-300 ${showReason === "full" ? "max-w-xs text-right" : ""}`}>
+        <span id={reasonId} className={`text-[11px] text-warning-fg ${showReason === "full" ? "max-w-xs text-right" : ""}`}>
           {showReason === "full" ? blocked : "Last active admin"}
         </span>
       )}

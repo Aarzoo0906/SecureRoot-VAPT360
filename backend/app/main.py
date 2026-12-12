@@ -56,7 +56,7 @@ app.include_router(api_router)
 @app.get("/")
 async def root():
     return {
-        "message": "Welcome to SecureRoot VAPT360 API",
+        "message": "Welcome to AutoInspect by SecureRoot API",
         "status": "running",
         "version": settings.app_version,
     }
@@ -66,7 +66,7 @@ async def root():
 async def health_check():
     return {
         "status": "healthy",
-        "application": "SecureRoot VAPT360",
+        "application": "AutoInspect by SecureRoot",
     }
 
 

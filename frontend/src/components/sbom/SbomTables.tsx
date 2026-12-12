@@ -88,7 +88,7 @@ const RESOLUTION_OPTIONS = (Object.keys(RESOLUTION_LABELS) as SbomResolutionStat
 function endpoint(reference: string, kind: unknown, resolved: boolean) {
   return (
     <div className="min-w-0">
-      <span className={`${mono} ${resolved ? "text-text-main" : "text-amber-200"}`}>{reference}</span>
+      <span className={`${mono} ${resolved ? "text-text-main" : "text-warning-fg"}`}>{reference}</span>
       {!resolved && typeof kind === "string" && <p className="text-[11px] text-text-muted">{kind.replace(/_/g, " ")}</p>}
     </div>
   );
@@ -111,7 +111,7 @@ export function DependenciesTable({ documentId }: { documentId: string }) {
       render: (d) => endpoint(d.target_reference, d.dependency_metadata?.target_kind, d.target_component_id !== null) },
     { key: "status", header: "Resolution", render: (d) => (
       <span className="inline-flex items-center gap-1">
-        {d.resolution_status !== "resolved" && <AlertTriangle className="h-3.5 w-3.5 text-amber-300" aria-label="Unresolved" />}
+        {d.resolution_status !== "resolved" && <AlertTriangle className="h-3.5 w-3.5 text-warning-fg" aria-label="Unresolved" />}
         <ResolutionBadge status={d.resolution_status} />
       </span>
     ) },

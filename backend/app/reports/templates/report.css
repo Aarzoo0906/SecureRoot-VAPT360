@@ -4,7 +4,7 @@
 @page {
   size: A4;
   margin: 22mm 17mm 20mm 17mm;
-  @top-left { content: "SecureRoot VAPT360 · " string(project); font-size: 7.5pt; color: #5b6472; }
+  @top-left { content: "AutoInspect by SecureRoot · " string(project); font-size: 7.5pt; color: #5b6472; }
   @top-right { content: string(classification); font-size: 7.5pt; font-weight: 700; color: #b42318; letter-spacing: .08em; }
   @bottom-left { content: "Report " string(reportid); font-size: 7.5pt; color: #5b6472; }
   @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 7.5pt; color: #5b6472; }

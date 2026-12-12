@@ -20,7 +20,7 @@ export function NetworkExecutionSummary({ state, summary, onRetry }: Props) {
   if (state.kind === "loading") return <LoadingState>Loading execution summary…</LoadingState>;
   if (state.kind === "error") return <ErrorState inline title="Execution summary unavailable" message={/403|permission/i.test(state.message) ? "The audit log is restricted to administrators." : state.message} onRetry={onRetry} />;
   if (!summary) return <p className="text-text-dim">No execution event is recorded for this job (it may have been refused before execution, or cancelled).</p>;
-  const tone = summary.outcome === "completed" ? "text-emerald-300" : "text-red-300";
+  const tone = summary.outcome === "completed" ? "text-success-fg" : "text-critical-fg";
   return (
     <div className="space-y-2">
       <p className="text-text-muted">

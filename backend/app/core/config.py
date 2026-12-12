@@ -27,7 +27,7 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
-    app_name: str = "SecureRoot VAPT360 API"
+    app_name: str = "AutoInspect by SecureRoot API"
     app_version: str = "0.1.0"
     app_env: Literal["development", "staging", "production"] = "development"
 
@@ -239,7 +239,7 @@ class Settings(BaseSettings):
     smtp_port: int = Field(default=587, ge=1, le=65535)
     smtp_username: str | None = None
     smtp_password_file: str | None = None
-    smtp_from: str = "VAPT360 <no-reply@localhost>"
+    smtp_from: str = "AutoInspect <no-reply@localhost>"
     smtp_starttls: bool = True
     # Database role each transaction switches to (SET LOCAL ROLE) so that
     # PostgreSQL row-level security applies: `vapt360_app` for the API,

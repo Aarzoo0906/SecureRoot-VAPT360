@@ -1,7 +1,7 @@
 /**
  * Vulnerability intelligence sources (2026-12-10): OSV / NVD / CISA KEV / FIRST EPSS counts, the source's own dates,
  * the last successful import and a failed or running latest import. Read-only for every tenant member: imports are
- * an operator task on the VAPT360 command line, so this panel offers no import action.
+ * an operator task on the AutoInspect command line, so this panel offers no import action.
  */
 import { Database } from "lucide-react";
 import { Card } from "../ui/Card";
@@ -33,7 +33,7 @@ export function IntelligenceSourcesPanel() {
                 {intelligenceEmpty(data) && (
                   <p role="status" className="text-xs text-text-muted">
                     No vulnerability intelligence has been imported yet. A platform operator imports official OSV, NVD,
-                    CISA KEV and FIRST EPSS files with the VAPT360 command line; there is no import from this page.
+                    CISA KEV and FIRST EPSS files with the AutoInspect command line; there is no import from this page.
                   </p>
                 )}
                 <table className="w-full text-left text-xs">
@@ -62,7 +62,7 @@ export function IntelligenceSourcesPanel() {
                             : r.latestRunProblem === "failed"
                               ? <span className="text-critical-fg">Failed {formatDateTime(r.latestRun.started_at)} ({r.latestRun.rejected} rejected)</span>
                               : r.latestRunProblem === "running"
-                                ? <span className="text-amber-300">Running since {formatDateTime(r.latestRun.started_at)}</span>
+                                ? <span className="text-warning-fg">Running since {formatDateTime(r.latestRun.started_at)}</span>
                                 : <span>Completed: {r.latestRun.inserted} new, {r.latestRun.updated} updated, {r.latestRun.unchanged} unchanged{r.latestRun.rejected ? `, ${r.latestRun.rejected} rejected` : ""}</span>}
                         </td>
                       </tr>

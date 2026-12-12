@@ -1,6 +1,6 @@
 /**
  * Public landing page at `#/`. Available signed in or out; the CTAs change
- * accordingly (Sign In vs Enter VAPT360). Reads no API data: everything shown
+ * accordingly (Sign In vs Enter AutoInspect). Reads no API data: everything shown
  * is product description, honest module status from the shared registry
  * mirror, or clearly labelled illustration.
  */
@@ -20,7 +20,7 @@ interface LandingPageProps {
   onEnterApp: () => void;
 }
 
-const TITLE = "SecureRoot VAPT360 — See Every Vulnerability. Secure Every Asset.";
+const TITLE = "AutoInspect by SecureRoot — See Every Vulnerability. Secure Every Asset.";
 
 export function LandingPage({ signedIn, onSignIn, onGetStarted, onEnterApp }: LandingPageProps) {
   const root = useRevealOnScroll<HTMLDivElement>();

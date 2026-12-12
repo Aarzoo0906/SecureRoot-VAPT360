@@ -759,7 +759,7 @@ def install_signal_handlers(worker: ScanWorker) -> list[int]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="SecureRoot VAPT360 scan worker")
+    parser = argparse.ArgumentParser(description="AutoInspect by SecureRoot scan worker")
     parser.add_argument("--worker-id", default=None)
     parser.add_argument("--once", action="store_true", help="register, process at most one job, stop")
     parser.add_argument("--log-level", default="INFO")

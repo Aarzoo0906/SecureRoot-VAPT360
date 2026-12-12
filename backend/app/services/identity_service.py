@@ -74,8 +74,8 @@ def _invite_link(raw: str) -> str:
 
 
 def _invite_message(org_name: str, role: UserRole, link: str) -> tuple[str, str]:
-    return (f"You are invited to {org_name} on SecureRoot VAPT360",
-            f"You have been invited to join {org_name} on SecureRoot VAPT360 as {role.value}.\n\n"
+    return (f"You are invited to {org_name} on AutoInspect by SecureRoot",
+            f"You have been invited to join {org_name} on AutoInspect by SecureRoot as {role.value}.\n\n"
             f"Accept the invitation and choose a password:\n{link}\n\n"
             f"The link expires in {get_settings().invitation_ttl_hours} hours and can be used once.\n")
 
@@ -471,7 +471,7 @@ def request_password_reset(db: Session, email: str) -> Delivery | None:
     db.flush()
     link = f"{get_settings().public_app_url.rstrip('/')}/#/reset-password?token={raw}"
     try:
-        delivery = _send(user.email, "Reset your SecureRoot VAPT360 password",
+        delivery = _send(user.email, "Reset your AutoInspect by SecureRoot password",
                          "A password reset was requested for your account.\n\n"
                          f"Choose a new password:\n{link}\n\n"
                          f"The link expires in {get_settings().password_reset_ttl_minutes} minutes and can be used once.\n"

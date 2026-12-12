@@ -67,7 +67,7 @@ export function SbomFindingEvidence({ finding, canChange, onUpdated }: {
               </p>
             )}
             {item.suggestion && (
-              <div className="mt-1 rounded border border-warning/40 bg-warning/10 px-2 py-1.5 text-amber-200">
+              <div className="mt-1 rounded border border-warning/40 bg-warning/10 px-2 py-1.5 text-warning-fg">
                 <p>Suggested: {STATUS_TEXT[item.suggestion.to_status] ?? item.suggestion.to_status}. {item.suggestion.reason}</p>
                 {canChange && (
                   <Button size="sm" variant="secondary" className="mt-1" disabled={busy}

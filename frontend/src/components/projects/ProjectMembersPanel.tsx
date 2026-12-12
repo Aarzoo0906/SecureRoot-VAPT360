@@ -91,13 +91,13 @@ export function ProjectMembersPanel({ projectId, projectName }: { projectId: str
                   <span className="flex items-center gap-1.5">
                     <span className="truncate font-medium text-text-main">{m.user_full_name}</span>
                     <span className={`rounded-full px-1.5 py-0.5 text-[10px] ring-1 ring-inset ${m.user_is_active
-                      ? "bg-success/15 text-emerald-300 ring-success/40" : "bg-info/15 text-slate-400 ring-info/40"}`}>
+                      ? "bg-success/15 text-success-fg ring-success/40" : "bg-info/15 text-text-muted ring-info/40"}`}>
                       {m.user_is_active ? "Active" : "Inactive account"}
                     </span>
                   </span>
                   <span className="block truncate text-[11px] text-text-dim">{m.user_email} · platform role {platformRoleLabel[m.user_global_role]}</span>
-                  {m.effective_role !== m.role && <span className="block text-[11px] text-amber-300">Limited to viewer by the platform role.</span>}
-                  {originNote(m) && <span className="block text-[11px] text-amber-300">{originNote(m)}</span>}
+                  {m.effective_role !== m.role && <span className="block text-[11px] text-warning-fg">Limited to viewer by the platform role.</span>}
+                  {originNote(m) && <span className="block text-[11px] text-warning-fg">{originNote(m)}</span>}
                 </span>
                 <span className="flex shrink-0 items-center gap-1">
                   <label className="sr-only" htmlFor={`role-${m.id}`}>Project role of {m.user_email}</label>
@@ -133,13 +133,13 @@ export function ProjectMembersPanel({ projectId, projectName }: { projectId: str
           </label>
         </div>
         {selected && role && <p className="text-[11px] text-text-muted">{memberRoleDescription[role]}{selected.role === "viewer" ? " Viewer accounts can only be project viewers." : ""}</p>}
-        {users.state.kind === "error" && <p role="alert" className="text-[11px] text-red-300">Could not load users: {users.state.message}</p>}
+        {users.state.kind === "error" && <p role="alert" className="text-[11px] text-critical-fg">Could not load users: {users.state.message}</p>}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p id={`add-hint-${projectId}`} className="text-[11px] text-text-dim">{blocked ?? "Ready: the person can open this project as soon as you add them."}</p>
           <Button size="sm" variant="secondary" disabled={blocked !== null} onClick={() => void add()}
                   icon={<UserPlus className="h-3.5 w-3.5" aria-hidden="true" />}>{busy ? "Adding…" : "Add member"}</Button>
         </div>
-        {failure && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-[11px] text-red-300">{failure}</p>}
+        {failure && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-[11px] text-critical-fg">{failure}</p>}
       </div>
 
       <ConfirmDialog open={removing !== null} title={removing ? `Remove ${removing.user_email}?` : ""} tone="danger" confirmLabel="Remove member" busy={busy}
