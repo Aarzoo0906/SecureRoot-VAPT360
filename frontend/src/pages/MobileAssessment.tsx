@@ -150,7 +150,7 @@ export function MobileAssessmentPage({ selectedJobId, onSelectJob, onOpenProject
     <div className="space-y-3">
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight text-text-main">Mobile Security Assessment</h2>
+          <h2 className="page-title">Mobile Security Assessment</h2>
           <p className="mt-1 text-sm text-text-muted">Static analysis of Android apps (APK) with MobSF: manifest, permissions, code patterns, network security configuration and signing certificate.</p>
         </div>
         {projectId && <Button size="sm" variant="ghost" onClick={refresh} icon={<RefreshCw className={`h-3.5 w-3.5 ${jobs.refreshing ? "animate-spin" : ""}`} aria-hidden="true" />}>Refresh</Button>}
@@ -182,7 +182,7 @@ export function MobileAssessmentPage({ selectedJobId, onSelectJob, onOpenProject
                          empty={<EmptyState compact icon={<Smartphone className="h-6 w-6" aria-hidden="true" />} title="No Android app assets" action={<Button size="sm" variant="ghost" onClick={() => onOpenAsset("")}>Open Assets</Button>}>Register a “Mobile application” asset with platform Android (target = package name, e.g. com.example.app) on the Assets page.</EmptyState>}>
             {() => (
               <label className="flex flex-col gap-1 text-xs text-text-dim">App to assess
-                <select value={assetId ?? ""} onChange={(e) => pickAsset(e.target.value)} className="rounded-lg border border-border bg-surface-base px-2.5 py-1.5 text-sm text-text-main" disabled={uploading || queueing}>
+                <select value={assetId ?? ""} onChange={(e) => pickAsset(e.target.value)} className="rounded-lg border border-border-strong bg-surface-card px-2.5 py-1.5 text-sm text-text-main" disabled={uploading || queueing}>
                   <option value="">Select an app…</option>
                   {mobile.map((a) => <option key={a.id} value={a.id}>{a.name} — {a.target}</option>)}
                 </select>

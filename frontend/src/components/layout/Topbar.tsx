@@ -42,7 +42,7 @@ export function Topbar({ title, breadcrumbs, onOpenMobileNav, health }: TopbarPr
             {breadcrumbs.map((crumb, index) => (
               <li key={crumb} className="flex items-center gap-1">
                 {index > 0 && <span aria-hidden="true">/</span>}
-                <span className={index === breadcrumbs.length - 1 ? "text-text-muted" : ""}>
+                <span className={index === breadcrumbs.length - 1 ? "font-medium text-primary-fg" : ""}>
                   {crumb}
                 </span>
               </li>

@@ -36,7 +36,7 @@ export function DashboardFilterBar({ value, onChange, projectName, projectLoadin
              className="flex flex-col gap-3 rounded-card border border-border bg-surface-card/80 p-3 shadow-card sm:p-4 lg:flex-row lg:flex-wrap lg:items-end">
       <div className="flex min-w-0 flex-col gap-1">
         <span className="text-[11px] font-medium text-text-dim">Project</span>
-        <span className="flex min-h-[30px] items-center gap-2 rounded-lg border border-border bg-surface-base px-2.5 py-1 text-xs text-text-main">
+        <span className="flex min-h-[30px] items-center gap-2 rounded-lg border border-border-strong bg-surface-card px-2.5 py-1 text-xs text-text-main">
           <FolderKanban className="h-3.5 w-3.5 shrink-0 text-text-dim" aria-hidden="true" />
           <span className="min-w-0 truncate">{projectLoading ? "Loading…" : projectName ?? "All projects"}</span>
           {onClearProject && (

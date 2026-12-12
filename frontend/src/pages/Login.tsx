@@ -102,7 +102,7 @@ export function LoginPage({ onBack, onSignedIn, onRegister, onForgotPassword }: 
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-border bg-surface-base px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-border-strong bg-surface-card px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none"
             />
           </label>
           <div className="flex items-center justify-between">
@@ -122,7 +122,7 @@ export function LoginPage({ onBack, onSignedIn, onRegister, onForgotPassword }: 
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-border bg-surface-base px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-border-strong bg-surface-card px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none"
             />
           </div>
           {error && (

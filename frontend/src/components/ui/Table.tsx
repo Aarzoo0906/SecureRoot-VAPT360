@@ -88,7 +88,7 @@ export function Table<Row, K extends string = string>({
     <div className={`overflow-x-auto ${className}`}>
       <table className="w-full text-left text-xs">
         {caption && <caption className={showCaption ? "px-4 py-2 text-left text-xs text-text-muted" : "sr-only"}>{caption}</caption>}
-        <thead className="border-y border-border bg-surface-raised/40 text-[11px] uppercase tracking-wide text-text-dim">
+        <thead className="border-y border-border bg-surface-raised text-[11px] uppercase tracking-wide text-text-muted">
           <tr>
             {columns.map((column) => {
               const active = sort?.key === column.key;
@@ -99,7 +99,7 @@ export function Table<Row, K extends string = string>({
                 // `relative` keeps sr-only (absolutely positioned) header text inside the
                 // scrolling wrapper; otherwise it anchors to the viewport and widens the page.
                 <th key={column.key} scope="col" aria-sort={ariaSort}
-                    className={`relative ${cellPad} font-medium ${alignClass} ${hide} ${column.headerClassName ?? ""}`}>
+                    className={`relative ${cellPad} font-semibold ${alignClass} ${hide} ${column.headerClassName ?? ""}`}>
                   {column.sortable && onSort ? (
                     <button type="button" onClick={() => toggleSort(column)}
                             className="inline-flex items-center gap-1 uppercase tracking-wide hover:text-text-main">
@@ -127,7 +127,7 @@ export function Table<Row, K extends string = string>({
                   aria-selected={clickable ? selected : undefined}
                   onClick={clickable ? () => onRowClick?.(row) : undefined}
                   onKeyDown={clickable ? (e) => onRowKeyDown(e, row) : undefined}
-                  className={`${clickable ? "cursor-pointer hover:bg-surface-raised/50 focus-visible:bg-surface-raised/50" : ""} ${selected ? "bg-surface-raised/60" : ""}`}>
+                  className={`${clickable ? "cursor-pointer hover:bg-primary/5 focus-visible:bg-primary/5" : ""} ${selected ? "bg-primary/10 shadow-[inset_3px_0_0_var(--color-primary)]" : ""}`}>
                 {columns.map((column) => {
                   const alignClass = column.align === "right" ? "text-right tabular-nums" : "";
                   const hide = column.hideBelow ? hiddenBelow[column.hideBelow] : "";

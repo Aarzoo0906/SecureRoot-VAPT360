@@ -138,7 +138,7 @@ export function NetworkAssessmentPage({ selectedJobId, onSelectJob, onOpenProjec
     <div className="space-y-3">
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight text-text-main">Network Security Assessment</h2>
+          <h2 className="page-title">Network Security Assessment</h2>
           <p className="mt-1 text-sm text-text-muted">Perform controlled network discovery and identify selected security-related exposures using the configured Nmap assessment profile.</p>
         </div>
         {projectId && <Button size="sm" variant="ghost" onClick={refresh} icon={<RefreshCw className={`h-3.5 w-3.5 ${jobs.refreshing ? "animate-spin" : ""}`} aria-hidden="true" />}>Refresh</Button>}

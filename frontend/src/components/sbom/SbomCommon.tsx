@@ -16,7 +16,7 @@ export function SbomPageHeader({ title, description, actions }: { title: string;
   return (
     <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
       <div>
-        <h2 className="text-2xl font-semibold tracking-tight text-text-main">{title}</h2>
+        <h2 className="page-title">{title}</h2>
         <p className="mt-1 text-sm text-text-muted">{description}</p>
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}

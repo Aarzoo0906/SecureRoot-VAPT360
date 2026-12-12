@@ -95,7 +95,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-2xl font-semibold tracking-tight text-text-main">Reports</h2>
+        <h2 className="page-title">Reports</h2>
         <p className="mt-1 text-sm text-text-muted">
           Vulnerability assessment PDF built on the server from this project's findings, evidence and review records.
         </p>

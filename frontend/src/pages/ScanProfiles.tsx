@@ -47,7 +47,7 @@ export function ScanProfilesPage({ selectedId, onSelect, onOpenProjects, onJobQu
     <div className="space-y-4">
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight text-text-main">Scan Center</h2>
+          <h2 className="page-title">Scan Center</h2>
           <p className="mt-1 text-sm text-text-muted">Scan profiles are the approved, bounded ways a tool may be run. They are defined by the platform and cannot be edited here.</p>
         </div>
         <div className="flex gap-2">

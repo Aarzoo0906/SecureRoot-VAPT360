@@ -87,7 +87,7 @@ export function AuthorizationsPage({ selectedId, onSelect, onOpenProjects, onOpe
   const header = (
     <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
       <div>
-        <h2 className="text-2xl font-semibold tracking-tight text-text-main">Authorizations</h2>
+        <h2 className="page-title">Authorizations</h2>
         <p className="mt-1 text-sm text-text-muted">
           {project ? <>Written permissions for <span className="text-text-main">{project.name}</span>. An asset is assessable only when an active, approved authorization includes it and none excludes it.</>
                    : "Written permissions to assess a project's assets. Choose a project in the switcher above."}
@@ -124,7 +124,7 @@ export function AuthorizationsPage({ selectedId, onSelect, onOpenProjects, onOpe
       {header}
       <Card>
         <div className="flex flex-wrap items-end gap-3 px-5 py-3">
-          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-border bg-surface-base px-2.5 py-1.5 text-xs sm:max-w-xs">
+          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-border-strong bg-surface-card px-2.5 py-1.5 text-xs sm:max-w-xs">
             <Search className="h-3.5 w-3.5 shrink-0 text-text-dim" aria-hidden="true" />
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} maxLength={100} placeholder="Search reference, party, signatory" aria-label="Search loaded authorizations"
                    className="min-w-0 flex-1 bg-transparent text-text-main placeholder:text-text-dim focus:outline-none" />

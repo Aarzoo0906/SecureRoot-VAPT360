@@ -155,7 +155,7 @@ function AssessmentBody({ page, selectedJobId, onSelectJob, onOpenProjects, onOp
     <div className="space-y-3">
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight text-text-main">{title}</h2>
+          <h2 className="page-title">{title}</h2>
           <p className="mt-1 text-sm text-text-muted">{page === "web-security"
             ? "Passive baseline assessment of an approved web application with OWASP ZAP: bounded crawl of the origin subtree, passive checks only."
             : "Allowlisted Nuclei template checks against an approved API base URL: three low-impact HTTP templates through the scanner egress proxy."}</p>

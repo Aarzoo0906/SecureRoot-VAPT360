@@ -80,7 +80,7 @@ export function Dashboard({ onNavigate }: DashboardProps) {
     <div className="mx-auto w-full max-w-[1600px] space-y-5">
       <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
         <div className="min-w-0">
-          <h2 className="text-2xl font-semibold tracking-tight text-text-main">Security Overview</h2>
+          <h2 className="page-title">Security Overview</h2>
           <p className="mt-1 max-w-2xl text-sm text-text-muted">
             Risk, findings and assessment activity across {project ? <span className="text-text-main">{project.name}</span> : "your projects"}.
           </p>

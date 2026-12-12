@@ -243,7 +243,7 @@ export function FindingsPage({ initialFindingId = null, onSelect, query, onQuery
     <div className="space-y-4">
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight text-text-main">Vulnerabilities</h2>
+          <h2 className="page-title">Vulnerabilities</h2>
           <p className="mt-1 text-sm text-text-muted">
             Findings ingested from completed scans. One row per unique issue on an asset; repeat
             detections update the same row.
@@ -270,7 +270,7 @@ export function FindingsPage({ initialFindingId = null, onSelect, query, onQuery
       <Card>
         <div className="flex flex-wrap items-end gap-3 px-5 py-3">
           <form onSubmit={submitSearch} className="flex items-center gap-2">
-            <label className="flex items-center gap-2 rounded-lg border border-border bg-surface-base px-2.5 py-1.5 text-xs">
+            <label className="flex items-center gap-2 rounded-lg border border-border-strong bg-surface-card px-2.5 py-1.5 text-xs">
               <Search className="h-3.5 w-3.5 text-text-dim" aria-hidden="true" />
               <input
                 type="search"

@@ -24,7 +24,7 @@ interface RegisterPageProps {
   onRegistered?: () => void;
 }
 
-const inputClass = "mt-1 w-full rounded-lg border border-border bg-surface-base px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none";
+const inputClass = "mt-1 w-full rounded-lg border border-border-strong bg-surface-card px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none";
 const strengthClass = { weak: "text-critical-fg", fair: "text-warning-fg", strong: "text-success-fg" } as const;
 
 export function RegisterPage({ onBack, onSignIn, onRegistered }: RegisterPageProps) {

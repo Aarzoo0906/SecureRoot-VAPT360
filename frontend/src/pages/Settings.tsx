@@ -17,7 +17,7 @@ import { roleLabel, type AccountRole } from "../utils/roles";
 import { passwordRuleError } from "../utils/registration";
 import { WORKER_MESSAGES } from "../utils/workerStatus";
 
-const inputClass = "mt-1 w-full rounded-lg border border-border bg-surface-base px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none";
+const inputClass = "mt-1 w-full rounded-lg border border-border-strong bg-surface-card px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none";
 const roleText: Record<AccountRole, string> = {
   super_admin: "Super Admin: operates the platform (organisations, system health); has no access to organisation data.",
   admin: "Organisation Admin: manages your organisation's users, invitations, clients, projects, assets and authorizations; reaches every project.",
@@ -105,7 +105,7 @@ export function SettingsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-2xl font-semibold tracking-tight text-text-main">Settings</h2>
+        <h2 className="page-title">Settings</h2>
         <p className="mt-1 text-sm text-text-muted">Your account, password, session and the platform's live status.</p>
       </div>
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">

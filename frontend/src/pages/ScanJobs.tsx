@@ -79,7 +79,7 @@ export function ScanJobsPage({ selectedId, onSelect, onOpenProjects, onOpenAsset
   const header = (
     <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
       <div>
-        <h2 className="text-2xl font-semibold tracking-tight text-text-main">Scan History</h2>
+        <h2 className="page-title">Scan History</h2>
         <p className="mt-1 text-sm text-text-muted">{project ? <>Scan jobs of <span className="text-text-main">{project.name}</span>. Open a completed job to compare it with an earlier scan or rerun it.</> : "Scan jobs of one project. Choose a project in the switcher above."}</p>
       </div>
       {projectId && (

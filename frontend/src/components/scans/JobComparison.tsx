@@ -48,7 +48,7 @@ export function JobComparison({ job, projectId, onOpenFinding }: { job: ScanJob;
         <label className="block text-[11px] text-text-dim">
           Baseline scan
           <select value={baselineId} onChange={(e) => { setChosen(e.target.value); setOffset(0); }}
-                  className="mt-1 w-full rounded-lg border border-border bg-surface-base px-2 py-1.5 text-xs text-text-main">
+                  className="mt-1 w-full rounded-lg border border-border-strong bg-surface-card px-2 py-1.5 text-xs text-text-main">
             {baselines.map((b) => (
               <option key={b.id} value={b.id}>
                 {formatDateTime(b.finished_at)} · job {shortId(b.id)} · {b.finding_count ?? 0} finding(s){b.profile_id !== job.profile_id ? " · different profile" : ""}

@@ -120,7 +120,7 @@ export function ClientsPage({ selectedId, onSelect, onOpenProject }: ClientsPage
     <div className="space-y-4">
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight text-text-main">Client Management</h2>
+          <h2 className="page-title">Client Management</h2>
           <p className="mt-1 text-sm text-text-muted">
             Organisations you assess. Projects, assets, authorizations and findings all belong to a client.
           </p>
@@ -139,7 +139,7 @@ export function ClientsPage({ selectedId, onSelect, onOpenProject }: ClientsPage
 
       <Card>
         <div className="flex flex-wrap items-center gap-3 px-5 py-3">
-          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-border bg-surface-base px-2.5 py-1.5 text-xs sm:max-w-sm">
+          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-border-strong bg-surface-card px-2.5 py-1.5 text-xs sm:max-w-sm">
             <Search className="h-3.5 w-3.5 shrink-0 text-text-dim" aria-hidden="true" />
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} maxLength={100}
                    placeholder="Search name, industry, contact, phone, city, country" aria-label="Search loaded clients"

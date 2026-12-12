@@ -38,7 +38,7 @@ export function FormField({ label, children, hint, error, required = false, hide
   const describedBy = [hintId, errorId].filter(Boolean).join(" ") || undefined;
   return (
     <div className={`flex flex-col gap-1 ${className}`}>
-      <label htmlFor={id} className={`text-[11px] font-medium text-text-dim ${hideLabel ? "sr-only" : ""}`}>
+      <label htmlFor={id} className={`text-[11px] font-medium text-text-muted ${hideLabel ? "sr-only" : ""}`}>
         {label}
         {required && <span aria-hidden="true" className="ml-0.5 text-critical">*</span>}
       </label>
@@ -50,8 +50,8 @@ export function FormField({ label, children, hint, error, required = false, hide
 }
 
 export const controlClass =
-  "w-full rounded-lg border border-border bg-surface-base px-2.5 py-1.5 text-xs text-text-main placeholder:text-text-dim " +
-  "focus:border-primary focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 aria-[invalid=true]:border-critical";
+  "w-full rounded-lg border border-border-strong bg-surface-card px-2.5 py-1.5 text-xs text-text-main placeholder:text-text-dim " +
+  "focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-60 aria-[invalid=true]:border-critical";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
   { className = "", ...rest },
