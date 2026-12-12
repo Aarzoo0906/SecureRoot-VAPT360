@@ -26,6 +26,7 @@ from app.models.finding_occurrence import FindingOccurrence
 from app.models.finding_status_change import FindingStatusChange
 from app.models.identity import Invitation, InvitationProjectGrant, PasswordResetToken, RefreshToken, RevokedAccessToken
 from app.models.mobile_artifact import MobileArtifact
+from app.models.notification import NotificationChannel, NotificationDelivery   # outbound notifications (2026-12-12)
 from app.models.organization import Organization, OrganizationStatus
 from app.models.project import Project
 from app.models.report import Report
@@ -48,6 +49,8 @@ from app.models.vulnerability import (   # Phase 2A vulnerability catalogue (202
 from app.models.worker_instance import WorkerInstance
 
 __all__ = [
+    "NotificationChannel",
+    "NotificationDelivery",
     "ContainerImage",
     "ContainerImageScanResult",
     "ContainerRegistry",

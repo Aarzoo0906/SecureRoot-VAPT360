@@ -158,6 +158,17 @@ class Settings(BaseSettings):
     anthropic_timeout_seconds: int = Field(default=75, ge=5, le=600)
     anthropic_max_retries: int = Field(default=1, ge=0, le=5)
     anthropic_max_tokens: int = Field(default=8000, ge=256, le=32000)
+    # --- Outbound notifications (2026-12-12; default off) ------------------------------------------------------
+    # FEATURE_NOTIFICATIONS_ENABLED: mounts /api/v1/notification-channels and lets `python -m app.cli
+    # notify-dispatch` send. Default false: no route, no outbound call (app/modules/notifications).
+    feature_notifications_enabled: bool = False
+    # Directory of operator-mounted channel secret files: <dir>/<organization UUID>/<ref>.json. Webhook URLs and
+    # Jira tokens live only there; never in the database, the API or a log. Unset: only email channels work.
+    notification_secrets_dir: str | None = None
+    # Hosts a webhook or Jira channel may call, comma-separated: an exact host ("hooks.slack.com") or a suffix
+    # with a leading dot (".atlassian.net"). Empty (default): nothing is allowed, so nothing is sent (fail closed).
+    notification_allowed_hosts: str = ""
+    notification_http_timeout_seconds: int = Field(default=10, ge=1, le=60)
     # --- Container image pulls (Phase 3; worker side, operator-only) ---------------------------------------
     # Registry names an organisation may register and the worker may pull from, e.g. "docker.io,ghcr.io".
     # Empty (default): no registry is allowed, so no image can be pulled (fail closed).

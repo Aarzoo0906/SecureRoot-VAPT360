@@ -60,6 +60,8 @@ const SbomVulnerabilityDetail = lazy(() => import("./components/sbom/SbomVulnera
 // Phase 2B: VEX, mounted only with the "sbom-vex" module; its cards on the detail screens load only then.
 // Phase 3: container image scanning, mounted only with the "container-scanning" module.
 const ContainerImagesPage = lazy(() => import("./pages/ContainerImages").then((m) => ({ default: m.ContainerImagesPage })));
+// Outbound notification channels, mounted only with the "notifications" module (Organisation Admins).
+const NotificationChannelsPage = lazy(() => import("./pages/NotificationChannels").then((m) => ({ default: m.NotificationChannelsPage })));
 const ContainerRegistriesPage = lazy(() => import("./pages/ContainerRegistries").then((m) => ({ default: m.ContainerRegistriesPage })));
 const SbomVexPage = lazy(() => import("./pages/SbomVex").then((m) => ({ default: m.SbomVexPage })));
 const VulnerabilityVexCard = lazy(() => import("./components/sbom/SbomVexPanels").then((m) => ({ default: m.VulnerabilityVexCard })));
@@ -322,6 +324,8 @@ function Shell() {
           <OrganizationProfilePage />
         ) : currentPage === "organization-users" ? (
           <OrganizationUsersPage />
+        ) : currentPage === "notification-channels" ? (
+          <NotificationChannelsPage />
         ) : currentPage === "audit-activity" ? (
           <AuditActivityPage />
         ) : currentPage === "platform-overview" ? (

@@ -1,5 +1,6 @@
 import {
   Activity,
+  BellRing,
   Boxes,
   Briefcase,
   Bug,
@@ -146,6 +147,8 @@ export const navigationGroups: NavGroup[] = [
       { key: "organization-profile", label: "Organisation Profile", icon: Building2 },
       { key: "organization-users", label: "Team Members", icon: UserCog },
       { key: "audit-activity", label: "Audit Activity", icon: ClipboardList },
+      // Optional module (2026-12-12): hidden unless GET /api/v1/modules lists "notifications".
+      { key: "notification-channels", label: "Notifications", icon: BellRing, module: "notifications" },
     ],
   },
   {

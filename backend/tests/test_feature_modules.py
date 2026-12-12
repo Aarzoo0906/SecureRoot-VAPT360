@@ -101,7 +101,7 @@ def test_default_registry_contains_exactly_the_sbom_module():
     # Phase 2B (2026-12-02): the VEX module needs both of them; the registry lists modules in key order.
     # Phase 3 (2026-12-04): container scanning needs SBOM and SBOM vulnerabilities enabled.
     # AI assistant (2026-12-11): independent module, FEATURE_AI_ASSISTANT_ENABLED.
-    assert [m.key for m in build_default_registry()] == ["ai-assistant", "container-scanning", "sbom", "sbom-vex",
+    assert [m.key for m in build_default_registry()] == ["ai-assistant", "container-scanning", "notifications", "sbom", "sbom-vex",
                                                          "sbom-vulnerabilities"]
     assert registry.get("sbom") is SBOM
     assert SBOM.public_info() == SBOM_INFO
