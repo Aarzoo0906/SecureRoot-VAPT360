@@ -4,10 +4,10 @@
  * does not grow. Animations are off under prefers-reduced-motion.
  */
 import {
-  Bar, BarChart, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Area, Bar, BarChart, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { usePrefersReducedMotion } from "../../../hooks/useMotion";
-import type { ScanPoint, TrendPoint } from "../../../utils/dashboardData";
+import type { ClosurePoint, ScanPoint, TrendPoint } from "../../../utils/dashboardData";
 
 const AXIS = { stroke: "#5a6480", fontSize: 11, tickLine: false, axisLine: false } as const;
 const GRID = "#dfe5f1";
@@ -58,6 +58,43 @@ export function ScanActivityChart({ data }: { data: ScanPoint[] }) {
         <Bar dataKey="other" name="Queued / running / cancelled" stackId="s" fill={SCAN_COLORS.other} radius={[3, 3, 0, 0]} maxBarSize={18}
              isAnimationActive={!reduced} />
       </BarChart>
+    </ResponsiveContainer>
+  );
+}
+
+/** Simplified view: the open backlog as an area, with new findings per day as bars. */
+export function OpenTrendChart({ data }: { data: TrendPoint[] }) {
+  const reduced = usePrefersReducedMotion();
+  return (
+    <ResponsiveContainer width="100%" height="100%">
+      <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+        <CartesianGrid stroke={GRID} vertical={false} />
+        <XAxis dataKey="label" {...AXIS} minTickGap={24} />
+        <YAxis {...AXIS} allowDecimals={false} />
+        <Tooltip {...tooltipStyle} />
+        <Legend wrapperStyle={legendStyle} iconType="circle" iconSize={8} />
+        <Area type="monotone" dataKey="open" name="Open at day end" stroke={TREND_COLORS.open} strokeWidth={2} fill={TREND_COLORS.open} fillOpacity={0.12}
+              isAnimationActive={!reduced} />
+        <Bar dataKey="new" name="New that day" fill={TREND_COLORS.new} radius={[3, 3, 0, 0]} maxBarSize={12} isAnimationActive={!reduced} />
+      </ComposedChart>
+    </ResponsiveContainer>
+  );
+}
+
+/** Simplified view: closed per day as bars against opened (new + reopened) as a line. */
+export function ClosureChart({ data }: { data: ClosurePoint[] }) {
+  const reduced = usePrefersReducedMotion();
+  return (
+    <ResponsiveContainer width="100%" height="100%">
+      <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+        <CartesianGrid stroke={GRID} vertical={false} />
+        <XAxis dataKey="label" {...AXIS} minTickGap={24} />
+        <YAxis {...AXIS} allowDecimals={false} />
+        <Tooltip {...tooltipStyle} />
+        <Legend wrapperStyle={legendStyle} iconType="circle" iconSize={8} />
+        <Bar dataKey="closed" name="Closed" fill={TREND_COLORS.resolved} radius={[3, 3, 0, 0]} maxBarSize={14} isAnimationActive={!reduced} />
+        <Line type="monotone" dataKey="opened" name="Opened (new + reopened)" stroke={TREND_COLORS.new} strokeWidth={2} dot={false} isAnimationActive={!reduced} />
+      </ComposedChart>
     </ResponsiveContainer>
   );
 }

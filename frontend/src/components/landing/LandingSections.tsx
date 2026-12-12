@@ -53,19 +53,18 @@ const IconTile = ({ Icon, tone = "text-primary" }: { Icon: LucideIcon; tone?: st
 // ---------------------------------------------------------------- hero
 export function Hero({ onExplore, onSignIn, signedIn }: { onExplore: () => void; onSignIn: () => void; signedIn: boolean }) {
   return (
-    <section id="home" aria-labelledby="hero-title" className="relative isolate overflow-hidden pt-28 pb-16 sm:pt-36 sm:pb-24">
+    <section id="home" aria-labelledby="hero-title" className="on-navy relative isolate overflow-hidden bg-surface-sidebar pt-28 pb-16 sm:pt-36 sm:pb-24">
       {/* Layered background: grid, radial lights, soft violet accent */}
-      <div className="bg-grid mask-fade-b absolute inset-0 -z-10" aria-hidden="true" />
 
       <div className="mx-auto grid max-w-7xl items-center gap-12 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
         <div className="lg:col-span-6">
-          <p className="animate-rise inline-flex items-center gap-2 rounded-full border border-border bg-surface-card/70 px-3 py-1 text-xs text-text-muted backdrop-blur">
+          <p className="animate-rise inline-flex items-center gap-2 rounded-full border border-border-strong bg-surface-card px-3 py-1 text-xs text-text-muted">
             <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
             Internal VAPT management platform · SecureRoot Risk Advisory LLP
           </p>
           <h1 id="hero-title" className="animate-rise mt-6 text-4xl font-semibold leading-[1.05] tracking-tight text-text-main sm:text-5xl lg:text-6xl" style={{ animationDelay: "80ms" }}>
             See Every Vulnerability.<br />
-            <span className="text-primary">Secure Every Asset.</span>
+            <span className="text-secondary">Secure Every Asset.</span>
           </h1>
           <p className="animate-rise mt-6 max-w-xl text-base leading-relaxed text-text-muted sm:text-lg" style={{ animationDelay: "160ms" }}>
             An integrated vulnerability assessment and security management platform designed to help security

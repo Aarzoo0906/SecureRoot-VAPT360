@@ -38,11 +38,13 @@ export function LandingNav({ signedIn, onSignIn, onGetStarted, onEnterApp }: Lan
     setOpen(false);
   };
 
+  // Over the navy hero the bar is transparent and uses the light-on-navy tokens; once scrolled it is a white bar.
+  const solid = scrolled || open;
   return (
-    <header className={`fixed inset-x-0 top-0 z-40 transition-colors duration-300 ${scrolled || open ? "border-b border-border bg-surface-card" : "bg-transparent"}`}>
+    <header className={`fixed inset-x-0 top-0 z-40 transition-colors duration-300 ${solid ? "border-b border-border bg-surface-card" : "on-navy bg-transparent"}`}>
       <nav aria-label="Site" className="mx-auto flex h-16 max-w-7xl items-center gap-4 px-4 sm:px-6 lg:px-8">
         <a href="#/" onClick={jump("home")} className="flex items-center gap-2.5 rounded-lg">
-          <BrandLogo tone="light" className="h-9" />
+          <BrandLogo tone={solid ? "light" : "navy"} className="h-9" />
         </a>
 
         <ul className="mx-auto hidden items-center gap-1 lg:flex">

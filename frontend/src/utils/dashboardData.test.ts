@@ -227,3 +227,25 @@ describe("dashboard wiring (no fake data)", () => {
     }
   });
 });
+
+describe("simplified view helpers", async () => {
+  const { ageInDays, closureStats, shapeClosure } = await import("./dashboardData.ts");
+  const day = (d: string, n: number, r: number, re: number, open: number) => ({ day: d, new: n, resolved: r, reopened: re, open });
+  it("computes opened, closed, rate and net change", () => {
+    assert.deepEqual(closureStats([day("2026-12-01", 4, 1, 0, 3), day("2026-12-02", 1, 2, 1, 3)]), { opened: 6, closed: 3, rate: 50, net: 3 });
+  });
+  it("gives no rate when nothing was opened", () => {
+    assert.deepEqual(closureStats([day("2026-12-01", 0, 2, 0, 1)]), { opened: 0, closed: 2, rate: null, net: -2 });
+    assert.equal(closureStats([]).rate, null);
+  });
+  it("shapes per-day opened against closed", () => {
+    assert.deepEqual(shapeClosure([{ ...day("2026-12-01", 2, 1, 1, 5), label: "Dec 1" }]), [{ label: "Dec 1", day: "2026-12-01", opened: 3, closed: 1 }]);
+  });
+  it("counts whole days and refuses unreadable dates", () => {
+    const now = new Date("2026-12-12T12:00:00Z");
+    assert.equal(ageInDays("2026-12-02T13:00:00Z", now), 9);
+    assert.equal(ageInDays("2027-01-01T00:00:00Z", now), 0);
+    assert.equal(ageInDays(null, now), null);
+    assert.equal(ageInDays("not a date", now), null);
+  });
+});

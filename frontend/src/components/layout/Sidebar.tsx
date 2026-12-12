@@ -264,13 +264,13 @@ function ItemButton({ item, active, onSelect, nested = false, iconOnly = false }
         iconOnly ? "justify-center px-2 py-2" : nested ? "gap-2.5 px-2.5 py-1.5" : "gap-3 px-2.5 py-1.5 font-medium"
       } ${
         active
-          ? "bg-primary/15 text-white ring-1 ring-inset ring-primary/40"
+          ? "bg-surface-raised text-white before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-secondary"
           : "text-text-muted hover:bg-surface-raised hover:text-text-main"
       }`}
     >
       <Icon
         className={`${nested ? "h-4 w-4" : "h-[18px] w-[18px]"} shrink-0 ${
-          active ? "text-primary" : "text-text-dim group-hover:text-text-muted"
+          active ? "text-secondary" : "text-text-dim group-hover:text-text-muted"
         }`}
         aria-hidden="true"
       />

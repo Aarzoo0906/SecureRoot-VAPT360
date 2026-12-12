@@ -11,7 +11,7 @@
  * also offers a page reload, which fetches the current build.
  */
 import { Component, useEffect, useState, type ReactNode } from "react";
-import type { ScanPoint, TrendPoint } from "../../utils/dashboardData";
+import type { ClosurePoint, ScanPoint, TrendPoint } from "../../utils/dashboardData";
 import { isChunkLoadError } from "../../utils/chunkErrors";
 import { Button } from "../ui/Button";
 import { SkeletonChart } from "../ui/Skeleton";
@@ -75,4 +75,12 @@ export function LazyTrendChart({ data }: { data: TrendPoint[] }) {
 
 export function LazyScanChart({ data }: { data: ScanPoint[] }) {
   return <ChartFrame render={(m) => <m.ScanActivityChart data={data} />} />;
+}
+
+export function LazyOpenTrendChart({ data }: { data: TrendPoint[] }) {
+  return <ChartFrame render={(m) => <m.OpenTrendChart data={data} />} />;
+}
+
+export function LazyClosureChart({ data }: { data: ClosurePoint[] }) {
+  return <ChartFrame render={(m) => <m.ClosureChart data={data} />} />;
 }
