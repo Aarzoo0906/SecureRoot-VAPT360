@@ -17,14 +17,28 @@ import { StatusBadge } from "../ui/StatusBadge";
 import { HeroVisual } from "./HeroVisual";
 
 // ---------------------------------------------------------------- shared bits
-export function Section({ id, eyebrow, title, intro, children, className = "" }: {
-  id: string; eyebrow: string; title: string; intro?: string; children: ReactNode; className?: string;
+/** Background band of a section: the page alternates base / white / navy so sections read as distinct blocks. */
+type Band = "base" | "white" | "navy";
+const BAND: Record<Band, string> = {
+  base: "",
+  white: "border-y border-border bg-surface-card",
+  navy: "on-navy bg-surface-sidebar",
+};
+
+const Eyebrow = ({ children }: { children: ReactNode }) => (
+  <p className="inline-flex items-center gap-3 text-xs font-semibold uppercase tracking-[0.2em] text-secondary-fg">
+    <span className="h-0.5 w-8 rounded-full bg-secondary" aria-hidden="true" />{children}
+  </p>
+);
+
+export function Section({ id, eyebrow, title, intro, children, className = "", band = "base" }: {
+  id: string; eyebrow: string; title: string; intro?: string; children: ReactNode; className?: string; band?: Band;
 }) {
   return (
-    <section id={id} aria-labelledby={`${id}-title`} className={`scroll-mt-20 py-20 sm:py-24 ${className}`}>
+    <section id={id} aria-labelledby={`${id}-title`} className={`scroll-mt-20 py-20 sm:py-24 ${BAND[band]} ${className}`}>
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="reveal max-w-2xl">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-secondary-fg">{eyebrow}</p>
+          <Eyebrow>{eyebrow}</Eyebrow>
           <h2 id={`${id}-title`} className="mt-3 text-3xl font-semibold tracking-tight text-text-main sm:text-4xl">{title}</h2>
           {intro && <p className="mt-4 text-base leading-relaxed text-text-muted">{intro}</p>}
         </div>
@@ -38,7 +52,7 @@ function TiltCard({ children, className = "", style }: { children: ReactNode; cl
   const tilt = useTilt(4);
   return (
     <div {...tilt} style={style}
-         className={`${tilt.className} group relative rounded-card border border-border bg-surface-card/80 p-6 shadow-card transition-[border-color,box-shadow,transform] duration-300 hover:-translate-y-1 hover:border-primary/50 hover:shadow-[0_20px_50px_-20px_rgb(59_130_246/0.35)] ${className}`}>
+         className={`${tilt.className} group relative overflow-hidden rounded-card border border-border bg-surface-card p-6 shadow-card transition-[border-color,box-shadow,transform] duration-300 before:absolute before:inset-x-0 before:top-0 before:h-0.5 before:origin-left before:scale-x-0 before:bg-primary before:transition-transform before:duration-300 hover:-translate-y-1 hover:border-primary/50 hover:shadow-[0_20px_50px_-20px_rgb(18_91_254/0.35)] hover:before:scale-x-100 ${className}`}>
       {children}
     </div>
   );
@@ -126,15 +140,19 @@ export function PlatformOverview() {
   return (
     <Section id="platform" eyebrow="Platform" title="One place for the whole assessment lifecycle"
              intro="AutoInspect replaces spreadsheets and scattered scanner output with a single, auditable record of what was tested, what was found and what was decided.">
-      <div className="reveal reveal-stagger mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+      {/* One panel divided by hairlines: the gap colour shows through as the dividers. */}
+      <ul className="reveal reveal-stagger mt-12 grid gap-px overflow-hidden rounded-card border border-border bg-border shadow-card sm:grid-cols-2 lg:grid-cols-3">
         {OVERVIEW.map((item, i) => (
-          <TiltCard key={item.title} style={{ "--i": i } as React.CSSProperties}>
-            <IconTile Icon={item.Icon} tone={item.tone} />
+          <li key={item.title} style={{ "--i": i } as React.CSSProperties} className="group bg-surface-card p-7 transition-colors hover:bg-surface-base">
+            <div className="flex items-center justify-between">
+              <IconTile Icon={item.Icon} tone={item.tone} />
+              <span className="text-xs font-semibold tabular-nums tracking-wider text-text-dim">0{i + 1}</span>
+            </div>
             <h3 className="mt-5 text-base font-semibold text-text-main">{item.title}</h3>
             <p className="mt-2 text-sm leading-relaxed text-text-muted">{item.text}</p>
-          </TiltCard>
+          </li>
         ))}
-      </div>
+      </ul>
     </Section>
   );
 }
@@ -183,25 +201,25 @@ const STAGES: { Icon: LucideIcon; title: string; text: string }[] = [
   { Icon: Radar, title: "Security Assessment", text: "Scope-checked scan jobs run by the worker." },
   { Icon: ListChecks, title: "Finding Normalization", text: "Fingerprinted, deduplicated, redacted." },
   { Icon: ShieldAlert, title: "Vulnerability Review", text: "Confirm, fix, accept or dismiss, with history." },
-  { Icon: FileText, title: "Security Report", text: "Summaries now; generated reports later." },
+  { Icon: FileText, title: "Security Report", text: "PDF assessment reports with history." },
 ];
 
 export function Workflow() {
   return (
-    <Section id="workflow" eyebrow="Workflow" title="From client to report, every step recorded"
+    <Section id="workflow" band="navy" eyebrow="Workflow" title="From client to report, every step recorded"
              intro="Each stage is a real object in the platform with its own audit trail, so a finding can always be traced back to the authorization that allowed the scan.">
       <ol className="reveal reveal-stagger relative mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {/* Connecting line with a travelling pulse (desktop) */}
         <svg className="pointer-events-none absolute inset-x-6 top-7 hidden h-px lg:block" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 100 1">
-          <line x1="0" y1="0.5" x2="100" y2="0.5" stroke="#c5cfe3" strokeWidth="1" vectorEffect="non-scaling-stroke" />
-          <line x1="0" y1="0.5" x2="100" y2="0.5" stroke="#125bfe" strokeWidth="1" strokeDasharray="2 10" className="animate-dash" vectorEffect="non-scaling-stroke" />
+          <line x1="0" y1="0.5" x2="100" y2="0.5" stroke="var(--color-border-strong)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+          <line x1="0" y1="0.5" x2="100" y2="0.5" stroke="var(--color-secondary)" strokeWidth="1" strokeDasharray="2 10" className="animate-dash" vectorEffect="non-scaling-stroke" />
         </svg>
         {STAGES.map((s, i) => (
-          <li key={s.title} style={{ "--i": i } as React.CSSProperties} className="relative rounded-card border border-border bg-surface-card/80 p-5 transition-colors hover:border-primary/50">
+          <li key={s.title} style={{ "--i": i } as React.CSSProperties} className="relative rounded-card border border-border bg-surface-card p-5 transition-colors hover:border-secondary/60">
             <div className="flex items-center gap-3">
-              <span className="relative flex h-9 w-9 items-center justify-center rounded-full border border-primary/50 bg-surface-base text-primary">
+              <span className="relative flex h-9 w-9 items-center justify-center rounded-full border border-secondary/60 bg-surface-base text-secondary">
                 <s.Icon className="h-4 w-4" aria-hidden="true" />
-                {i === 4 && <span className="animate-ring absolute inset-0 rounded-full border border-primary" aria-hidden="true" />}
+                {i === 4 && <span className="animate-ring absolute inset-0 rounded-full border border-secondary" aria-hidden="true" />}
               </span>
               <span className="text-[11px] font-semibold tracking-wider text-text-dim">0{i + 1}</span>
             </div>
@@ -227,10 +245,10 @@ const LIFECYCLE = ["New", "Confirmed", "In Progress", "Resolved", "Accepted Risk
 export function Intelligence() {
   const max = Math.max(...SEVERITIES.map((s) => s.value));
   return (
-    <Section id="capabilities" eyebrow="Vulnerability intelligence" title="Findings you can reason about"
+    <Section id="capabilities" band="white" eyebrow="Vulnerability intelligence" title="Findings you can reason about"
              intro="Every scanner result is normalized to one severity scale with its original label kept, fingerprinted so repeat detections update the same finding, and moved through an explicit lifecycle by analysts.">
       <div className="reveal mt-12 grid gap-6 lg:grid-cols-5">
-        <figure className="rounded-card border border-border bg-surface-card/80 p-6 lg:col-span-3">
+        <figure className="rounded-card border border-border bg-surface-base p-6 lg:col-span-3">
           <figcaption className="flex items-center justify-between text-xs">
             <span className="font-semibold text-text-main">Active findings by severity</span>
             <span className="rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-warning-fg">Illustrative values</span>
@@ -250,14 +268,14 @@ export function Intelligence() {
           <p className="mt-4 text-[11px] text-text-dim">Numbers are a design illustration, not customer data. In the application these come from <code className="font-mono">/api/v1/findings/summary</code>.</p>
         </figure>
         <div className="space-y-4 lg:col-span-2">
-          <div className="rounded-card border border-border bg-surface-card/80 p-6">
+          <div className="rounded-card border border-border bg-surface-base p-6">
             <h3 className="text-sm font-semibold text-text-main">Lifecycle</h3>
             <ul className="mt-3 flex flex-wrap gap-2">
               {LIFECYCLE.map((s) => <li key={s}><StatusBadge status={s} /></li>)}
             </ul>
             <p className="mt-3 text-xs leading-relaxed text-text-muted">Closing verdicts need a written reason; a resolved finding that reappears is reopened automatically; accepted risk can carry an expiry.</p>
           </div>
-          <div className="rounded-card border border-border bg-surface-card/80 p-6">
+          <div className="rounded-card border border-border bg-surface-base p-6">
             <h3 className="text-sm font-semibold text-text-main">Identity</h3>
             <p className="mt-2 text-xs leading-relaxed text-text-muted">A finding is keyed by asset, scanner, rule, normalized location and parameter — so <span className="font-mono text-text-main">?q=1</span> and <span className="font-mono text-text-main">?q=2</span> are one issue, and two parameters are two.</p>
           </div>
@@ -281,7 +299,7 @@ const CONTROLS: { Icon: LucideIcon; title: string; text: string }[] = [
 
 export function Governance() {
   return (
-    <Section id="about" eyebrow="Security & governance" title="Built to test carefully"
+    <Section id="about" band="white" eyebrow="Security & governance" title="Built to test carefully"
              intro="These are the controls implemented in the platform today. AutoInspect makes no compliance certification claims.">
       <div className="mt-12 grid items-start gap-10 lg:grid-cols-12">
         <div className="reveal relative mx-auto w-full max-w-sm lg:col-span-5" aria-hidden="true">
@@ -299,7 +317,7 @@ export function Governance() {
         </div>
         <ul className="reveal reveal-stagger grid gap-4 sm:grid-cols-2 lg:col-span-7">
           {CONTROLS.map((c, i) => (
-            <li key={c.title} style={{ "--i": i } as React.CSSProperties} className="flex gap-3 rounded-card border border-border bg-surface-card/80 p-4 transition-colors hover:border-success/50">
+            <li key={c.title} style={{ "--i": i } as React.CSSProperties} className="flex gap-3 rounded-card border border-border bg-surface-base p-4 transition-colors hover:border-success/50">
               <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-success/10 text-success-fg ring-1 ring-inset ring-success/30">
                 <c.Icon className="h-4 w-4" aria-hidden="true" />
               </span>
@@ -322,13 +340,13 @@ export function Experience({ onSignIn, signedIn }: { onSignIn: () => void; signe
     <section id="experience" aria-labelledby="experience-title" className="scroll-mt-20 py-20 sm:py-24">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="reveal mx-auto max-w-2xl text-center">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-secondary-fg">Platform experience</p>
+          <Eyebrow>Platform experience</Eyebrow>
           <h2 id="experience-title" className="mt-3 text-3xl font-semibold tracking-tight text-text-main sm:text-4xl">The analyst workspace</h2>
-          <p className="mt-4 text-base text-text-muted">Dashboard, findings table and detail panel share one dark, information-dense design system.</p>
+          <p className="mt-4 text-base text-text-muted">Dashboard, findings table and detail panel share one information-dense design system.</p>
+          <p className="mt-4"><span className="rounded-full border border-warning/40 bg-warning/10 px-2.5 py-1 text-[11px] text-warning-fg">Illustrative product preview — not live data</span></p>
         </div>
         <div className="reveal perspective-1200 mt-12">
-          <div {...tilt} className={`${tilt.className} relative mx-auto max-w-5xl overflow-hidden rounded-2xl border border-border bg-surface-card shadow-card`}>
-            <span className="absolute right-3 top-3 z-10 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] text-warning-fg">Illustrative product preview — not live data</span>
+          <div {...tilt} className={`${tilt.className} relative mx-auto max-w-5xl overflow-hidden rounded-2xl border border-border-strong bg-surface-card shadow-[0_30px_70px_-30px_rgb(3_10_53/0.35)]`}>
             <DashboardMockup />
           </div>
         </div>
@@ -362,14 +380,14 @@ function DashboardMockup() {
           ))}
         </div>
         <div className="overflow-hidden rounded-lg border border-border">
-          <div className="grid grid-cols-[1fr_5rem_6rem_4rem] gap-2 border-b border-border bg-surface-raised/40 px-3 py-2 uppercase tracking-wide text-text-dim">
+          <div className="grid grid-cols-[1fr_5rem_6rem_4rem] gap-2 border-b border-border bg-surface-raised px-3 py-2 uppercase tracking-wide text-text-dim">
             <span>Finding</span><span>Severity</span><span>Status</span><span>Scanner</span>
           </div>
           {rows.map(([t, s, st, sc]) => (
             <div key={t} className="grid grid-cols-[1fr_5rem_6rem_4rem] items-center gap-2 border-b border-border px-3 py-2 last:border-b-0">
               <span className="truncate text-text-main">{t}</span>
-              <span><StatusBadge status={st} /></span>
               <span className="text-text-muted">{s}</span>
+              <span><StatusBadge status={st} /></span>
               <span className="text-text-muted">{sc}</span>
             </div>
           ))}
@@ -384,8 +402,8 @@ export function FinalCta({ onEnter, signedIn }: { onEnter: () => void; signedIn:
   return (
     <section aria-labelledby="cta-title" className="py-20 sm:py-24">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="reveal relative overflow-hidden rounded-3xl border border-primary/30 bg-surface-card px-6 py-14 text-center sm:px-12">
-          <div className="bg-grid absolute inset-0 opacity-60" aria-hidden="true" />
+        <div className="on-navy reveal relative overflow-hidden rounded-3xl bg-surface-sidebar px-6 py-16 text-center sm:px-12">
+          <span className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-primary via-secondary to-primary" aria-hidden="true" />
           <h2 id="cta-title" className="relative text-3xl font-semibold tracking-tight text-text-main sm:text-4xl">Bring Your Security Assessment Workflow Together.</h2>
           <p className="relative mx-auto mt-4 max-w-2xl text-base text-text-muted">
             AutoInspect centralizes asset management, security assessment, vulnerability review and reporting so your team
