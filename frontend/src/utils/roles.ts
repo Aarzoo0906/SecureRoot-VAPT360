@@ -44,7 +44,7 @@ export function roleDescription(role: string | null | undefined): string {
 export const TENANT_ROLES: readonly AccountRole[] = ["admin", "analyst", "viewer"];
 
 export const PLATFORM_PAGES: readonly PlatformPageKey[] = ["platform-overview", "platform-organizations", "platform-audit", "system-health"];
-export const ORGANISATION_PAGES: readonly OrganisationPageKey[] = ["organization-profile", "organization-users", "audit-activity"];
+export const ORGANISATION_PAGES: readonly OrganisationPageKey[] = ["organization-profile", "organization-users", "audit-activity", "notification-channels"];
 const PUBLIC: ReadonlySet<string> = new Set(["home", "login", "register", "forgot-password", "reset-password", "accept-invitation"]);
 
 export const isSuperAdmin = (role: string | null | undefined): boolean => role === "super_admin";

@@ -15,8 +15,8 @@ import { Widget, WidgetBody } from "./Widget";
 import type { WidgetQueryProps } from "./widgetState";
 
 const toneMeta: Record<HealthTone, { label: string; className: string; Icon: typeof CheckCircle2 }> = {
-  ok: { label: "Last run succeeded", className: "text-success", Icon: CheckCircle2 },
-  warn: { label: "Last run incomplete", className: "text-warning", Icon: Clock },
+  ok: { label: "Last run succeeded", className: "text-success-fg", Icon: CheckCircle2 },
+  warn: { label: "Last run incomplete", className: "text-warning-fg", Icon: Clock },
   error: { label: "Last run failed", className: "text-critical-fg", Icon: AlertTriangle },
   idle: { label: "Available, not run in scope", className: "text-text-muted", Icon: CircleDashed },
   off: { label: "Not available on this server", className: "text-text-dim", Icon: CircleSlash },

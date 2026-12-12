@@ -38,7 +38,7 @@ type Phase =
 
 function IssueList({ title, issues, tone }: { title: string; issues: SbomIssue[]; tone: "critical" | "warning" }) {
   if (!issues.length) return null;
-  const colour = tone === "critical" ? "text-red-300" : "text-amber-300";
+  const colour = tone === "critical" ? "text-critical-fg" : "text-warning-fg";
   return (
     <div>
       <h4 className={`text-xs font-semibold uppercase tracking-wide ${colour}`}>{title} ({issues.length})</h4>
@@ -183,7 +183,7 @@ export function SbomUploadDrawer({ open, projectId, projectName, onClose, onStor
         {check?.message && (
           <p role={check.level === "error" ? "alert" : "status"}
              className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${check.level === "error"
-               ? "border-critical/30 bg-critical/10 text-red-300" : "border-warning/30 bg-warning/10 text-amber-300"}`}>
+               ? "border-critical/30 bg-critical/10 text-critical-fg" : "border-warning/30 bg-warning/10 text-warning-fg"}`}>
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />{check.message}
           </p>
         )}
@@ -207,7 +207,7 @@ export function SbomUploadDrawer({ open, projectId, projectName, onClose, onStor
 
         {phase.kind === "done" && (
           <div role="status" className="space-y-3 rounded-lg border border-success/30 bg-success/10 px-4 py-3" data-testid="sbom-upload-success">
-            <p className="flex items-center gap-2 text-sm font-medium text-emerald-300">
+            <p className="flex items-center gap-2 text-sm font-medium text-success-fg">
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />Imported {phase.document.document_name ?? phase.document.file_name}
             </p>
             <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
@@ -221,7 +221,7 @@ export function SbomUploadDrawer({ open, projectId, projectName, onClose, onStor
 
         {phase.kind === "error" && (
           <div role="alert" className="space-y-3 rounded-lg border border-critical/30 bg-critical/10 px-4 py-3" data-testid="sbom-upload-error">
-            <p className="flex items-center gap-2 text-sm font-medium text-red-300">
+            <p className="flex items-center gap-2 text-sm font-medium text-critical-fg">
               <XCircle className="h-4 w-4" aria-hidden="true" />
               {phase.failure.kind === "duplicate" ? "Already imported" : phase.failure.kind === "failed_import" ? "Import failed" : "Upload refused"}
             </p>

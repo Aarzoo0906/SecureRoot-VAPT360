@@ -409,6 +409,7 @@ def build_context(db: Session, project_id: uuid.UUID, req: ReportRequest, *, gen
                 "seen_at": _iso(occ.seen_at), "job": str(occ.scan_job_id)[:8], "scanner_version": clean(occ.scanner_version, 50)},
             "comments": comments.get(f.id, []), "comment_total": comment_totals.get(f.id, 0),
             "history": history.get(f.id, []), "category": _category_label(scanner_category(f.scanner)),
+            "category_key": scanner_category(f.scanner), "mapping": None,
         })
 
     text_size = sum(
@@ -469,7 +470,13 @@ def build_context(db: Session, project_id: uuid.UUID, req: ReportRequest, *, gen
     observations = _observations(total, by_status, active_sev, category_rows, excluded, supply, len(scope.selected),
                                  sum(1 for a in scope.selected if a.id in cov["assessed_ids"]))
 
+    mapping = None
+    if req.include_framework_mapping:
+        from app.reports import frameworks as framework_data
+        mapping = framework_data.build(items, selected=req.frameworks)
+
     return {
+        "framework_mapping": mapping,
         "report": {"id": report_id or new_report_id(now), "generated_at": _iso(now),
                    "generated_by": clean(generated_by.full_name, LIMITS["short"]),
                    "classification": req.classification},
@@ -490,7 +497,8 @@ def build_context(db: Session, project_id: uuid.UUID, req: ReportRequest, *, gen
             "detected_from": req.detected_from.isoformat() if req.detected_from else None,
             "detected_to": req.detected_to.isoformat() if req.detected_to else None,
             "include_evidence": req.include_evidence, "include_comments": req.include_comments,
-            "include_status_history": req.include_status_history},
+            "include_status_history": req.include_status_history,
+            "include_framework_mapping": req.include_framework_mapping},
         "scope": {
             "assets": asset_rows, "assets_in_project": len(scope.assets), "assets_selected": len(scope.selected),
             "authorized_count": sum(1 for r in asset_rows if r["authorized"]),
@@ -648,4 +656,4 @@ def safe_filename(client_name: str, project_name: str, generated: date) -> str:
     """ASCII-only, no path separators, bounded: safe in Content-Disposition."""
     def slug(text: str) -> str:
         return _SLUG.sub("-", text).strip("-")[:40].strip("-") or "unnamed"
-    return f"VAPT360-Report-{slug(client_name)}-{slug(project_name)}-{generated:%Y%m%d}.pdf"
+    return f"AutoInspect-Report-{slug(client_name)}-{slug(project_name)}-{generated:%Y%m%d}.pdf"

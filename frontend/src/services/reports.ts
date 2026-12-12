@@ -24,7 +24,21 @@ export interface ReportRequestBody {
   classification?: Classification;
   /** Only findings from these assessment categories (2026-11-23). */
   modules?: ReportModule[];
+  /** Indicative framework and compliance mapping section (2026-12-12); the server default is true. */
+  include_framework_mapping?: boolean;
+  /** Restrict the mapping to these catalogue keys; omitted = every framework. */
+  frameworks?: string[];
 }
+
+/** One framework the mapping can show (backend FrameworkCatalogueEntry). */
+export interface FrameworkCatalogueEntry {
+  key: string;
+  name: string;
+  group: "taxonomy" | "methodology" | "security" | "compliance";
+}
+
+export const listReportFrameworks = (signal?: AbortSignal) =>
+  request<FrameworkCatalogueEntry[]>("/api/v1/reports/framework-catalogue", { signal });
 
 export interface ReportScopePreview {
   project_id: string;

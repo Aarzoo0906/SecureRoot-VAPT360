@@ -1,9 +1,9 @@
 /**
  * Severity colours: the single source for badges, bars, heatmap cells and
  * charts. Class names refer to the `--color-<severity>` (fill) and
- * `--color-<severity>-fg` (readable text on dark surfaces) tokens in
+ * `--color-<severity>-fg` (readable text on light surfaces) tokens in
  * index.css; `severityHex` mirrors those values for SVG charts (a test keeps
- * the two in step). Low is sky, not the primary blue; medium is yellow, not
+ * the two in step). Low is a lighter blue, not the accent; medium is gold, not
  * the warning amber, so severity never reads as a UI state.
  */
 import type { ApiSeverity } from "../services/findings.ts";
@@ -17,20 +17,20 @@ export const severityName: Record<ApiSeverity, Severity> = {
 
 /** Fill colours (must equal the `--color-*` tokens in index.css). */
 export const severityHex: Record<ApiSeverity, string> = {
-  critical: "#ef4444",
-  high: "#f97316",
-  medium: "#eab308",
-  low: "#38bdf8",
-  informational: "#64748b",
+  critical: "#b3261e",
+  high: "#d9622b",
+  medium: "#d4a017",
+  low: "#4a9bd4",
+  informational: "#7c8a99",
 };
 
-/** Text colours for dark surfaces (must equal the `--color-*-fg` tokens). */
+/** Text colours for light surfaces (must equal the `--color-*-fg` tokens). */
 export const severityFgHex: Record<ApiSeverity, string> = {
-  critical: "#fca5a5",
-  high: "#fdba74",
-  medium: "#fde047",
-  low: "#7dd3fc",
-  informational: "#cbd5e1",
+  critical: "#9b1c16",
+  high: "#9a4a0c",
+  medium: "#7a5c00",
+  low: "#1a5c96",
+  informational: "#44525f",
 };
 
 export interface SeverityTone {

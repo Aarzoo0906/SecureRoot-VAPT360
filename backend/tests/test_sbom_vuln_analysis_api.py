@@ -194,7 +194,7 @@ def test_openapi_is_unchanged_when_the_vulnerability_flag_is_off():
     sbom_only.register(SBOM)
     assert _openapi(True, False) == _openapi(True, False, sbom_only)                   # SBOM on: exactly the Phase 1 document
     assert _openapi(False, False)["paths"] == {} == _openapi(False, True)["paths"]       # everything off: nothing added
-    assert [m.key for m in build_default_registry()] == ["ai-assistant", "container-scanning", "sbom", "sbom-vex", "sbom-vulnerabilities"]   # Phase 2B adds VEX (off by default)
+    assert [m.key for m in build_default_registry()] == ["ai-assistant", "container-scanning", "notifications", "sbom", "sbom-vex", "sbom-vulnerabilities"]   # Phase 2B adds VEX (off by default)
 
 
 def test_disabled_feature_returns_404_for_every_route(env):

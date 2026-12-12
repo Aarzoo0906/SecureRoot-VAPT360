@@ -55,7 +55,7 @@ export function StatusActionButton({ user, currentRole, busy, onStatus, showReas
         {action === "deactivate" ? "Deactivate" : "Activate"}
       </Button>
       {blocked && (
-        <span id={reasonId} className={`text-[11px] text-amber-300 ${showReason === "full" ? "max-w-xs text-right" : ""}`}>
+        <span id={reasonId} className={`text-[11px] text-warning-fg ${showReason === "full" ? "max-w-xs text-right" : ""}`}>
           {showReason === "full" ? blocked : "Last active admin"}
         </span>
       )}
@@ -113,7 +113,7 @@ export function PlatformUserFiltersBar({ filters, organizations, onChange, summa
   const orgOptions = [...organizations].sort((a, b) => a.name.localeCompare(b.name)).map((o) => ({ value: o.id, label: o.name }));
   return (
     <div className="flex flex-wrap items-end gap-3 px-5 py-3">
-      <label className="flex min-w-0 flex-1 basis-56 items-center gap-2 rounded-lg border border-border bg-surface-base px-2.5 py-1.5 text-xs sm:max-w-sm">
+      <label className="flex min-w-0 flex-1 basis-56 items-center gap-2 rounded-lg border border-border-strong bg-surface-card px-2.5 py-1.5 text-xs sm:max-w-sm">
         <Search className="h-3.5 w-3.5 shrink-0 text-text-dim" aria-hidden="true" />
         <input type="search" value={filters.search} maxLength={SEARCH_MAX} onChange={(e) => onChange({ ...filters, search: e.target.value })}
                placeholder="Search name or e-mail" aria-label="Search users"

@@ -40,7 +40,7 @@ export function AssessmentConfirmation({ open, scanner, projectName, asset, prof
         <dt className="text-text-dim">Scanner</dt><dd className="text-text-main">{scanner.title} <span className="font-mono text-text-dim">{scanner.scanner}</span></dd>
         <dt className="text-text-dim">Profile</dt><dd className="text-text-main">{profile.name} <span className="font-mono text-text-dim">{profile.key}</span></dd>
         <dt className="text-text-dim">Authorization</dt>
-        <dd className={decision.approved ? "text-emerald-300" : "text-amber-200"}>
+        <dd className={decision.approved ? "text-success-fg" : "text-warning-fg"}>
           {decision.approved ? "approved" : "not approved"}{decision.authorization_reference ? <> under <span className="font-mono">{decision.authorization_reference}</span></> : null}
           {decision.approval_version != null ? ` · approval v${decision.approval_version}` : ""}
         </dd>
@@ -48,14 +48,14 @@ export function AssessmentConfirmation({ open, scanner, projectName, asset, prof
       </dl>
       {warnings.length > 0 && (
         <ul className="mt-3 space-y-2" aria-label="Warnings">
-          {warnings.map((w) => <li key={w} className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[11px] text-amber-200"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />{w}</li>)}
+          {warnings.map((w) => <li key={w} className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[11px] text-warning-fg"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />{w}</li>)}
         </ul>
       )}
       <label className="mt-3 flex items-start gap-2 text-xs text-text-main">
         <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} disabled={busy} className="mt-0.5" />
         <span>I confirm this target is covered by the authorization above, I have read the scanner's scope and safety warnings, and the assessment may be queued. The worker re-validates the authorization before anything runs.</span>
       </label>
-      {error && <p role="alert" className="mt-3 rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300">{error}</p>}
+      {error && <p role="alert" className="mt-3 rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-critical-fg">{error}</p>}
     </ConfirmDialog>
   );
 }

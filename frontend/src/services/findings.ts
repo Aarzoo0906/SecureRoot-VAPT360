@@ -41,6 +41,8 @@ export interface FindingSummaryItem {
   cwe_id: string | null;
   cve_ids: string[];
   cvss_score: string | number | null;
+  /** In list rows since 2026-12-12; absent from older servers. */
+  cvss_vector?: string | null;
   correlation_key: string | null;
   first_seen_at: string;
   last_seen_at: string;

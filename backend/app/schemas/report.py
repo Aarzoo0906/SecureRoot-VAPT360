@@ -51,9 +51,13 @@ class ReportRequest(BaseModel):
     include_evidence: bool = True
     include_comments: bool = True
     include_status_history: bool = True
+    # 2026-12-12: indicative mapping of findings to testing frameworks and compliance controls (by CWE, from the
+    # reviewed data file; never an audit opinion). `frameworks` restricts which are shown; None = all of them.
+    include_framework_mapping: bool = True
+    frameworks: list[str] | None = Field(default=None, min_length=1, max_length=40)
     classification: Classification = "Confidential"
 
-    @field_validator("severities", "statuses", "asset_ids", "modules")
+    @field_validator("severities", "statuses", "asset_ids", "modules", "frameworks")
     @classmethod
     def _dedupe(cls, value):
         return _unique(value) if value is not None else None
@@ -65,11 +69,29 @@ class ReportRequest(BaseModel):
             raise ValueError("modules must be among web, api, mobile, network, sbom")
         return value
 
+    @field_validator("frameworks")
+    @classmethod
+    def _known_frameworks(cls, value):
+        if value is not None:
+            from app.reports import frameworks as framework_data
+            known = set(framework_data.selectable_keys())
+            if any(k not in known for k in value):
+                raise ValueError("frameworks must be keys from the framework catalogue")
+        return value
+
     @model_validator(mode="after")
     def _window(self) -> "ReportRequest":
         if self.detected_from and self.detected_to and self.detected_from > self.detected_to:
             raise ValueError("detected_from must be on or before detected_to")
         return self
+
+
+class FrameworkCatalogueEntry(BaseModel):
+    """One framework the report's indicative mapping can show (2026-12-12)."""
+
+    key: str
+    name: str
+    group: Literal["taxonomy", "methodology", "security", "compliance"]
 
 
 class SupplyChainPreview(BaseModel):

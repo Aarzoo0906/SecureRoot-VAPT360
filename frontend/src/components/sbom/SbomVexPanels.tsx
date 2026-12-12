@@ -35,7 +35,7 @@ function PairRows({ pairs, label }: { pairs: VexPair[]; label: (p: VexPair) => s
         <li key={`${p.canonical_id}|${p.identity_key}`} className="space-y-1 px-3 py-2">
           <p className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-text-main">{label(p)}</span>
-            {p.conflict ? <span className="text-amber-300">Conflicting statements</span> : <VexStatusBadge status={p.vex_status} />}
+            {p.conflict ? <span className="text-warning-fg">Conflicting statements</span> : <VexStatusBadge status={p.vex_status} />}
             <span className="text-text-dim">→</span>
             <VexStatusBadge status={p.effective_status} /><SourceBadge source={p.effective_source} /><ReviewStateBadge state={p.review_state} />
           </p>
@@ -73,7 +73,7 @@ function IntelligenceBlock({ intel }: { intel: Intelligence }) {
         </ul>
       )}
       {intel.conflicts.length > 0 && (
-        <ul className="space-y-0.5 text-amber-200" aria-label="Conflicting source data">
+        <ul className="space-y-0.5 text-warning-fg" aria-label="Conflicting source data">
           {intel.conflicts.map((c, i) => <li key={i}>{CONFLICT_TEXT[String(c.code)] ?? String(c.code)}</li>)}
         </ul>
       )}

@@ -63,7 +63,7 @@ export function ConfirmDialog({
   };
 
   const canConfirm = !busy && !confirmDisabled && (!requireText || typed === requireText);
-  const confirmClass = tone === "danger" ? "!bg-critical hover:!bg-red-600 !border-transparent text-white" : "";
+  const confirmClass = tone === "danger" ? "!bg-critical hover:!bg-critical-fg !border-transparent text-white" : "";
 
   return (
     <dialog ref={ref} aria-labelledby={titleId} role="alertdialog" onClick={onBackdropClick}

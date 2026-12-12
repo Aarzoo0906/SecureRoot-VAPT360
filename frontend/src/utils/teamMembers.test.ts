@@ -5,7 +5,7 @@ import type { Invitation, OrgUser } from "../services/organization.ts";
 import {
   ACCESS_STARTS_NOTE, accessLevelsFor, combineStates, accountActions, ADMIN_ACK, ADMIN_ACK_REQUIRED, ADMIN_PROJECTS_NOTE, buildTeamRows, dateKindLabel,
   DEFAULT_TEAM_FILTERS, defaultAccessFor, deliveryText, displayName, emptyMessage, filterTeamRows, filtersActive, hasErrors,
-  INVITE_ROLE_HINTS, invitationsFor, invitationTeamStatus, invitedByText, lastSignInText, NO_EMPLOYEES, NO_MATCHES, NO_PENDING,
+  INVITE_ROLE_HINTS, invitationsFor, invitationTeamStatus, invitedByText, lastSignInText, NO_EMPLOYEES, NO_MATCHES, NO_PENDING, ONLY_YOU,
   PROJECT_ACCESS_LABELS, PROJECT_FILTER_OPTIONS, projectAccessText, projectGrants, roleChangeBody, roleChangeConfirmation, SELF_REASON,
   sortTeamRows, STATUS_FILTER_OPTIONS, TEAM_STATUS_LABELS, TEAM_STATUS_TONES, teamErrorMessage, teamInvitationActions, validateInvite,
   type TeamFilters, type TeamRow,
@@ -126,7 +126,7 @@ describe("labels", () => {
   });
   it("never uses internal wording", () => {
     const text = JSON.stringify([STATUS_FILTER_OPTIONS, PROJECT_FILTER_OPTIONS, INVITE_ROLE_HINTS, PROJECT_ACCESS_LABELS,
-                                 ADMIN_PROJECTS_NOTE, ACCESS_STARTS_NOTE, SELF_REASON, NO_EMPLOYEES, NO_PENDING, NO_MATCHES]);
+                                 ADMIN_PROJECTS_NOTE, ACCESS_STARTS_NOTE, SELF_REASON, NO_EMPLOYEES, ONLY_YOU, NO_PENDING, NO_MATCHES]);
     assert.doesNotMatch(text, /membership origin|backfill|effective role|platform scope/i);
   });
   it("invitation role hints use the product wording", () => {
@@ -189,6 +189,10 @@ describe("filters, search and sorting", () => {
 });
 
 describe("emptyMessage", () => {
+  it("the prompt shown under the admin's own row does not claim the list is empty", () => {
+    assert.doesNotMatch(ONLY_YOU, /^No /);
+    assert.notEqual(ONLY_YOU, NO_EMPLOYEES);
+  });
   it("no employees besides self and no invitations", () => {
     const rows = buildTeamRows([user()], [], ME);
     assert.equal(emptyMessage(rows, [], DEFAULT_TEAM_FILTERS), NO_EMPLOYEES);

@@ -73,7 +73,7 @@ export function AuthorizationsPage({ selectedId, onSelect, onOpenProjects, onOpe
     { key: "status", header: "Status", render: (a) => <StatusBadge status={effectiveStatusLabel[a.effective_status]} /> },
     { key: "window", header: "Valid", hideBelow: "md", className: "whitespace-nowrap text-text-muted", render: (a) => `${formatDateTime(a.valid_from)} → ${formatDateTime(a.valid_until)}` },
     { key: "approval", header: "Approval", hideBelow: "sm", render: (a) => a.current_approval_id
-        ? <span className="inline-flex items-center gap-1 text-emerald-300"><ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />v{a.current_approval_version} current</span>
+        ? <span className="inline-flex items-center gap-1 text-success-fg"><ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />v{a.current_approval_version} current</span>
         : <span className="text-text-dim">none current</span> },
     { key: "actions", header: <span className="sr-only">Actions</span>, align: "right",
       render: (a) => canManage && canEdit(a) ? (
@@ -87,7 +87,7 @@ export function AuthorizationsPage({ selectedId, onSelect, onOpenProjects, onOpe
   const header = (
     <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
       <div>
-        <h2 className="text-2xl font-semibold tracking-tight text-text-main">Authorizations</h2>
+        <h2 className="page-title">Authorizations</h2>
         <p className="mt-1 text-sm text-text-muted">
           {project ? <>Written permissions for <span className="text-text-main">{project.name}</span>. An asset is assessable only when an active, approved authorization includes it and none excludes it.</>
                    : "Written permissions to assess a project's assets. Choose a project in the switcher above."}
@@ -124,7 +124,7 @@ export function AuthorizationsPage({ selectedId, onSelect, onOpenProjects, onOpe
       {header}
       <Card>
         <div className="flex flex-wrap items-end gap-3 px-5 py-3">
-          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-border bg-surface-base px-2.5 py-1.5 text-xs sm:max-w-xs">
+          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-border-strong bg-surface-card px-2.5 py-1.5 text-xs sm:max-w-xs">
             <Search className="h-3.5 w-3.5 shrink-0 text-text-dim" aria-hidden="true" />
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} maxLength={100} placeholder="Search reference, party, signatory" aria-label="Search loaded authorizations"
                    className="min-w-0 flex-1 bg-transparent text-text-main placeholder:text-text-dim focus:outline-none" />
@@ -194,7 +194,7 @@ function AuthorizationDetailDrawer({ id, projectId, projectName, version, canMan
             description={a ? `${projectName} · ${a.authorized_party} · signed by ${a.authorized_by_name}` : undefined}
             footer={a ? (
               <>
-                {canManage && canEdit(a) && <Button size="sm" variant="ghost" onClick={() => setRevoking(true)} icon={<ShieldOff className="h-3.5 w-3.5 text-red-300" aria-hidden="true" />}>Revoke</Button>}
+                {canManage && canEdit(a) && <Button size="sm" variant="ghost" onClick={() => setRevoking(true)} icon={<ShieldOff className="h-3.5 w-3.5 text-critical-fg" aria-hidden="true" />}>Revoke</Button>}
                 {canManage && canEdit(a) && <Button size="sm" variant="secondary" onClick={() => onEdit(a)} icon={<Pencil className="h-3.5 w-3.5" aria-hidden="true" />}>Edit</Button>}
                 {canManage && canEdit(a) && <Button size="sm" variant="primary" onClick={() => setApproving(true)} icon={<ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />}>Approve scope…</Button>}
               </>
@@ -207,12 +207,12 @@ function AuthorizationDetailDrawer({ id, projectId, projectName, version, canMan
               <span className="text-xs text-text-dim">{effectiveStatusHint[auth.effective_status]}</span>
             </div>
             {auth.current_approval_id ? (
-              <p className="flex items-start gap-2 rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-xs text-emerald-200">
+              <p className="flex items-start gap-2 rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-xs text-success-fg">
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 Scope revision v{auth.current_approval_version} is current. Included assets are assessable while this authorization is active and within its validity window.
               </p>
             ) : (
-              <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-amber-200">
+              <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-fg">
                 No current approval{latest ? ` — v${latest.version} was invalidated because ${invalidationLabel[latest.invalidation_reason ?? ""] ?? latest.invalidation_reason}` : ""}. Nothing under this authorization is assessable until the scope is approved.
               </p>
             )}
@@ -287,8 +287,8 @@ function ApprovalHistory({ rows }: { rows: ScopeApproval[] }) {
             <button type="button" onClick={() => setOpenId(open ? null : ap.id)} aria-expanded={open} className="flex w-full items-center justify-between gap-3 text-left">
               <span className="flex items-center gap-2">
                 <span className="font-semibold text-text-main">v{ap.version}</span>
-                {ap.is_current ? <span className="rounded-full bg-success/15 px-2 py-0.5 text-[11px] text-emerald-300 ring-1 ring-inset ring-success/40">current</span>
-                               : <span className="rounded-full bg-info/15 px-2 py-0.5 text-[11px] text-slate-300 ring-1 ring-inset ring-info/40">invalidated</span>}
+                {ap.is_current ? <span className="rounded-full bg-success/15 px-2 py-0.5 text-[11px] text-success-fg ring-1 ring-inset ring-success/40">current</span>
+                               : <span className="rounded-full bg-info/15 px-2 py-0.5 text-[11px] text-text-muted ring-1 ring-inset ring-info/40">invalidated</span>}
               </span>
               <span className="text-text-dim">{formatDateTime(ap.approved_at)} · {ap.approved_by_name}</span>
             </button>
@@ -302,7 +302,7 @@ function ApprovalHistory({ rows }: { rows: ScopeApproval[] }) {
                   {ap.entries_snapshot.map((e) => (
                     <li key={e.entry_id} className="flex items-center justify-between gap-3 px-3 py-1.5">
                       <span className="min-w-0"><span className="block truncate font-mono text-text-main">{e.target}</span><span className="text-[11px] text-text-dim">{assetTypeLabel[e.asset_type]}{e.reason ? ` · ${e.reason}` : ""}</span></span>
-                      <span className={`text-[11px] ${e.decision === "included" ? "text-emerald-300" : "text-red-300"}`}>{e.decision}</span>
+                      <span className={`text-[11px] ${e.decision === "included" ? "text-success-fg" : "text-critical-fg"}`}>{e.decision}</span>
                     </li>
                   ))}
                 </ul>

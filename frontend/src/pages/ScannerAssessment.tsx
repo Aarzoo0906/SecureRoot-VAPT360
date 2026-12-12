@@ -133,10 +133,10 @@ function AssessmentBody({ page, selectedJobId, onSelectJob, onOpenProjects, onOp
     { key: "asset", header: "Asset", className: "max-w-md", render: (a) => <><p className="truncate text-text-main">{a.name}</p><p className="truncate font-mono text-[11px] text-text-dim">{a.target}</p></> },
     { key: "type", header: "Type", hideBelow: "sm", className: "text-text-muted", render: (a) => assetTypeLabel[a.asset_type] },
     { key: "authorization", header: `Authorization (backend, module ${scanner.module})`, render: (a) => {
-      if (decisions.state.kind === "error") return <span className="text-xs text-red-300">unavailable</span>;
+      if (decisions.state.kind === "error") return <span className="text-xs text-critical-fg">unavailable</span>;
       const d = decisions.data?.[a.id];
       if (!d) return <span className="text-xs text-text-dim">evaluating…</span>;
-      return <span className={`text-xs ${d.approved ? "text-emerald-300" : "text-amber-200"}`}>{decisionLabel[d.reason] ?? d.reason}{d.authorization_reference && <span className="font-mono text-text-dim"> · {d.authorization_reference}</span>}</span>;
+      return <span className={`text-xs ${d.approved ? "text-success-fg" : "text-warning-fg"}`}>{decisionLabel[d.reason] ?? d.reason}{d.authorization_reference && <span className="font-mono text-text-dim"> · {d.authorization_reference}</span>}</span>;
     } },
   ];
   const jobColumns: Column<ScanJob, "job" | "asset" | "profile" | "status" | "queued" | "started" | "finished" | "error">[] = [
@@ -147,7 +147,7 @@ function AssessmentBody({ page, selectedJobId, onSelectJob, onOpenProjects, onOp
     { key: "queued", header: "Created", hideBelow: "lg", className: "whitespace-nowrap text-text-muted", render: (j) => formatDateTime(j.queued_at ?? j.created_at) },
     { key: "started", header: "Started", hideBelow: "lg", className: "whitespace-nowrap text-text-muted", render: (j) => formatDateTime(j.started_at) },
     { key: "finished", header: "Finished", hideBelow: "xl", className: "whitespace-nowrap text-text-muted", render: (j) => j.cancelled_at ? `${formatDateTime(j.cancelled_at)} (cancelled)` : formatDateTime(j.finished_at) + (jobDuration(j) ? ` · ${jobDuration(j)}` : "") },
-    { key: "error", header: "Error", hideBelow: "md", className: "max-w-xs text-text-muted", render: (j) => j.error_message ? <span className="line-clamp-2 text-red-300">{j.error_message}</span> : "—" },
+    { key: "error", header: "Error", hideBelow: "md", className: "max-w-xs text-text-muted", render: (j) => j.error_message ? <span className="line-clamp-2 text-critical-fg">{j.error_message}</span> : "—" },
   ];
 
   const title = page === "web-security" ? "Web Security Assessment" : "API Security Assessment";
@@ -155,7 +155,7 @@ function AssessmentBody({ page, selectedJobId, onSelectJob, onOpenProjects, onOp
     <div className="space-y-3">
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight text-text-main">{title}</h2>
+          <h2 className="page-title">{title}</h2>
           <p className="mt-1 text-sm text-text-muted">{page === "web-security"
             ? "Passive baseline assessment of an approved web application with OWASP ZAP: bounded crawl of the origin subtree, passive checks only."
             : "Allowlisted Nuclei template checks against an approved API base URL: three low-impact HTTP templates through the scanner egress proxy."}</p>
@@ -163,7 +163,7 @@ function AssessmentBody({ page, selectedJobId, onSelectJob, onOpenProjects, onOp
         {projectId && <Button size="sm" variant="ghost" onClick={refresh} icon={<RefreshCw className={`h-3.5 w-3.5 ${jobs.refreshing ? "animate-spin" : ""}`} aria-hidden="true" />}>Refresh</Button>}
       </div>
       <p className="flex items-start gap-2 rounded-lg border border-border bg-surface-card px-3 py-2 text-xs text-text-muted">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" aria-hidden="true" />
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success-fg" aria-hidden="true" />
         Only assets explicitly covered by an active, approved authorization may be assessed. The backend decides eligibility when the job is queued and again when a worker picks it up; this page shows those decisions and cannot override them.
       </p>
     </div>
@@ -194,7 +194,7 @@ function AssessmentBody({ page, selectedJobId, onSelectJob, onOpenProjects, onOp
             <div className={busy ? "pointer-events-none opacity-60" : ""}>
               {eligibleAssets.length > MAX_DECISIONS && <p className="px-5 pt-2 text-xs text-text-dim">Authorization is evaluated for the first {MAX_DECISIONS} assets.</p>}
               <Table rows={eligibleAssets} columns={assetColumns} rowKey={(a) => a.id} caption={`Compatible assets for ${scanner.title}`} selectedKey={assetId} onRowClick={pickAsset} dense />
-              {decisions.state.kind === "error" && <p role="alert" className="px-5 py-2 text-xs text-red-300">Authorization status could not be loaded: {decisions.state.message}</p>}
+              {decisions.state.kind === "error" && <p role="alert" className="px-5 py-2 text-xs text-critical-fg">Authorization status could not be loaded: {decisions.state.message}</p>}
             </div>
           )}
         </ResourceState>
@@ -206,7 +206,7 @@ function AssessmentBody({ page, selectedJobId, onSelectJob, onOpenProjects, onOp
           <div className="px-5 pb-5">
             <ResourceState state={profiles.state} onRetry={profiles.reload} compact>
               {() => eligibleProfiles.length === 0
-                ? <p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-amber-200">The server lists no enabled {scanner.module} profile for {assetTypeLabel[asset.asset_type].toLowerCase()} assets with adapter {scanner.scanner}.</p>
+                ? <p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-warning-fg">The server lists no enabled {scanner.module} profile for {assetTypeLabel[asset.asset_type].toLowerCase()} assets with adapter {scanner.scanner}.</p>
                 : (
                   <ul className="grid gap-3 md:grid-cols-2" aria-label="Scan profiles">
                     {eligibleProfiles.map((p) => (
@@ -234,7 +234,7 @@ function AssessmentBody({ page, selectedJobId, onSelectJob, onOpenProjects, onOp
         <Card>
           <CardHeader title="4. Authorization review" description={`Decision returned by the backend for this asset and module "${scanner.module}".`} />
           <div className="px-5 pb-5">
-            {decisions.state.kind === "error" ? <p role="alert" className="text-xs text-red-300">Could not load the decision: {decisions.state.message}</p>
+            {decisions.state.kind === "error" ? <p role="alert" className="text-xs text-critical-fg">Could not load the decision: {decisions.state.message}</p>
               : decision ? <NetworkAuthorizationReview decision={decision} onOpenAuthorization={onOpenAuthorization} module={scanner.module} />
               : <LoadingState>Evaluating authorization…</LoadingState>}
           </div>
@@ -252,7 +252,7 @@ function AssessmentBody({ page, selectedJobId, onSelectJob, onOpenProjects, onOp
             {canSubmit
               ? <Button size="sm" variant="primary" disabled={blockers.length > 0 || busy} onClick={() => { setSubmitError(null); setConfirming(true); }} icon={<Play className="h-3.5 w-3.5" aria-hidden="true" />}>Review and queue assessment</Button>
               : <p className="text-xs text-text-dim">Analysts and administrators can queue assessments; your role can view this page only.</p>}
-            {canSubmit && blockers.length > 0 && <p className="flex items-center gap-1 text-xs text-amber-200"><AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />{blockers[0]}</p>}
+            {canSubmit && blockers.length > 0 && <p className="flex items-center gap-1 text-xs text-warning-fg"><AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />{blockers[0]}</p>}
           </div>
         </Card>
       )}

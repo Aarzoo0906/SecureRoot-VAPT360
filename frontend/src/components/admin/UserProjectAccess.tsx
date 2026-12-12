@@ -80,7 +80,7 @@ function AccessBody({ data, scope }: { data: Access; scope: UserProjectsScope })
   if (data.organization_wide_access) {
     return (
       <div role="note" aria-label="Organisation-level access" className="flex items-start gap-3 bg-primary/10 px-4 py-3 text-xs">
-        <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-300" aria-hidden="true" />
+        <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-primary-fg" aria-hidden="true" />
         <div className="min-w-0">
           <p className="font-semibold text-text-main">Organisation-level access</p>
           <p className="mt-0.5 text-text-muted">{userProjectsSummary(data)}.</p>
@@ -128,7 +128,7 @@ function columns(platform: boolean): Column<AssignmentRow>[] {
     { key: "effectiveRole", header: "Access level", render: (r) => (
       <span className="block">
         <span className="block text-text-main">{r.effectiveRoleLabel}</span>
-        {r.limited && <span className="block text-[11px] text-amber-300">{limitedHint}</span>}
+        {r.limited && <span className="block text-[11px] text-warning-fg">{limitedHint}</span>}
       </span>
     ) },
     ...(platform ? [{ key: "origin", header: "Origin", hideBelow: "sm", render: (r: AssignmentRow) => r.originLabel } satisfies Column<AssignmentRow>] : []),

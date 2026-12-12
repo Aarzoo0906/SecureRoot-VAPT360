@@ -96,10 +96,10 @@ export function SbomOverviewPage({ onOpenProjects, onOpenDocuments, onOpenDocume
           <>
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" data-testid="sbom-kpis">
               <Kpi label="SBOM documents" value={o.total} icon={<Files className="h-4 w-4 text-primary" aria-hidden="true" />} />
-              <Kpi label="Imported" value={o.completed} icon={<CheckCircle2 className="h-4 w-4 text-emerald-300" aria-hidden="true" />} />
-              <Kpi label="Failed imports" value={o.failed} icon={<XCircle className="h-4 w-4 text-red-300" aria-hidden="true" />} />
+              <Kpi label="Imported" value={o.completed} icon={<CheckCircle2 className="h-4 w-4 text-success-fg" aria-hidden="true" />} />
+              <Kpi label="Failed imports" value={o.failed} icon={<XCircle className="h-4 w-4 text-critical-fg" aria-hidden="true" />} />
               <Kpi label="Imported with warnings" value={o.withWarnings} note={sampleNote}
-                   icon={<AlertTriangle className="h-4 w-4 text-amber-300" aria-hidden="true" />} />
+                   icon={<AlertTriangle className="h-4 w-4 text-warning-fg" aria-hidden="true" />} />
             </div>
             <div className="grid gap-4 lg:grid-cols-2">
               <Card>

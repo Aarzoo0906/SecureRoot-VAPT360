@@ -323,3 +323,33 @@ export function countUpValue(target: number, progress: number): number {
   const v = target * (1 - (1 - p) ** 3);
   return Number.isInteger(target) ? Math.round(v) : Math.round(v * 10) / 10;
 }
+
+// ------------------------------------------------------------ simplified view (2026-12-12)
+
+export interface ClosureStats {
+  /** New plus reopened findings in the period. */
+  opened: number;
+  closed: number;
+  /** closed / opened as a percentage; null when nothing was opened (a rate would be meaningless, not 100%). */
+  rate: number | null;
+  /** opened minus closed: positive means the backlog grew. */
+  net: number;
+}
+
+export function closureStats(points: readonly TrendDay[]): ClosureStats {
+  const t = trendTotals(points);
+  const opened = t.new + t.reopened;
+  return { opened, closed: t.resolved, rate: opened > 0 ? Math.round((t.resolved / opened) * 100) : null, net: opened - t.resolved };
+}
+
+export interface ClosurePoint { label: string; day: string; opened: number; closed: number }
+
+/** Per-day opened (new + reopened) against closed (resolved). */
+export const shapeClosure = (points: readonly TrendPoint[]): ClosurePoint[] =>
+  points.map((p) => ({ label: p.label, day: p.day, opened: p.new + p.reopened, closed: p.resolved }));
+
+/** Whole days between an ISO timestamp and `now`; null when the timestamp cannot be read. */
+export function ageInDays(iso: string | null | undefined, now: Date): number | null {
+  const t = iso ? Date.parse(iso) : NaN;
+  return Number.isNaN(t) ? null : Math.max(0, Math.floor((now.getTime() - t) / 86_400_000));
+}

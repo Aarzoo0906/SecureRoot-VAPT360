@@ -42,7 +42,7 @@ ROUNDTRIP_ENV = "VAPT360_RUN_MIGRATION_ROUNDTRIP"
 
 NOW = datetime.now(UTC)
 PREVIOUS_REVISION = "a3c368f65aad"
-THIS_REVISION = "e5a7c9b1d3f4"   # head after Phase 3 container scanning (2026-12-04: container registries, image scan results, images); before that statistics maintenance (2026-12-04: role, table ownership, functions; no model change); before that the Phase 2 completion (finding links, KEV/EPSS, async VEX); before that the VEX tables (Phase 2B), ... SBOM tables, the vulnerability catalogue and the project vulnerability analysis
+THIS_REVISION = "f2c4e6a8b0d3"   # head after outbound notifications (2026-12-12: notification channels and deliveries); before that Phase 3 container scanning (2026-12-04: container registries, image scan results, images); before that statistics maintenance (2026-12-04: role, table ownership, functions; no model change); before that the Phase 2 completion (finding links, KEV/EPSS, async VEX); before that the VEX tables (Phase 2B), ... SBOM tables, the vulnerability catalogue and the project vulnerability analysis
 
 
 def make_job(db, asset: Asset, scanner="zap-baseline") -> ScanJob:

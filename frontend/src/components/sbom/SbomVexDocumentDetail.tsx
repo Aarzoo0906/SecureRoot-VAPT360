@@ -117,7 +117,7 @@ export function SbomVexDocumentDetail({ projectId, documentId, canWrite, onClose
                 <h3 className="text-sm font-semibold text-text-main">Validation</h3>
                 <ul className="space-y-1 text-xs">
                   {d.validation_errors.map((i, n) => <li key={`e${n}`} className="break-words text-critical-fg">{i.code}{i.path ? ` at ${i.path}` : ""}: {i.message}</li>)}
-                  {d.validation_warnings.map((i, n) => <li key={`w${n}`} className="break-words text-amber-200">{i.code}{i.path ? ` at ${i.path}` : ""}: {i.message}</li>)}
+                  {d.validation_warnings.map((i, n) => <li key={`w${n}`} className="break-words text-warning-fg">{i.code}{i.path ? ` at ${i.path}` : ""}: {i.message}</li>)}
                 </ul>
               </section>
             )}
@@ -140,7 +140,7 @@ export function SbomVexDocumentDetail({ projectId, documentId, canWrite, onClose
                           {s.justification && <p className="text-text-muted">{justificationLabel(s.justification)}</p>}
                           {s.impact_statement && <p className="break-words text-text-muted">Impact: {s.impact_statement}</p>}
                           {s.action_statement && <p className="break-words text-text-muted">Action: {s.action_statement}</p>}
-                          {s.correlation_reason && <p className="text-amber-200">{reasonText(s.correlation_reason)}</p>}
+                          {s.correlation_reason && <p className="text-warning-fg">{reasonText(s.correlation_reason)}</p>}
                           {s.components.length > 0 && <p className="text-text-muted">Applies to {s.components.map((c) => componentLabel(c)).join(", ")}</p>}
                         </li>
                       ))}

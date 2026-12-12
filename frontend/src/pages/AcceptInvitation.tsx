@@ -76,7 +76,7 @@ export function AcceptInvitationPage({ token: routeToken, onDropToken, onSignIn 
 
   const state = preview.state;
   return (
-    <PublicCard title="Accept invitation" subtitle="Create your SecureRoot VAPT360 account" onBack={onSignIn}>
+    <PublicCard title="Accept invitation" subtitle="Create your AutoInspect by SecureRoot account" onBack={onSignIn}>
       {state.kind === "loading" && <LoadingState compact>Checking the invitation…</LoadingState>}
       {state.kind === "error" && (
         state.error instanceof ApiError && (state.error.status === 400 || state.error.isValidation) ? invalid : (
@@ -101,21 +101,21 @@ export function AcceptInvitationPage({ token: routeToken, onDropToken, onSignIn 
                      aria-invalid={errors.fullName ? true : undefined}
                      onChange={(e) => { setFullName(e.target.value); setErrors((p) => ({ ...p, fullName: undefined })); }} className={publicInputClass} />
             </label>
-            {errors.fullName && <p role="alert" className="text-[11px] text-red-300">{errors.fullName}</p>}
+            {errors.fullName && <p role="alert" className="text-[11px] text-critical-fg">{errors.fullName}</p>}
             <label className="block text-xs font-medium text-text-muted">
               Password
               <input type="password" name="password" autoComplete="new-password" required value={password}
                      aria-invalid={errors.password ? true : undefined} aria-describedby="invite-password-help"
                      onChange={(e) => { setPassword(e.target.value); setErrors((p) => ({ ...p, password: undefined })); }} className={publicInputClass} />
             </label>
-            {errors.password && <p role="alert" className="text-[11px] text-red-300">{errors.password}</p>}
+            {errors.password && <p role="alert" className="text-[11px] text-critical-fg">{errors.password}</p>}
             <label className="block text-xs font-medium text-text-muted">
               Confirm password
               <input type="password" name="confirm_password" autoComplete="new-password" required value={confirm}
                      aria-invalid={errors.confirm ? true : undefined}
                      onChange={(e) => { setConfirm(e.target.value); setErrors((p) => ({ ...p, confirm: undefined })); }} className={publicInputClass} />
             </label>
-            {errors.confirm && <p role="alert" className="text-[11px] text-red-300">{errors.confirm}</p>}
+            {errors.confirm && <p role="alert" className="text-[11px] text-critical-fg">{errors.confirm}</p>}
             <p id="invite-password-help" className="text-[11px] text-text-dim">12–128 characters; not only lower-case letters; no leading or trailing spaces.</p>
             {error && <FormAlert>{error}</FormAlert>}
             <Button type="submit" variant="primary" className="w-full justify-center" disabled={busy || !fullName || !password || !confirm}

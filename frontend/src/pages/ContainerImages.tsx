@@ -41,9 +41,9 @@ import { can, canInProject } from "../utils/permissions";
 const TAB_LABELS: Record<ImageTab, string> = { overview: "Overview", vulnerabilities: "Vulnerabilities", history: "Scan history", digests: "Digests" };
 
 const STATE_TONE: Record<ImageState, string> = {
-  never_scanned: "bg-info/15 text-slate-300 ring-info/40", scanning: "bg-primary/15 text-blue-300 ring-primary/40",
-  scan_failed: "bg-critical/15 text-critical-fg ring-critical/40", import_pending: "bg-warning/15 text-amber-300 ring-warning/40",
-  import_failed: "bg-critical/15 text-critical-fg ring-critical/40", ready: "bg-success/15 text-emerald-300 ring-success/40",
+  never_scanned: "bg-info/15 text-text-muted ring-info/40", scanning: "bg-primary/15 text-primary-fg ring-primary/40",
+  scan_failed: "bg-critical/15 text-critical-fg ring-critical/40", import_pending: "bg-warning/15 text-warning-fg ring-warning/40",
+  import_failed: "bg-critical/15 text-critical-fg ring-critical/40", ready: "bg-success/15 text-success-fg ring-success/40",
 };
 
 function Pill({ tone, children, title }: { tone: string; children: ReactNode; title?: string }) {
@@ -198,7 +198,7 @@ export function ContainerImagesPage({ selectedId, section, onOpen, onOpenProject
           {(page) => (
             <>
               {!page.feature.operator_registries && (
-                <p className="border-b border-border bg-warning/10 px-5 py-2 text-xs text-amber-300" data-testid="no-operator-registries">
+                <p className="border-b border-border bg-warning/10 px-5 py-2 text-xs text-warning-fg" data-testid="no-operator-registries">
                   No registry is allowed by the platform operator yet; images cannot be pulled until one is.
                 </p>
               )}
@@ -325,7 +325,7 @@ function ContainerImageDetail({ assetId, projectId, tab, canScan, canReport, bus
               </div>
             </div>
             {image.registry_status !== "ok" && (
-              <p className="rounded-md border border-warning/40 bg-warning/10 px-4 py-2 text-sm text-amber-300">{REGISTRY_STATUS_HINT[image.registry_status]}</p>
+              <p className="rounded-md border border-warning/40 bg-warning/10 px-4 py-2 text-sm text-warning-fg">{REGISTRY_STATUS_HINT[image.registry_status]}</p>
             )}
             {image.latest_job?.status === "failed" && image.latest_job.error_message && imageState(image) === "scan_failed" && (
               <p className="rounded-md border border-critical/40 bg-critical/10 px-4 py-2 text-sm text-critical-fg" data-testid="scan-error">
@@ -432,7 +432,7 @@ function ImageHistory({ image }: { image: ImageDetail }) {
           { key: "when", header: "Scanned", render: (r) => new Date(r.created_at).toLocaleString() },
           { key: "digest", header: "Digest", render: (r) => (
             <div><span className="font-mono text-xs" title={r.resolved_digest}>{shortDigest(r.resolved_digest)}</span>
-              {r.digest_changed && <p className="text-xs text-amber-300" title={driftNote(r) ?? undefined}>Tag moved</p>}</div>) },
+              {r.digest_changed && <p className="text-xs text-warning-fg" title={driftNote(r) ?? undefined}>Tag moved</p>}</div>) },
           { key: "pinned", header: "Pinned", render: (r) => (r.requested_digest ? "Yes" : "No"), hideBelow: "lg" },
           { key: "import", header: "SBOM", render: (r) => IMPORT_STATUS_LABEL[r.import_status] + (r.import_error_code ? ` (${r.import_error_code})` : "") },
           { key: "layers", header: "Layers", align: "right", render: (r) => r.layer_count, hideBelow: "md" },

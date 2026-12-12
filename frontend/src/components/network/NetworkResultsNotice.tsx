@@ -41,7 +41,7 @@ export function NetworkResultsNotice({ job, onOpenFinding, onOpenFindings }: Pro
   return (
     <section aria-labelledby="net-results-title" className="space-y-3 rounded-lg border border-border p-3 text-xs">
       <h4 id="net-results-title" className="text-xs font-semibold text-text-main">Network assessment results</h4>
-      <p className="flex items-start gap-2 rounded-lg border border-info/40 bg-info/10 px-3 py-2 text-slate-300">
+      <p className="flex items-start gap-2 rounded-lg border border-info/40 bg-info/10 px-3 py-2 text-text-muted">
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />{INVENTORY_LIMITATION}
       </p>
 

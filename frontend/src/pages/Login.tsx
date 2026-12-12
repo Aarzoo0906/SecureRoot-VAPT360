@@ -1,10 +1,12 @@
-import { ArrowLeft, LockKeyhole, ShieldCheck } from "lucide-react";
+import { ArrowLeft, LockKeyhole } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button } from "../components/ui/Button";
 import { useAuth } from "../hooks/useAuth";
 import { useResource } from "../hooks/useResource";
 import { ApiError } from "../services/api";
 import { getRegistrationStatus } from "../services/auth";
+import { BrandLogo } from "../components/ui/BrandLogo";
+import { AuthShell } from "../components/auth/AuthShell";
 
 interface LoginPageProps {
   /** Return to the public landing page. */
@@ -46,27 +48,21 @@ export function LoginPage({ onBack, onSignedIn, onRegister, onForgotPassword }: 
   };
 
   return (
-    <main className="relative isolate flex min-h-screen items-center justify-center overflow-hidden bg-surface-base px-4 py-10">
-      <div className="bg-grid mask-fade-b absolute inset-0 -z-10" aria-hidden="true" />
-      <div className="absolute -top-32 left-1/2 -z-10 h-[30rem] w-[40rem] -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,rgb(59_130_246/0.18),transparent)] blur-3xl" aria-hidden="true" />
-      <div className="animate-rise w-full max-w-sm rounded-card border border-border bg-surface-card/90 p-6 shadow-card backdrop-blur">
+    <AuthShell>
+      <div className="animate-rise w-full max-w-sm rounded-card border border-border bg-surface-card p-7 shadow-card">
         {onBack && (
           <button type="button" onClick={onBack} className="mb-4 inline-flex items-center gap-1 text-xs text-text-muted hover:text-text-main">
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Back to site
           </button>
         )}
-        <div className="mb-6 flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/15 text-primary">
-            <ShieldCheck className="h-6 w-6" aria-hidden="true" />
-          </span>
-          <div>
-            <h1 className="text-base font-semibold text-text-main">SecureRoot VAPT360</h1>
-            <p className="text-xs text-text-muted">Sign in to continue</p>
-          </div>
+        <BrandLogo tone="light" className="mb-6 h-10 lg:hidden" />
+        <div className="mb-6">
+          <h1 className="text-xl font-semibold tracking-tight text-text-main">Sign in</h1>
+          <p className="mt-1 text-sm text-text-muted">Use your AutoInspect account to continue.</p>
         </div>
 
         {sessionMessage && (
-          <p role="status" className="mb-4 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-amber-200">
+          <p role="status" className="mb-4 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning-fg">
             {sessionMessage}
           </p>
         )}
@@ -81,7 +77,7 @@ export function LoginPage({ onBack, onSignedIn, onRegister, onForgotPassword }: 
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-border bg-surface-base px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-border-strong bg-surface-card px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none"
             />
           </label>
           <div className="flex items-center justify-between">
@@ -101,11 +97,11 @@ export function LoginPage({ onBack, onSignedIn, onRegister, onForgotPassword }: 
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-border bg-surface-base px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-border-strong bg-surface-card px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none"
             />
           </div>
           {error && (
-            <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300">
+            <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-critical-fg">
               {error}
             </p>
           )}
@@ -124,6 +120,6 @@ export function LoginPage({ onBack, onSignedIn, onRegister, onForgotPassword }: 
           </p>
         )}
       </div>
-    </main>
+    </AuthShell>
   );
 }

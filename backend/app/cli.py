@@ -160,6 +160,9 @@ def main(argv: list[str] | None = None) -> int:
     # Phase 3 (2026-12-04): enabling the container scan profile is an operator decision.
     from app.modules.container.commands import add_parsers as add_container_parsers
     add_container_parsers(sub)
+    # 2026-12-12: the notification dispatcher is an operator-run command.
+    from app.modules.notifications.commands import add_parsers as add_notification_parsers
+    add_notification_parsers(sub)
 
     args = parser.parse_args(argv)
     return args.func(args)

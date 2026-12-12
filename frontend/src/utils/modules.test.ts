@@ -48,7 +48,7 @@ describe("module list parsing (fail closed)", () => {
     // Phase 2A (2A.4): "sbom-vulnerabilities" is registered after "sbom" and needs it enabled on the backend.
     // Phase 2B: "sbom-vex" needs both of them. Phase 3: "container-scanning" needs "sbom" and "sbom-vulnerabilities".
     // 2026-12-11: "ai-assistant" is independent of the others.
-    assert.deepEqual([...KNOWN_MODULE_KEYS], ["sbom", "sbom-vulnerabilities", "sbom-vex", "container-scanning", "ai-assistant"]);
+    assert.deepEqual([...KNOWN_MODULE_KEYS], ["sbom", "sbom-vulnerabilities", "sbom-vex", "container-scanning", "ai-assistant", "notifications"]);
     assert.deepEqual([...enabledModuleKeys(parseModuleList({ modules: [SBOM] }))], ["sbom"]);
   });
 });
@@ -115,6 +115,7 @@ describe("no broken module navigation", () => {
       { key: "sbom-vulnerabilities", module: "sbom-vulnerabilities" }, { key: "sbom-vex", module: "sbom-vex" },
       ...["sbom-overview", "sbom-documents", "sbom-components", "sbom-dependencies", "sbom-inventory"].map((k) => ({ key: k, module: "sbom" })),
       { key: "container-images", module: "container-scanning" }, { key: "container-registries", module: "container-scanning" },
+      { key: "notification-channels", module: "notifications" },      // 2026-12-12, Organisation group
     ]);
     // App.tsx renders a module page only after discovery reports its module enabled, before any page branch.
     const gate = app.indexOf('moduleGate(pageModule, modules.enabled, modules.status) !== "render"');

@@ -64,8 +64,8 @@ export function ContainerRegistriesPage({ onOpenImages }: { onOpenImages: () => 
       : <span>Operator secret <span className="font-mono text-xs">{r.credential_ref}</span></span>) },
     { key: "state", header: "State", render: (r) => (
       <div className="flex flex-col text-xs">
-        <span className={r.is_enabled ? "text-emerald-300" : "text-text-muted"}>{r.is_enabled ? "Enabled" : "Disabled"}</span>
-        <span className={r.operator_allowed ? "text-emerald-300" : "text-amber-300"}>
+        <span className={r.is_enabled ? "text-success-fg" : "text-text-muted"}>{r.is_enabled ? "Enabled" : "Disabled"}</span>
+        <span className={r.operator_allowed ? "text-success-fg" : "text-warning-fg"}>
           {r.operator_allowed ? "Allowed by operator" : "Not on operator allowlist"}</span>
       </div>) },
     { key: "updated", header: "Updated", render: (r) => new Date(r.updated_at).toLocaleString(), hideBelow: "lg" },
@@ -184,9 +184,9 @@ function RegistryDrawer({ editor, onClose, onSaved }: {
 }
 
 const DETAIL_STATUS: Record<"ok" | "disabled" | "not_allowed_by_operator", { label: string; tone: string; hint: string }> = {
-  ok: { label: "Ready to scan", tone: "text-emerald-300", hint: "Registered, enabled and allowed by the platform operator." },
+  ok: { label: "Ready to scan", tone: "text-success-fg", hint: "Registered, enabled and allowed by the platform operator." },
   disabled: { label: "Disabled", tone: "text-text-muted", hint: "An organisation admin disabled this registry; its images are not pulled." },
-  not_allowed_by_operator: { label: "Not on operator allowlist", tone: "text-amber-300",
+  not_allowed_by_operator: { label: "Not on operator allowlist", tone: "text-warning-fg",
                              hint: "The platform operator has not allowed this host; scans are refused until it is added." },
 };
 

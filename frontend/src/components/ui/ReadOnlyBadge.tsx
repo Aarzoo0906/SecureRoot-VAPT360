@@ -13,7 +13,7 @@ export function ReadOnlyBadge({ className = "" }: { className?: string }) {
   const hintId = useId();
   return (
     <span role="status" aria-label={READ_ONLY_TITLE} aria-describedby={hintId} title={READ_ONLY_HINT}
-          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full bg-info/15 px-2.5 py-1 text-[11px] font-medium text-slate-300 ring-1 ring-inset ring-info/40 ${className}`}>
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full bg-info/15 px-2.5 py-1 text-[11px] font-medium text-text-muted ring-1 ring-inset ring-info/40 ${className}`}>
       <Eye className="h-3.5 w-3.5" aria-hidden="true" />
       <span className="hidden md:inline">{READ_ONLY_TITLE}</span>
       <span id={hintId} className="sr-only">{READ_ONLY_HINT}</span>

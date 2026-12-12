@@ -5,7 +5,7 @@
  * account sees no project until an administrator adds it as a member; the
  * page says so instead of implying immediate access.
  */
-import { ArrowLeft, ShieldCheck, UserPlus } from "lucide-react";
+import { ArrowLeft, UserPlus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button } from "../components/ui/Button";
 import { useAuth } from "../hooks/useAuth";
@@ -16,6 +16,8 @@ import {
   passwordStrength, registrationErrorMessage, validateRegistration,
   type RegistrationErrors, type RegistrationInput,
 } from "../utils/registration";
+import { BrandLogo } from "../components/ui/BrandLogo";
+import { AuthShell } from "../components/auth/AuthShell";
 
 interface RegisterPageProps {
   onBack?: () => void;
@@ -23,8 +25,8 @@ interface RegisterPageProps {
   onRegistered?: () => void;
 }
 
-const inputClass = "mt-1 w-full rounded-lg border border-border bg-surface-base px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none";
-const strengthClass = { weak: "text-red-300", fair: "text-amber-200", strong: "text-emerald-300" } as const;
+const inputClass = "mt-1 w-full rounded-lg border border-border-strong bg-surface-card px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none";
+const strengthClass = { weak: "text-critical-fg", fair: "text-warning-fg", strong: "text-success-fg" } as const;
 
 export function RegisterPage({ onBack, onSignIn, onRegistered }: RegisterPageProps) {
   const { login } = useAuth();
@@ -69,38 +71,33 @@ export function RegisterPage({ onBack, onSignIn, onRegistered }: RegisterPagePro
       <input type={type} name={key} autoComplete={autoComplete} required value={form[key]} onChange={set(key)}
              aria-invalid={errors[key] ? true : undefined} aria-describedby={errors[key] ? `${key}-error` : undefined}
              className={inputClass} />
-      {errors[key] && <span id={`${key}-error`} className="mt-1 block text-[11px] text-red-300">{errors[key]}</span>}
+      {errors[key] && <span id={`${key}-error`} className="mt-1 block text-[11px] text-critical-fg">{errors[key]}</span>}
     </label>
   );
 
   return (
-    <main className="relative isolate flex min-h-screen items-center justify-center overflow-hidden bg-surface-base px-4 py-10">
-      <div className="bg-grid mask-fade-b absolute inset-0 -z-10" aria-hidden="true" />
-      <div className="animate-rise w-full max-w-sm rounded-card border border-border bg-surface-card/90 p-6 shadow-card backdrop-blur">
+    <AuthShell>
+      <div className="animate-rise w-full max-w-sm rounded-card border border-border bg-surface-card p-7 shadow-card">
         {onBack && (
           <button type="button" onClick={onBack} className="mb-4 inline-flex items-center gap-1 text-xs text-text-muted hover:text-text-main">
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Back to site
           </button>
         )}
-        <div className="mb-6 flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/15 text-primary">
-            <ShieldCheck className="h-6 w-6" aria-hidden="true" />
-          </span>
-          <div>
-            <h1 className="text-base font-semibold text-text-main">Create your account</h1>
-            <p className="text-xs text-text-muted">SecureRoot VAPT360</p>
-          </div>
+        <BrandLogo tone="light" className="mb-6 h-10 lg:hidden" />
+        <div className="mb-6">
+          <h1 className="text-xl font-semibold tracking-tight text-text-main">Create your account</h1>
+          <p className="mt-1 text-sm text-text-muted">AutoInspect by SecureRoot</p>
         </div>
 
         {status.state.kind === "loading" && <p role="status" className="text-xs text-text-muted">Checking whether sign-up is open…</p>}
         {status.state.kind === "error" && (
-          <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300">
+          <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-critical-fg">
             The server could not be reached, so sign-up is unavailable right now.
           </p>
         )}
         {status.state.kind === "ready" && !status.state.data.enabled && (
           <div role="status" className="space-y-3 text-xs text-text-muted">
-            <p className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-amber-200">
+            <p className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-warning-fg">
               Accounts are created by invitation. Ask your organisation's administrator to invite you, then use the link in the invitation.
             </p>
             <Button variant="secondary" className="w-full justify-center" onClick={onSignIn}>Go to sign in</Button>
@@ -116,7 +113,7 @@ export function RegisterPage({ onBack, onSignIn, onRegistered }: RegisterPagePro
             )}
             {field("confirm", "Confirm password", "password", "new-password")}
             {serverError && (
-              <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300">{serverError}</p>
+              <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-critical-fg">{serverError}</p>
             )}
             <Button type="submit" variant="primary" className="w-full justify-center" disabled={busy}
                     icon={<UserPlus className="h-4 w-4" aria-hidden="true" />}>
@@ -132,6 +129,6 @@ export function RegisterPage({ onBack, onSignIn, onRegistered }: RegisterPagePro
           <button type="button" onClick={onSignIn} className="font-medium text-primary hover:underline">Sign in</button>
         </p>
       </div>
-    </main>
+    </AuthShell>
   );
 }

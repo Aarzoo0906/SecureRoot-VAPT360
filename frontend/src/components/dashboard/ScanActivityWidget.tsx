@@ -38,7 +38,7 @@ const scannerColumns: Column<ScannerCount>[] = [
   { key: "scanner", header: "Scanner", className: "whitespace-nowrap text-text-main", render: (s) => scannerName(s.scanner) },
   { key: "module", header: "Category", className: "whitespace-nowrap text-text-muted", render: (s) => moduleName(s.module) },
   { key: "total", header: "Total", align: "right", render: (s) => s.total.toLocaleString("en-US") },
-  { key: "completed", header: "Completed", align: "right", className: "text-success", render: (s) => s.completed.toLocaleString("en-US") },
+  { key: "completed", header: "Completed", align: "right", className: "text-success-fg", render: (s) => s.completed.toLocaleString("en-US") },
   { key: "failed", header: "Failed", align: "right", className: "text-critical-fg", render: (s) => s.failed.toLocaleString("en-US") },
 ];
 

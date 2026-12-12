@@ -125,9 +125,11 @@ def build_default_registry() -> ModuleRegistry:
     from app.modules.sbom_vex.module import MODULE as SBOM_VEX
     from app.modules.container.module import MODULE as CONTAINER
     from app.modules.ai_assistant.module import MODULE as AI_ASSISTANT
+    from app.modules.notifications.module import MODULE as NOTIFICATIONS
 
     reg = ModuleRegistry()
     reg.register(AI_ASSISTANT)           # 2026-12-11; FEATURE_AI_ASSISTANT_ENABLED, independent of other modules
+    reg.register(NOTIFICATIONS)          # 2026-12-12; FEATURE_NOTIFICATIONS_ENABLED, independent of other modules
     reg.register(SBOM)
     reg.register(SBOM_VULNERABILITIES)   # Phase 2A (2026-12-01); enabled only together with SBOM
     reg.register(SBOM_VEX)               # Phase 2B (2026-12-02); enabled only together with SBOM and vulnerabilities

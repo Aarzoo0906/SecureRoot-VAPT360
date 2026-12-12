@@ -8,6 +8,7 @@
  *   POST /api/v1/ai/findings/{id}/remediation
  *   POST /api/v1/ai/findings/summary        { project_id | null }
  *   POST /api/v1/ai/executive-summary       { project_id | null }
+ *   POST /api/v1/ai/attack-paths            { project_id | null }
  */
 import { request } from "./api.ts";
 import type { AiAnswer, AiStatus } from "../utils/ai.ts";
@@ -38,5 +39,10 @@ export function summariseFindings(projectId: string | null, signal?: AbortSignal
 
 export function executiveSummary(projectId: string | null, signal?: AbortSignal): Promise<AiAnswer> {
   return request<AiAnswer>("/api/v1/ai/executive-summary",
+    { method: "POST", body: { project_id: projectId }, signal, timeoutMs: AI_TIMEOUT_MS });
+}
+
+export function attackPathAnalysis(projectId: string | null, signal?: AbortSignal): Promise<AiAnswer> {
+  return request<AiAnswer>("/api/v1/ai/attack-paths",
     { method: "POST", body: { project_id: projectId }, signal, timeoutMs: AI_TIMEOUT_MS });
 }

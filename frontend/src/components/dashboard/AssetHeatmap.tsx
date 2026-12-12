@@ -55,7 +55,7 @@ export function AssetHeatmap({ query, queryKey, onOpenAsset }: AssetHeatmapProps
                                 className="heat-cell relative flex min-h-9 items-center justify-center overflow-hidden rounded-md border border-border text-xs font-semibold tabular-nums">
                           <span aria-hidden="true" className="absolute inset-0"
                                 style={{ backgroundColor: severityHex[cell.severity], opacity: heatOpacity(cell.level) }} />
-                          <span aria-hidden="true" className={`relative ${cell.count === 0 ? "text-text-dim" : cell.level >= 3 ? "text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.6)]" : "text-text-main"}`}>
+                          <span aria-hidden="true" className={`relative ${cell.count === 0 ? "text-text-dim" : cell.level >= 3 && (cell.severity === "critical" || cell.severity === "high") ? "text-white" : "text-text-main"}`}>
                             {cell.count === 0 ? "·" : cell.count}
                           </span>
                         </button>

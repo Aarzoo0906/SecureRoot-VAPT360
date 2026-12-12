@@ -122,8 +122,8 @@ export function AssetFormDrawer({ editor, onClose, onSaved }: Props) {
               </>
             }>
       <form id="asset-form" onSubmit={submit} noValidate className="space-y-4">
-        {banner && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300">{banner}</p>}
-        <p className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[11px] text-amber-200">
+        {banner && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-critical-fg">{banner}</p>}
+        <p className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[11px] text-warning-fg">
           <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           Registering an asset records it in the inventory. It does not authorize assessment: a written authorization with this asset in approved scope is required before any scan.
         </p>

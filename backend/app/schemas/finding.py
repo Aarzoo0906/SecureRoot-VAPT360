@@ -45,6 +45,8 @@ class FindingSummaryItem(BaseModel):
     cwe_id: str | None
     cve_ids: list[str]
     cvss_score: Decimal | None
+    # Listed (2026-12-12) so the project attack-path map can read entry vector and impact without one request per finding.
+    cvss_vector: str | None = None
     correlation_key: str | None
     first_seen_at: datetime
     last_seen_at: datetime

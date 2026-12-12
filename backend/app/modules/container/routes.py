@@ -245,6 +245,6 @@ def image_report(asset_id: uuid.UUID, project_id: uuid.UUID = Query(), current_u
                          metadata={"report_id": context["report"]["id"], "digest": context["image"]["digest"],
                                    "rows": len(context["rows"]), "size_bytes": len(pdf)})
     db.commit()
-    name = f"VAPT360-Image-Report-{(context['image']['digest'] or 'unscanned')[7:19]}-{datetime.now(UTC):%Y%m%d}.pdf"
+    name = f"AutoInspect-Image-Report-{(context['image']['digest'] or 'unscanned')[7:19]}-{datetime.now(UTC):%Y%m%d}.pdf"
     return Response(pdf, media_type="application/pdf", headers={
         "Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})

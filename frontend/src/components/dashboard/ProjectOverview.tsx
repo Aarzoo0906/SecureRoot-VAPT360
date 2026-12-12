@@ -7,7 +7,7 @@ import { Table, type Column } from "../ui/Table";
 import { Widget, WidgetBody } from "./Widget";
 import type { WidgetQueryProps } from "./widgetState";
 
-const scoreClass = { good: "text-success", fair: "text-low-fg", poor: "text-high-fg", bad: "text-critical-fg" } as const;
+const scoreClass = { good: "text-success-fg", fair: "text-low-fg", poor: "text-high-fg", bad: "text-critical-fg" } as const;
 const num = (n: number) => n.toLocaleString("en-US");
 
 const restricted = <span className="text-text-dim" title="Not available for your role">—</span>;

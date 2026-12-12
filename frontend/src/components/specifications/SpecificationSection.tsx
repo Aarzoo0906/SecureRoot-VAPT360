@@ -23,7 +23,7 @@ import { EmptyState, LoadingState, ResourceState } from "../ui/States";
 import { InventoryTable } from "./InventoryTable";
 import { SpecificationImportDrawer } from "./SpecificationImportDrawer";
 
-const TONE = { ok: "text-emerald-300", warn: "text-amber-200", dim: "text-text-dim", bad: "text-red-300" } as const;
+const TONE = { ok: "text-success-fg", warn: "text-warning-fg", dim: "text-text-dim", bad: "text-critical-fg" } as const;
 const PAGE = 25;
 
 export function SpecificationSection({ asset }: { asset: Asset }) {
@@ -116,7 +116,7 @@ export function SpecificationSection({ asset }: { asset: Asset }) {
                     <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
                       <span className="text-text-main">v{s.version} <span className="text-text-dim">· {formatDateTime(s.created_at)} · {s.operation_count} op(s) · <span className="font-mono">{s.content_sha256.slice(0, 12)}…</span>{s.label ? ` · ${s.label}` : ""}</span></span>
                       <span className="flex items-center gap-2">
-                        {s.is_current ? <span className="rounded-full border border-success/40 bg-success/10 px-2 text-[10px] text-emerald-300">current</span>
+                        {s.is_current ? <span className="rounded-full border border-success/40 bg-success/10 px-2 text-[10px] text-success-fg">current</span>
                           : s.archived_at ? <span className="rounded-full border border-border px-2 text-[10px] text-text-dim" title={s.archive_reason ?? ""}>archived</span>
                           : <span className="rounded-full border border-border px-2 text-[10px] text-text-dim">superseded</span>}
                         {canArchive && !s.archived_at && <Button size="sm" variant="ghost" onClick={() => { setArchiving(s); setReason(""); setArchiveError(null); }} icon={<Archive className="h-3.5 w-3.5" aria-hidden="true" />}>Archive</Button>}
@@ -136,7 +136,7 @@ export function SpecificationSection({ asset }: { asset: Asset }) {
                        onConfirm={confirmArchive} onCancel={() => { if (!archiveBusy) { setArchiving(null); setArchiveError(null); } }}>
           <p>The version stays in the history as archived and can no longer be the current specification. Nothing is physically deleted. If it is the current version, the asset will have no current specification until a new one is imported.</p>
           <div className="mt-3"><FormField label="Reason" required>{(c) => <Textarea {...c} value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={200} disabled={archiveBusy} />}</FormField></div>
-          {archiveError && <p role="alert" className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-amber-200">{archiveError}</p>}
+          {archiveError && <p role="alert" className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-warning-fg">{archiveError}</p>}
         </ConfirmDialog>
       )}
     </section>

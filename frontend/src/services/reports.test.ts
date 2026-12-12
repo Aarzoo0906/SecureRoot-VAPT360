@@ -30,12 +30,12 @@ describe("reports service", () => {
   });
   it("downloads the PDF bytes with filename and report id", async () => {
     next = () => new Response(PDF, { status: 200, headers: {
-      "Content-Type": "application/pdf", "Content-Disposition": 'attachment; filename="VAPT360-Report-A-B-20261113.pdf"', "X-Report-Id": "VAPT-20261113-ABC123" } });
+      "Content-Type": "application/pdf", "Content-Disposition": 'attachment; filename="AutoInspect-Report-A-B-20261113.pdf"', "X-Report-Id": "VAPT-20261113-ABC123" } });
     const r = await reports.generateReportPdf("p1", {});
     assert.equal(calls[0].url, `${B}/p1/reports/pdf`);
     assert.equal(calls[0].method, "POST");
     assert.deepEqual(new Uint8Array(await r.blob.arrayBuffer()), PDF);
-    assert.equal(r.filename, "VAPT360-Report-A-B-20261113.pdf");
+    assert.equal(r.filename, "AutoInspect-Report-A-B-20261113.pdf");
     assert.equal(r.reportId, "VAPT-20261113-ABC123");
   });
   it("turns JSON error bodies into ApiError (validation, permission, renderer)", async () => {

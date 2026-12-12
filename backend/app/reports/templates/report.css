@@ -4,7 +4,7 @@
 @page {
   size: A4;
   margin: 22mm 17mm 20mm 17mm;
-  @top-left { content: "SecureRoot VAPT360 · " string(project); font-size: 7.5pt; color: #5b6472; }
+  @top-left { content: "AutoInspect by SecureRoot · " string(project); font-size: 7.5pt; color: #5b6472; }
   @top-right { content: string(classification); font-size: 7.5pt; font-weight: 700; color: #b42318; letter-spacing: .08em; }
   @bottom-left { content: "Report " string(reportid); font-size: 7.5pt; color: #5b6472; }
   @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 7.5pt; color: #5b6472; }
@@ -65,6 +65,8 @@ table { border-collapse: collapse; width: 100%; table-layout: fixed; }
 th.w-ref { width: 14mm; } th.w-sev { width: 24mm; } th.w-status { width: 24mm; } th.w-name { width: 34mm; }
 th.w-type { width: 24mm; } th.w-auth { width: 30mm; } th.w-yn { width: 20mm; } th.w-date { width: 24mm; }
 th.w-when { width: 30mm; } th.w-change { width: 36mm; } th.w-by { width: 26mm; } th.w-title { width: 52mm; } th.w-num { width: 18mm; }
+/* A full timestamp ("12 Dec 2026 07:10 UTC") on one line; w-when is too narrow for it at this font size. */
+th.w-stamp { width: 38mm; } th.w-cwe { width: 17mm; } th.w-find { width: 42mm; } th.w-theme { width: 31mm; }
 table.kv th { text-align: left; width: 38mm; color: #5b6472; font-weight: 600; vertical-align: top; padding: 2.5pt 6pt 2.5pt 0; }
 table.kv td { padding: 2.5pt 0; vertical-align: top; overflow-wrap: anywhere; }
 table.kv.compact th, table.kv.compact td { padding-top: 1.5pt; padding-bottom: 1.5pt; font-size: 8.5pt; }

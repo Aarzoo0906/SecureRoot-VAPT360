@@ -210,6 +210,8 @@ export function sortTeamRows<R extends TeamRow>(rows: readonly R[]): R[] {
 // ---------------------------------------------------------------- empty states
 
 export const NO_EMPLOYEES = "No employees yet. Invite your first team member.";
+/** Shown under the signed-in admin's own row, so it must not say the list is empty. */
+export const ONLY_YOU = "You are the only team member so far. Invite your first team member.";
 export const NO_PENDING = "No pending invitations.";
 export const NO_MATCHES = "No team members match your filters.";
 export const NO_ACTIVITY = "No recent activity.";

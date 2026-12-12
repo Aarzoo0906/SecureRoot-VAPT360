@@ -1,8 +1,9 @@
-import { ArrowRight, Menu, ShieldCheck, X } from "lucide-react";
+import { ArrowRight, Menu, X } from "lucide-react";
 import { useEffect, useState, type MouseEvent } from "react";
 import { useActiveSection, useScrolled } from "../../hooks/useScrollEffects";
 import { Button } from "../ui/Button";
 import { LANDING_SECTIONS } from "./sections";
+import { BrandLogo } from "../ui/BrandLogo";
 
 interface LandingNavProps {
   signedIn: boolean;
@@ -37,17 +38,13 @@ export function LandingNav({ signedIn, onSignIn, onGetStarted, onEnterApp }: Lan
     setOpen(false);
   };
 
+  // Over the navy hero the bar is transparent and uses the light-on-navy tokens; once scrolled it is a white bar.
+  const solid = scrolled || open;
   return (
-    <header className={`fixed inset-x-0 top-0 z-40 transition-colors duration-300 ${scrolled || open ? "border-b border-border/80 bg-surface-base/85 backdrop-blur-md" : "bg-transparent"}`}>
+    <header className={`fixed inset-x-0 top-0 z-40 transition-colors duration-300 ${solid ? "border-b border-border bg-surface-card" : "on-navy bg-transparent"}`}>
       <nav aria-label="Site" className="mx-auto flex h-16 max-w-7xl items-center gap-4 px-4 sm:px-6 lg:px-8">
         <a href="#/" onClick={jump("home")} className="flex items-center gap-2.5 rounded-lg">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/15 text-primary ring-1 ring-inset ring-primary/40">
-            <ShieldCheck className="h-5 w-5" aria-hidden="true" />
-          </span>
-          <span className="leading-tight">
-            <span className="block text-sm font-semibold text-text-main">SecureRoot</span>
-            <span className="block text-[11px] tracking-wide text-text-muted">VAPT360</span>
-          </span>
+          <BrandLogo tone={solid ? "light" : "navy"} className="h-9" />
         </a>
 
         <ul className="mx-auto hidden items-center gap-1 lg:flex">
@@ -64,7 +61,7 @@ export function LandingNav({ signedIn, onSignIn, onGetStarted, onEnterApp }: Lan
 
         <div className="ml-auto hidden items-center gap-2 lg:flex">
           {signedIn ? (
-            <Button variant="primary" size="sm" onClick={onEnterApp} icon={<ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />}>Enter VAPT360</Button>
+            <Button variant="primary" size="sm" onClick={onEnterApp} icon={<ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />}>Enter AutoInspect</Button>
           ) : (
             <>
               <Button variant="ghost" size="sm" onClick={onSignIn}>Sign In</Button>
@@ -94,7 +91,7 @@ export function LandingNav({ signedIn, onSignIn, onGetStarted, onEnterApp }: Lan
             ))}
             <li className="flex gap-2 pt-2">
               {signedIn ? (
-                <Button variant="primary" size="sm" className="flex-1 justify-center" onClick={onEnterApp} tabIndex={open ? 0 : -1}>Enter VAPT360</Button>
+                <Button variant="primary" size="sm" className="flex-1 justify-center" onClick={onEnterApp} tabIndex={open ? 0 : -1}>Enter AutoInspect</Button>
               ) : (
                 <>
                   <Button variant="secondary" size="sm" className="flex-1 justify-center" onClick={onSignIn} tabIndex={open ? 0 : -1}>Sign In</Button>

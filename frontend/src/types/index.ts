@@ -75,7 +75,8 @@ export interface OverviewStat {
 export type PublicPageKey = "home" | "login" | "register" | "forgot-password" | "reset-password" | "accept-invitation";
 
 /** Organisation administration (Organisation Admin only). */
-export type OrganisationPageKey = "organization-profile" | "organization-users" | "audit-activity";
+/** "notification-channels": outbound notifications (optional module "notifications"). */
+export type OrganisationPageKey = "organization-profile" | "organization-users" | "audit-activity" | "notification-channels";
 
 /** Platform operation (Super Admin only; no tenant data). */
 export type PlatformPageKey = "platform-overview" | "platform-organizations" | "platform-audit" | "system-health";

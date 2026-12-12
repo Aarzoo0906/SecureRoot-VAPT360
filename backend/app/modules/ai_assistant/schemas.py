@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-Feature = Literal["explain", "remediation", "finding_summary", "executive_summary"]
+Feature = Literal["explain", "remediation", "finding_summary", "executive_summary", "attack_path"]
 
 
 class ScopeRequest(BaseModel):

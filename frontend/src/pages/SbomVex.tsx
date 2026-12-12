@@ -327,7 +327,7 @@ function StatementsTab({ projectId, version, filters, apply, searchText, setSear
     { key: "product", header: "Product", className: "max-w-xs", render: (s) => (
       <div className="min-w-0">
         <p className="truncate font-mono text-xs text-text-main" title={s.product_ref}>{s.product_ref}</p>
-        {s.correlation_reason && <p className="text-[11px] text-amber-200">{reasonText(s.correlation_reason)}</p>}
+        {s.correlation_reason && <p className="text-[11px] text-warning-fg">{reasonText(s.correlation_reason)}</p>}
       </div>
     ) },
     { key: "status", header: "Status", render: (s) => <VexStatusBadge status={s.status} /> },
@@ -385,7 +385,7 @@ function ReviewTab({ projectId, version, filters, apply, searchText, setSearchTe
     ) },
     { key: "component", header: "Component", className: "max-w-xs", render: (p) => <span className="truncate text-xs text-text-main">{componentLabel(p.component, p.identity_key)}</span> },
     { key: "match", header: "Automated match", hideBelow: "md", render: (p) => p.match_class ? <MatchClassBadge matchClass={p.match_class} short /> : <span className="text-xs text-text-muted">None</span> },
-    { key: "vex", header: "Stated (advisory)", render: (p) => p.conflict ? <span className="text-xs text-amber-300">Conflict</span> : <VexStatusBadge status={p.vex_status} /> },
+    { key: "vex", header: "Stated (advisory)", render: (p) => p.conflict ? <span className="text-xs text-warning-fg">Conflict</span> : <VexStatusBadge status={p.vex_status} /> },
     { key: "state", header: "Review state", render: (p) => <ReviewStateBadge state={p.review_state} /> },
     { key: "effective", header: "Effective", render: (p) => (
       <span className="flex flex-col items-start gap-1"><VexStatusBadge status={p.effective_status} /><SourceBadge source={p.effective_source} /></span>

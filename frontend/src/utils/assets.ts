@@ -185,7 +185,7 @@ export function validateImageReference(value: string): string | null {
   return null;
 }
 
-export const RETIRED_ASSET_TYPE_ERROR = "This asset type is retired. VAPT360 covers web application, API, mobile application and network security only.";
+export const RETIRED_ASSET_TYPE_ERROR = "This asset type is retired. AutoInspect covers web application, API, mobile application and network security only.";
 
 export function validateTarget(type: AssetType, target: string): string | null {
   if (isRetiredAssetType(type)) return RETIRED_ASSET_TYPE_ERROR;

@@ -88,9 +88,9 @@ export function AuthorizationFormDrawer({ editor, onClose, onSaved }: Props) {
               </>
             }>
       <form id="authorization-form" onSubmit={submit} noValidate className="space-y-4">
-        {banner && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300">{banner}</p>}
+        {banner && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-critical-fg">{banner}</p>}
         {hasApproval && (
-          <p role="alert" className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-amber-200">
+          <p role="alert" className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-fg">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Updating this authorization invalidates its current scope approval (revision v{original?.current_approval_version}). The authorization must be
               reviewed and approved again before assets can be considered authorized for scanning.</span>

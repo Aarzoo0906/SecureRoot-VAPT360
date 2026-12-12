@@ -208,6 +208,56 @@ def executive_context(db: Session, user: User, project_id: uuid.UUID | None) -> 
     return data, counts["findings_total"], len(top)
 
 
+ATTACK_PATH_FINDINGS = 40   # active findings listed for the attack-path analysis
+
+
+def _vector_part(vector: str | None, *names: str) -> str | None:
+    """One metric of a CVSS vector (v2, v3 or v4 names), or None when it is not recorded."""
+    if not vector:
+        return None
+    parts = dict(p.split(":", 1) for p in vector.split("/") if ":" in p)
+    for name in names:
+        if name in parts:
+            return parts[name][:10]
+    return None
+
+
+def attack_path_context(db: Session, user: User, project_id: uuid.UUID | None) -> tuple[dict[str, Any], int, int]:
+    """Active findings with the fields an attack path rests on: status (confirmed or not), attack vector, required
+    privileges, impact, and the asset's label, exposure and criticality. Asset targets are not sent."""
+    counts = _counts(db, user, project_id)
+    listed = _active_findings(db, user, project_id, ATTACK_PATH_FINDINGS)
+    items = []
+    for f in listed:
+        item = _brief(f, technical=True)
+        vector = f.cvss_vector
+        item.update({
+            "asset": clean(f.asset.name, 200) if f.asset is not None else None,
+            "asset_exposure": f.asset.exposure if f.asset is not None else None,
+            "asset_criticality": f.asset.criticality if f.asset is not None else None,
+            "cvss_vector": clean(vector, 200),
+            "attack_vector": _vector_part(vector, "AV"),
+            "privileges_required": _vector_part(vector, "PR", "Au"),
+            "user_interaction": _vector_part(vector, "UI"),
+            "impact_confidentiality": _vector_part(vector, "C", "VC"),
+            "impact_integrity": _vector_part(vector, "I", "VI"),
+            "impact_availability": _vector_part(vector, "A", "VA"),
+        })
+        items.append(item)
+    data = {
+        "scope": "one project" if project_id else "all projects visible to the requesting user",
+        "counts": counts,
+        "active_findings_listed": items,
+        "listing_note": f"{len(listed)} of {counts['active_findings_total']} active findings are listed (most severe "
+                        "first). status 'confirmed' means an analyst confirmed the finding; 'open' and 'in_progress' "
+                        "are scanner detections that are not confirmed.",
+        "not_included": "The platform records no relationship between findings and no network reachability between "
+                        "assets. Exploit availability, EPSS and CISA KEV data are not included. CVSS metric values are "
+                        "the single-letter codes of the recorded vector; null means not recorded.",
+    }
+    return data, counts["findings_total"], len(listed)
+
+
 def nothing_recorded_text(feature: str, scans: dict[str, Any] | None = None) -> str:
     base = ("No findings are recorded for this scope, so there is nothing for the AI assistant to summarise. "
             "This is not evidence that the systems are secure: it only means no assessment in this scope has "

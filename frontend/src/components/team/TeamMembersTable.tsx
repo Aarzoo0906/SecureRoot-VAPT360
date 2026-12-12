@@ -61,7 +61,7 @@ export function TeamMembersTable({ rows, currentRole, busy, devLinks, onAccountA
       return (
         <span className="block">
           <TeamStatusPill status={r.status} />
-          {expiry && <span className={`mt-0.5 block text-[11px] ${r.status === "expired" ? "text-amber-300" : "text-text-dim"}`}>{expiry}</span>}
+          {expiry && <span className={`mt-0.5 block text-[11px] ${r.status === "expired" ? "text-warning-fg" : "text-text-dim"}`}>{expiry}</span>}
         </span>
       );
     } },

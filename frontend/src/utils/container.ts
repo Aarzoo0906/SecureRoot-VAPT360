@@ -127,7 +127,7 @@ export const driftNote = (result: ImageScanResult): string | null =>
 
 /** File name for a downloaded export when the server's Content-Disposition is not readable. */
 export const exportFileName = (digest: string | null, format: "csv" | "json" | "pdf"): string =>
-  format === "pdf" ? `VAPT360-Image-Report-${digest ? digest.slice(7, 19) : "unscanned"}.pdf`
+  format === "pdf" ? `AutoInspect-Image-Report-${digest ? digest.slice(7, 19) : "unscanned"}.pdf`
                    : `image-vulnerabilities-${digest ? digest.slice(7, 19) : "unknown"}.${format}`;
 
 /** Client-side checks of the registry form (the backend re-validates). */

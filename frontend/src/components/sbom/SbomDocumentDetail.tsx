@@ -99,7 +99,7 @@ export function SbomDocumentDetail({ documentId, tab, projectName, projectId, on
                   className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === t ? "border-primary text-text-main" : "border-transparent text-text-muted hover:text-text-main"}`}>
             {TAB_LABELS[t]}
             {t === "validation" && d.validation_warnings.length + d.validation_errors.length > 0 && (
-              <span className="ml-1.5 rounded-full bg-warning/20 px-1.5 text-[11px] text-amber-300">{d.validation_warnings.length + d.validation_errors.length}</span>
+              <span className="ml-1.5 rounded-full bg-warning/20 px-1.5 text-[11px] text-warning-fg">{d.validation_warnings.length + d.validation_errors.length}</span>
             )}
           </button>
         ))}

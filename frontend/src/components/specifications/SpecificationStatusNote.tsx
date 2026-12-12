@@ -29,7 +29,7 @@ export function SpecificationStatusNote({ asset, scannerKey, onOpenAsset }: Prop
           : "No specification imported for this asset."}
       </p>
       {scannerKey === "openapi" && !current && specs.state.kind === "ready" && (
-        <p role="alert" className="mt-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-amber-200">The offline checks need an imported specification; a job queued now will fail at the worker with "adapter unavailable". Import one on the Assets page first.</p>
+        <p role="alert" className="mt-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-warning-fg">The offline checks need an imported specification; a job queued now will fail at the worker with "adapter unavailable". Import one on the Assets page first.</p>
       )}
       <ul className="mt-2 space-y-0.5 text-[11px] text-text-dim">
         {NUCLEI_SPEC_NOTE.map((line) => <li key={line} className="flex items-start gap-1.5"><Info className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />{line}</li>)}

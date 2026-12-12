@@ -74,12 +74,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 const toneClass: Record<ToastTone, string> = {
-  success: "border-success/40 text-emerald-200",
-  error: "border-critical/40 text-red-200",
-  info: "border-primary/40 text-sky-200",
+  success: "border-success/40 text-success-fg",
+  error: "border-critical/40 text-critical-fg",
+  info: "border-primary/40 text-primary-fg",
 };
 const toneIcon: Record<ToastTone, ReactNode> = {
-  success: <CheckCircle2 className="h-4 w-4 text-success" aria-hidden="true" />,
+  success: <CheckCircle2 className="h-4 w-4 text-success-fg" aria-hidden="true" />,
   error: <AlertTriangle className="h-4 w-4 text-critical" aria-hidden="true" />,
   info: <Info className="h-4 w-4 text-primary" aria-hidden="true" />,
 };

@@ -59,5 +59,5 @@ export function writeLastRead(storage: Pick<Storage, "setItem"> | null, when: st
 }
 
 export const notificationTone: Record<AppNotification["severity"], string> = {
-  info: "text-sky-300", success: "text-emerald-300", warning: "text-amber-200", critical: "text-red-300",
+  info: "text-primary-fg", success: "text-success-fg", warning: "text-warning-fg", critical: "text-critical-fg",
 };

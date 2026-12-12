@@ -11,9 +11,9 @@ interface ButtonProps extends ComponentPropsWithRef<"button"> {
 
 const variantClasses: Record<Variant, string> = {
   primary:
-    "bg-primary text-white hover:bg-primary-strong border border-transparent",
+    "bg-primary text-white hover:bg-primary-strong border border-transparent shadow-[0_1px_2px_rgb(3_10_53/0.18)]",
   secondary:
-    "bg-surface-raised text-text-main border border-border-strong hover:border-primary/60 hover:text-white",
+    "bg-surface-card text-text-main border border-border-strong hover:border-primary/60 hover:bg-primary/5 hover:text-primary-strong",
   ghost: "bg-transparent text-text-muted border border-transparent hover:bg-surface-raised hover:text-text-main",
 };
 

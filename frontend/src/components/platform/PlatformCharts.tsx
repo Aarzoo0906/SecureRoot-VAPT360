@@ -8,18 +8,18 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAx
 import { usePrefersReducedMotion } from "../../hooks/useMotion";
 import type { ActivityPoint, UsersPoint } from "../../utils/platformOverview";
 
-const AXIS = { stroke: "#8a99b0", fontSize: 11, tickLine: false, axisLine: false } as const;
-const GRID = "#1e293b";
+const AXIS = { stroke: "#5a6480", fontSize: 11, tickLine: false, axisLine: false } as const;
+const GRID = "#dfe5f1";
 const tooltipStyle = {
-  contentStyle: { background: "#16233b", border: "1px solid #273449", borderRadius: 8, fontSize: 12, color: "#f8fafc" },
-  labelStyle: { color: "#f8fafc", fontWeight: 600 },
-  itemStyle: { color: "#cbd5e1" },
-  cursor: { fill: "rgba(148, 163, 184, 0.08)" },
+  contentStyle: { background: "#ffffff", border: "1px solid #c5cfe3", borderRadius: 6, fontSize: 12, color: "#030a35", boxShadow: "0 2px 6px rgb(11 37 69 / 0.08)" },
+  labelStyle: { color: "#030a35", fontWeight: 600 },
+  itemStyle: { color: "#465068" },
+  cursor: { fill: "rgba(11, 37, 69, 0.05)" },
 };
-const legendStyle = { fontSize: 11, color: "#94a3b8", paddingTop: 8 };
+const legendStyle = { fontSize: 11, color: "#465068", paddingTop: 8 };
 
-const ACTIVITY_COLORS = { events: "#60a5fa", organizations: "#10b981" } as const;
-const USER_COLORS = { users: "#60a5fa", active: "#10b981" } as const;
+const ACTIVITY_COLORS = { events: "#125bfe", organizations: "#1b7f5a" } as const;
+const USER_COLORS = { users: "#125bfe", active: "#1b7f5a" } as const;
 
 export function PlatformActivityChart({ data }: { data: ActivityPoint[] }) {
   const reduced = usePrefersReducedMotion();

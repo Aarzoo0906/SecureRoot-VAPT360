@@ -1,5 +1,5 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
-import { ChevronDown, ChevronsLeft, ChevronsRight, ShieldCheck, X, type LucideIcon } from "lucide-react";
+import { ChevronDown, ChevronsLeft, ChevronsRight, X, type LucideIcon } from "lucide-react";
 import type { PageKey } from "../../types";
 import { useAuth } from "../../hooks/useAuth";
 import { useModules } from "../../hooks/useModules";
@@ -15,6 +15,7 @@ import {
   SIDEBAR_GROUPS_STORAGE_KEY,
   toggleGroup,
 } from "../../utils/sidebarState";
+import { BrandIcon, BrandLogo } from "../ui/BrandLogo";
 
 interface SidebarProps {
   currentPage: PageKey;
@@ -96,19 +97,14 @@ export function Sidebar({
       <aside
         aria-label="Primary navigation"
         onKeyDown={onKeyDown}
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-border bg-surface-sidebar transition-[transform,width] duration-200 motion-reduce:transition-none lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${width} ${
+        className={`on-navy fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-border bg-surface-sidebar transition-[transform,width] duration-200 motion-reduce:transition-none lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${width} ${
           mobileOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
         {/* Branding */}
         <div className="flex h-16 shrink-0 items-center gap-3 border-b border-border px-4">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary ring-1 ring-inset ring-primary/40">
-            <ShieldCheck className="h-5 w-5" aria-hidden="true" />
-          </div>
-          <div className={`min-w-0 ${collapsed ? "lg:hidden" : ""}`}>
-            <p className="truncate text-sm font-semibold leading-tight text-text-main">SecureRoot VAPT360</p>
-            <p className="truncate text-[11px] leading-tight text-text-muted">Vulnerability Management Platform</p>
-          </div>
+          <BrandIcon className={`h-9 w-9 ${collapsed ? "hidden lg:block" : "hidden"}`} />
+          <BrandLogo tone="navy" className={`h-9 ${collapsed ? "lg:hidden" : ""}`} />
           <button
             type="button"
             onClick={onCloseMobile}
@@ -268,13 +264,13 @@ function ItemButton({ item, active, onSelect, nested = false, iconOnly = false }
         iconOnly ? "justify-center px-2 py-2" : nested ? "gap-2.5 px-2.5 py-1.5" : "gap-3 px-2.5 py-1.5 font-medium"
       } ${
         active
-          ? "bg-primary/15 text-white ring-1 ring-inset ring-primary/40"
+          ? "bg-surface-raised text-white before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-secondary"
           : "text-text-muted hover:bg-surface-raised hover:text-text-main"
       }`}
     >
       <Icon
         className={`${nested ? "h-4 w-4" : "h-[18px] w-[18px]"} shrink-0 ${
-          active ? "text-primary" : "text-text-dim group-hover:text-text-muted"
+          active ? "text-secondary" : "text-text-dim group-hover:text-text-muted"
         }`}
         aria-hidden="true"
       />

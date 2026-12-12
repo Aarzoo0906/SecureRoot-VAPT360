@@ -2,8 +2,10 @@
 export const LANDING_SECTIONS = [
   { id: "home", label: "Home" },
   { id: "platform", label: "Platform" },
-  { id: "capabilities", label: "Capabilities" },
-  { id: "modules", label: "Security Modules" },
+  { id: "features", label: "Capabilities" },
+  { id: "top-vulnerabilities", label: "Top Vulnerabilities" },
+  { id: "modules", label: "Modules" },
+  { id: "frameworks", label: "Frameworks" },
   { id: "workflow", label: "Workflow" },
   { id: "about", label: "About" },
 ] as const;

@@ -43,7 +43,7 @@ import {
 import { mergeInvitation } from "../utils/invitations";
 import { ROLE_LABELS, roleLabel, TENANT_ROLES } from "../utils/roles";
 import {
-  buildTeamRows, combineStates, DEFAULT_TEAM_FILTERS, emptyMessage, filtersActive, filterTeamRows, invitationsFor, NO_EMPLOYEES,
+  buildTeamRows, combineStates, DEFAULT_TEAM_FILTERS, emptyMessage, filtersActive, filterTeamRows, invitationsFor, NO_EMPLOYEES, ONLY_YOU,
   onlySelf, PROJECT_FILTER_OPTIONS, sortTeamRows, STATUS_FILTER_OPTIONS, teamErrorMessage,
   type ProjectFilter, type RoleFilter, type StatusFilter, type TeamFilters, type TeamRow,
 } from "../utils/teamMembers";
@@ -178,7 +178,7 @@ export function OrganizationUsersPage() {
               <TeamMembersTable rows={visible} currentRole={me?.role} busy={busy || inviteActions.busy} devLinks={devLinks}
                                 onAccountAction={onAccountAction} onInvitationAction={onInvitationAction} />
               {!others && !filtersActive(filters) && (
-                <EmptyState compact title={NO_EMPLOYEES} action={<InviteButton onClick={() => setInviteOpen(true)} />} />
+                <EmptyState compact title={ONLY_YOU} action={<InviteButton onClick={() => setInviteOpen(true)} />} />
               )}
             </>
           );

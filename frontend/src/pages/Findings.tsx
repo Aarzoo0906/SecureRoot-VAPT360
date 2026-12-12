@@ -9,6 +9,8 @@ import { EmptyState, ErrorState, LoadingState } from "../components/ui/States";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { Table, type Column } from "../components/ui/Table";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
+import { AttackPathChart } from "../components/findings/AttackPathChart";
+import { ProjectAttackMap } from "../components/findings/ProjectAttackMap";
 import { EvidencePanel } from "../components/findings/EvidencePanel";
 import { FindingComments } from "../components/findings/FindingComments";
 import { SbomFindingEvidence } from "../components/findings/SbomFindingEvidence";
@@ -241,7 +243,7 @@ export function FindingsPage({ initialFindingId = null, onSelect, query, onQuery
     <div className="space-y-4">
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight text-text-main">Vulnerabilities</h2>
+          <h2 className="page-title">Vulnerabilities</h2>
           <p className="mt-1 text-sm text-text-muted">
             Findings ingested from completed scans. One row per unique issue on an asset; repeat
             detections update the same row.
@@ -261,10 +263,14 @@ export function FindingsPage({ initialFindingId = null, onSelect, query, onQuery
 
       <AiSummaryPanel key={projectId ?? "all"} feature="finding_summary" projectId={projectId} projectName={project?.name ?? null} />
 
+      {projectId
+        ? <ProjectAttackMap key={`map:${projectId}`} projectId={projectId} projectName={project?.name ?? null} />
+        : <p className="rounded-card border border-dashed border-border-strong px-5 py-3 text-xs text-text-muted">Select a project to draw its attack path map.</p>}
+
       <Card>
         <div className="flex flex-wrap items-end gap-3 px-5 py-3">
           <form onSubmit={submitSearch} className="flex items-center gap-2">
-            <label className="flex items-center gap-2 rounded-lg border border-border bg-surface-base px-2.5 py-1.5 text-xs">
+            <label className="flex items-center gap-2 rounded-lg border border-border-strong bg-surface-card px-2.5 py-1.5 text-xs">
               <Search className="h-3.5 w-3.5 text-text-dim" aria-hidden="true" />
               <input
                 type="search"
@@ -524,13 +530,13 @@ function BulkActionBar({ selectedIds, visibleRows, capNotice, onClear, onDone }:
         </div>
       </div>
       {blocked > 0 && (
-        <p className="mt-2 text-[11px] text-amber-300">
+        <p className="mt-2 text-[11px] text-warning-fg">
           Note: {blocked} selected finding{blocked === 1 ? "" : "s"} on this page cannot move to {status ? statusLabel[status] : ""} from
           {blocked === 1 ? " its" : " their"} current status and will be reported as failed.
         </p>
       )}
-      {capNotice && <p role="status" className="mt-2 text-[11px] text-amber-300">Limit reached: {SELECTION_CAP_MESSAGE}</p>}
-      {message && <p role="alert" className="mt-2 text-[11px] text-red-300">Error: {message}</p>}
+      {capNotice && <p role="status" className="mt-2 text-[11px] text-warning-fg">Limit reached: {SELECTION_CAP_MESSAGE}</p>}
+      {message && <p role="alert" className="mt-2 text-[11px] text-critical-fg">Error: {message}</p>}
       <ConfirmDialog
         open={confirming}
         title={`Change ${selectedIds.length} finding${selectedIds.length === 1 ? "" : "s"} to ${status ? statusLabel[status] : ""}?`}
@@ -629,6 +635,7 @@ function DetailBody({ data, canChange, canComment, onUpdated, onStale }: DetailB
           ["Related", f.correlated_count ? `${f.correlated_count} finding(s) from other checks describe the same weakness` : NONE_RECORDED],
           ["Fingerprint", `${f.fingerprint} (v${f.fingerprint_version})`],
         ]} />
+        <AttackPathChart finding={f} />
         <Section title="Description" text={f.description} />
         <Section title="Remediation guidance" text={f.remediation} />
         <div>
@@ -778,14 +785,14 @@ function StatusForm({ finding, onUpdated, onStale }: StatusFormProps) {
           Acceptance expires (optional; until the end of that day, your local time)
           <input type="date" value={until} min={localDateString()} onChange={(e) => setUntil(e.target.value)}
                  aria-invalid={expiry.kind === "error"} className={`${inputClass} mt-1 w-full`} />
-          {expiry.kind === "error" && <span className="mt-1 block text-red-300">{expiry.message}</span>}
+          {expiry.kind === "error" && <span className="mt-1 block text-critical-fg">{expiry.message}</span>}
         </label>
       )}
-      {target && problem && reason.trim() !== "" && <p className="text-[11px] text-amber-300">{problem}</p>}
+      {target && problem && reason.trim() !== "" && <p className="text-[11px] text-warning-fg">{problem}</p>}
       <Button type="submit" size="sm" variant="primary" disabled={busy || !target || Boolean(problem) || expiry.kind === "error"}>
         {busy ? "Saving…" : "Apply"}
       </Button>
-      {message && <p role="alert" className="text-[11px] text-red-300">{message}</p>}
+      {message && <p role="alert" className="text-[11px] text-critical-fg">{message}</p>}
       <ConfirmDialog
         open={confirming}
         title={target === "open" ? "Reopen this finding?" : `Mark as ${target ? statusLabel[target] : ""}?`}

@@ -47,7 +47,7 @@ export function ScanProfilesPage({ selectedId, onSelect, onOpenProjects, onJobQu
     <div className="space-y-4">
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight text-text-main">Scan Center</h2>
+          <h2 className="page-title">Scan Center</h2>
           <p className="mt-1 text-sm text-text-muted">Scan profiles are the approved, bounded ways a tool may be run. They are defined by the platform and cannot be edited here.</p>
         </div>
         <div className="flex gap-2">
@@ -105,7 +105,7 @@ function ProfileDrawer({ profile, onClose, canQueue, onQueue }: { profile: ScanP
       <div className="space-y-4 text-sm">
         <div className="flex flex-wrap gap-2">
           <StatusBadge status={!profile.is_enabled ? "Not configured" : profile.adapter_implemented ? "Integrated" : "Planned"} />
-          {!profile.adapter_implemented && <span className="text-xs text-amber-200">The adapter is registered but refuses to run; jobs queued with it fail at the worker.</span>}
+          {!profile.adapter_implemented && <span className="text-xs text-warning-fg">The adapter is registered but refuses to run; jobs queued with it fail at the worker.</span>}
         </div>
         {profile.description && <p className="text-xs text-text-muted">{profile.description}</p>}
         <dl className="grid grid-cols-1 gap-x-4 gap-y-2 text-xs sm:grid-cols-[10rem_1fr]">

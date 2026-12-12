@@ -2,46 +2,60 @@
 
 /* SecureRoot VAPT360 design tokens (Tailwind v4 theme variables). */
 @theme {
-  --color-surface-base: #0b1120;
-  --color-surface-sidebar: #0f172a;
-  --color-surface-card: #111c30;
-  --color-surface-raised: #16233b;
-  --color-border: #1e293b;
-  --color-border-strong: #273449;
+  /* AutoInspect by SecureRoot palette (2026-12-12), sampled from the logo pack: navy #030A35,
+     signal blue #125BFE, cyan #09F4FE, wordmark ink #071137. Neutrals are blue-tinted greys;
+     state and severity colours are unchanged. Restrained: flat fills, light shadows, no gradients.
+     Navy surfaces (sidebar, footer) re-point these tokens through `.on-navy` below; the logo's
+     bright cyan is used only there, because it is unreadable on white. */
+  --color-surface-base: #f5f7fc;
+  --color-surface-sidebar: #030a35;
+  --color-surface-card: #ffffff;
+  --color-surface-raised: #edf1fa;
+  --color-border: #dfe5f1;
+  --color-border-strong: #c5cfe3;
 
-  --color-primary: #3b82f6;
-  --color-primary-strong: #2563eb;
-  --color-secondary: #06b6d4;
+  --color-navy: #030a35;
+  --color-primary: #125bfe;
+  --color-primary-strong: #0a3bb5;
+  --color-secondary: #0891b2;
+  /* The logo's cyan, for marks drawn with a navy outline (attack-map objectives); never for text on white. */
+  --color-brand-cyan: #09f4fe;
+  /* Readable text variants of the state colours on white and on their own 10-15% tints. */
+  --color-primary-fg: #0f4bd6;
+  --color-secondary-fg: #0b5c73;
+  --color-success-fg: #17694b;
+  --color-warning-fg: #855409;
+  --color-accent-violet-fg: #4f3f8f;
 
-  --color-success: #10b981;
-  --color-warning: #f59e0b;
+  --color-success: #1b7f5a;
+  --color-warning: #b9770e;
   /* Severity fills (bars, dots, chart series). Kept distinct from UI states:
-     low is sky (not primary blue), medium is yellow (not warning amber).
+     low is a lighter blue (not the accent), medium is gold (not warning amber).
      Mirrored in utils/severity.ts `severityHex` (tested). */
-  --color-critical: #ef4444;
-  --color-high: #f97316;
-  --color-medium: #eab308;
-  --color-low: #38bdf8;
-  --color-info: #64748b;
-  /* Severity text on dark surfaces (all >= 7:1 on surface-card). */
-  --color-critical-fg: #fca5a5;
-  --color-high-fg: #fdba74;
-  --color-medium-fg: #fde047;
-  --color-low-fg: #7dd3fc;
-  --color-info-fg: #cbd5e1;
+  --color-critical: #b3261e;
+  --color-high: #d9622b;
+  --color-medium: #d4a017;
+  --color-low: #4a9bd4;
+  --color-info: #7c8a99;
+  /* Severity text on light surfaces (all >= 4.5:1 on surface-card; tested). */
+  --color-critical-fg: #9b1c16;
+  --color-high-fg: #9a4a0c;
+  --color-medium-fg: #7a5c00;
+  --color-low-fg: #1a5c96;
+  --color-info-fg: #44525f;
 
-  --color-text-main: #f8fafc;
-  --color-text-muted: #94a3b8;
-  /* >= 4.5:1 on surface-card #111c30 (tested in utils/contrast.test.ts). */
-  --color-text-dim: #8a99b0;
+  --color-text-main: #071137;
+  --color-text-muted: #465068;
+  /* >= 4.5:1 on card, base and raised surfaces (tested in utils/severity.test.ts). */
+  --color-text-dim: #5a6480;
 
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: Calibri, Carlito, "Segoe UI", ui-sans-serif, system-ui, -apple-system, Roboto, sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", Menlo, monospace;
 
   --radius-card: 0.75rem;
-  --shadow-card: 0 1px 2px 0 rgb(0 0 0 / 0.4), 0 0 0 1px rgb(30 41 59 / 0.6);
+  --shadow-card: 0 1px 2px 0 rgb(3 10 53 / 0.05), 0 4px 12px -6px rgb(3 10 53 / 0.10);
 
-  --color-accent-violet: #8b5cf6;
+  --color-accent-violet: #6b4fa0;
 
   /* Landing-page motion (all guarded by prefers-reduced-motion below) */
   --animate-marquee: marquee 40s linear infinite;
@@ -65,6 +79,25 @@
 }
 
 /* Landing page utilities */
+/* Page heading used by every post-login page (2026-12-12): the title with a short signal-blue rule under it,
+   so pages read as one product whichever header component they use. */
+@utility page-title {
+  font-size: 1.5rem;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--color-text-main);
+  &::after {
+    content: "";
+    display: block;
+    width: 2rem;
+    height: 3px;
+    margin-top: 0.5rem;
+    border-radius: 9999px;
+    background: var(--color-primary);
+  }
+}
+
 @utility bg-grid {
   background-image:
     linear-gradient(to right, rgb(148 163 184 / 0.07) 1px, transparent 1px),
@@ -83,7 +116,12 @@
 /* Scroll reveal: elements start hidden and animate in when observed */
 .reveal { opacity: 0; transform: translateY(20px); transition: opacity 0.7s ease, transform 0.7s cubic-bezier(0.22, 1, 0.36, 1); }
 .reveal.is-visible { opacity: 1; transform: none; }
-.reveal-stagger > * { transition-delay: calc(var(--i, 0) * 80ms); }
+/* Children of a revealed group rise in one after another. An animation, not a transition-delay: a delay
+   on the children also delayed their hover transitions (up to about a second on the last card). */
+.is-visible.reveal-stagger > *, .is-visible .reveal-stagger > * {
+  animation: fade-up 0.5s ease backwards;
+  animation-delay: calc(var(--i, 0) * 80ms);
+}
 
 /* Tilt cards read --tx/--ty set by the pointer */
 .tilt { transform: perspective(900px) rotateX(var(--ty, 0deg)) rotateY(var(--tx, 0deg)); transition: transform 0.25s ease; will-change: transform; }
@@ -104,6 +142,7 @@
   .heat-cell, .kpi-card { transition: none; }
   .heat-cell:hover, .heat-cell:focus-visible, .kpi-card:hover { transform: none; }
   .reveal { opacity: 1; transform: none; transition: none; }
+  .reveal-stagger > * { animation: none !important; }
   .tilt { transform: none !important; }
   .animate-marquee, .animate-float, .animate-float-slow, .animate-spin-slow, .animate-spin-slower,
   .animate-ring, .animate-dash, .animate-pulse-soft, .animate-rise, .animate-scan { animation: none !important; }
@@ -115,11 +154,13 @@
 
 @layer base {
   html {
-    color-scheme: dark;
+    color-scheme: light;
   }
   body {
     margin: 0;
     font-family: var(--font-sans);
+    /* Calibri/Carlito have a low x-height; this renders them at Inter-like size without changing any rem-based spacing. */
+    font-size-adjust: 0.52;
     background: var(--color-surface-base);
     color: var(--color-text-main);
     -webkit-font-smoothing: antialiased;
@@ -155,4 +196,25 @@
   .scrollbar-subtle::-webkit-scrollbar-track {
     background: transparent;
   }
+}
+
+/* Navy surface scope (sidebar): the same token names resolve to light-on-navy values, so
+   components inside need no second set of classes. */
+.on-navy {
+  --color-text-main: #ffffff;
+  --color-text-muted: #c2cbe6;
+  --color-text-dim: #9aa6cc;
+  --color-border: #162157;
+  --color-border-strong: #26347a;
+  --color-surface-base: #030a35;
+  --color-surface-card: #0a1447;
+  --color-surface-raised: #111d5c;
+  --color-primary: #5b8cff;
+  --color-primary-fg: #a9c4ff;
+  --color-secondary: #09f4fe;
+  --color-secondary-fg: #7df8ff;
+  --color-success-fg: #7fd1b0;
+  --color-warning-fg: #f0c378;
+  --color-critical-fg: #f3a7a2;
+  color: var(--color-text-main);
 }

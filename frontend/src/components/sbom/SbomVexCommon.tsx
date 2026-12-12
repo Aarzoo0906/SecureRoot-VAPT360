@@ -13,9 +13,9 @@ import {
 const BASE = "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset";
 const TONES: Record<VexTone, string> = {
   danger: "bg-critical/15 text-critical-fg ring-critical/40",
-  success: "bg-success/15 text-emerald-300 ring-success/40",
-  warning: "bg-warning/15 text-amber-300 ring-warning/40",
-  neutral: "bg-info/15 text-slate-300 ring-info/40",
+  success: "bg-success/15 text-success-fg ring-success/40",
+  warning: "bg-warning/15 text-warning-fg ring-warning/40",
+  neutral: "bg-info/15 text-text-muted ring-info/40",
 };
 
 export function VexStatusBadge({ status }: { status: string | null | undefined }) {
@@ -67,7 +67,7 @@ export function ReviewReasons({ reasons }: { reasons: readonly string[] }) {
   return (
     <ul className="space-y-1" aria-label="Why review is required">
       {reasons.map((r) => (
-        <li key={r} className="flex items-start gap-1.5 text-xs text-amber-200">
+        <li key={r} className="flex items-start gap-1.5 text-xs text-warning-fg">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />{reasonText(r)}
         </li>
       ))}
@@ -83,7 +83,7 @@ export function PairExplanation({ pair }: { pair: Pick<VexPair, "explanation"> }
 export function StaleCorrelationNotice({ stale }: { stale: boolean }) {
   if (!stale) return null;
   return (
-    <div role="status" className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-4 py-2 text-xs text-amber-200">
+    <div role="status" className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-4 py-2 text-xs text-warning-fg">
       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       SBOM documents were imported after some VEX documents were correlated. Open those documents and choose Re-correlate to apply
       their statements to the current inventory.

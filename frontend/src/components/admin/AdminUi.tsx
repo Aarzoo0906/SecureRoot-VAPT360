@@ -11,11 +11,11 @@ import { EmptyState } from "../ui/States";
 export type PillTone = "success" | "warning" | "danger" | "info" | "primary";
 
 const toneClass: Record<PillTone, string> = {
-  success: "bg-success/15 text-emerald-300 ring-success/40",
-  warning: "bg-warning/15 text-amber-300 ring-warning/40",
-  danger: "bg-critical/15 text-red-300 ring-critical/40",
-  info: "bg-info/15 text-slate-300 ring-info/40",
-  primary: "bg-primary/15 text-blue-300 ring-primary/40",
+  success: "bg-success/15 text-success-fg ring-success/40",
+  warning: "bg-warning/15 text-warning-fg ring-warning/40",
+  danger: "bg-critical/15 text-critical-fg ring-critical/40",
+  info: "bg-info/15 text-text-muted ring-info/40",
+  primary: "bg-primary/15 text-primary-fg ring-primary/40",
 };
 
 /** Text status pill (the text carries the meaning, colour only supports it). */
@@ -31,7 +31,7 @@ export function PageHeader({ title, description, action }: { title: string; desc
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div>
-        <h2 className="text-2xl font-semibold tracking-tight text-text-main">{title}</h2>
+        <h2 className="page-title">{title}</h2>
         {description && <p className="mt-1 text-sm text-text-muted">{description}</p>}
       </div>
       {action}
@@ -68,10 +68,10 @@ export function DevLinkBox({ title, url, note }: { title: string; url: string; n
   };
   return (
     <div role="note" className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs">
-      <p className="font-semibold uppercase tracking-wide text-amber-200">{title}</p>
-      <p className="mt-1 text-amber-100/90">{note}</p>
+      <p className="font-semibold uppercase tracking-wide text-warning-fg">{title}</p>
+      <p className="mt-1 text-warning-fg/90">{note}</p>
       <div className="mt-2 flex items-start gap-2">
-        <code className="min-w-0 flex-1 break-all rounded border border-border bg-surface-base px-2 py-1 font-mono text-[11px] text-text-main">{url}</code>
+        <code className="min-w-0 flex-1 break-all rounded border border-border-strong bg-surface-card px-2 py-1 font-mono text-[11px] text-text-main">{url}</code>
         <Button size="sm" variant="secondary" onClick={copy} aria-label="Copy link"
                 icon={copied ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}>
           {copied ? "Copied" : "Copy"}

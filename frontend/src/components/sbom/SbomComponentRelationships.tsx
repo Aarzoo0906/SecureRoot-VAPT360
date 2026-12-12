@@ -120,8 +120,8 @@ function columns(onOpenComponent: (identityKey: string) => void): Column<SbomInv
     { key: "relationship", header: "Relationship", render: (r) => <span className="text-text-main">{relationshipLabel(r.relationship_type)}</span> },
     { key: "resolution", header: "Resolution", render: (r) => (
       <span className="inline-flex items-center gap-1 text-xs">
-        {!isResolvedRelationship(r) && <AlertTriangle className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />}
-        <span className={isResolvedRelationship(r) ? "text-text-main" : "text-amber-200"}>{relationshipResolutionLabel(r.resolution)}</span>
+        {!isResolvedRelationship(r) && <AlertTriangle className="h-3.5 w-3.5 text-warning-fg" aria-hidden="true" />}
+        <span className={isResolvedRelationship(r) ? "text-text-main" : "text-warning-fg"}>{relationshipResolutionLabel(r.resolution)}</span>
       </span>
     ) },
     { key: "documents", header: "Documents", align: "right", hideBelow: "sm", render: (r) => r.document_count },

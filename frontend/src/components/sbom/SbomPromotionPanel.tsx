@@ -65,7 +65,7 @@ function Body({ vulnId, identityKey, projectId, onOpenFinding }: Omit<Props, "la
                          onChanged={eligibility.reload} onOpenFinding={onOpenFinding} onMessage={setMessage} />}
       </ResourceState>
       {message && (
-        <p role={message.tone === "error" ? "alert" : "status"} className={message.tone === "error" ? "text-critical-fg" : "text-emerald-300"}>
+        <p role={message.tone === "error" ? "alert" : "status"} className={message.tone === "error" ? "text-critical-fg" : "text-success-fg"}>
           {message.text}
         </p>
       )}
@@ -123,7 +123,7 @@ function Content({ e, canAct, projectId, vulnId, identityKey, onChanged, onOpenF
           <ul className="mt-1 space-y-1">
             {e.links.map((l) => (
               <li key={l.id} className="flex flex-wrap items-center gap-2">
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                <CheckCircle2 className="h-3.5 w-3.5 text-success-fg" aria-hidden="true" />
                 <span className="text-text-main break-words">{l.finding?.title ?? l.finding_id}</span>
                 <span className="text-text-dim">{l.link_kind === "promoted" ? "promoted" : "linked"} · {l.finding?.status ?? ""}</span>
                 <Button size="sm" variant="ghost" onClick={() => onOpenFinding(l.finding_id)} aria-label="Open finding"
@@ -159,7 +159,7 @@ function Content({ e, canAct, projectId, vulnId, identityKey, onChanged, onOpenF
         </div>
       )}
       {e.blocked_by_vex && (
-        <p role="status" className="text-amber-300">
+        <p role="status" className="text-warning-fg">
           An analyst decided this component is {e.vex?.effective_status?.replace(/_/g, " ")}; it is not promoted. Reopen the VEX decision to reassess.
         </p>
       )}

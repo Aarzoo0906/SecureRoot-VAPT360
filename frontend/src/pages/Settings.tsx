@@ -17,7 +17,7 @@ import { roleLabel, type AccountRole } from "../utils/roles";
 import { passwordRuleError } from "../utils/registration";
 import { WORKER_MESSAGES } from "../utils/workerStatus";
 
-const inputClass = "mt-1 w-full rounded-lg border border-border bg-surface-base px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none";
+const inputClass = "mt-1 w-full rounded-lg border border-border-strong bg-surface-card px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none";
 const roleText: Record<AccountRole, string> = {
   super_admin: "Super Admin: operates the platform (organisations, system health); has no access to organisation data.",
   admin: "Organisation Admin: manages your organisation's users, invitations, clients, projects, assets and authorizations; reaches every project.",
@@ -84,7 +84,7 @@ function PasswordForm() {
       <label className="block text-xs font-medium text-text-muted">Confirm new password
         <input type="password" name="confirm_password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputClass} />
       </label>
-      {error && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-red-300">{error}</p>}
+      {error && <p role="alert" className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-xs text-critical-fg">{error}</p>}
       <p className="text-[11px] text-text-dim">At least 12 characters; not only lower-case letters; no leading or trailing spaces.</p>
       <Button type="submit" variant="primary" size="sm" disabled={busy} icon={<KeyRound className="h-3.5 w-3.5" aria-hidden="true" />}>
         {busy ? "Changing…" : "Change password"}
@@ -100,12 +100,12 @@ export function SettingsPage() {
   const registration = useResource("registration-status", (signal) => getRegistrationStatus(signal));
 
   const status = (state: { kind: string; message?: string }, ok: React.ReactNode) =>
-    state.kind === "ready" ? ok : state.kind === "error" ? <span className="text-red-300">unavailable</span> : <span className="text-text-dim">checking…</span>;
+    state.kind === "ready" ? ok : state.kind === "error" ? <span className="text-critical-fg">unavailable</span> : <span className="text-text-dim">checking…</span>;
 
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-2xl font-semibold tracking-tight text-text-main">Settings</h2>
+        <h2 className="page-title">Settings</h2>
         <p className="mt-1 text-sm text-text-muted">Your account, password, session and the platform's live status.</p>
       </div>
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">

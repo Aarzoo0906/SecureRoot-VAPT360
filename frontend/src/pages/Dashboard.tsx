@@ -4,6 +4,8 @@
  * the selected project (top-bar selector; none = all projects), a date
  * range, an assessment category and a severity. Each widget loads, fails
  * and retries on its own; nothing is invented when data is missing.
+ * Two views (2026-12-12): "Simplified" (default: headline figures, vulnerability and closure trends, severity,
+ * workstream, oldest open findings) and "Detailed" (every widget). The choice is remembered in this browser.
  */
 import { useMemo, useState } from "react";
 import { AssetHeatmap } from "../components/dashboard/AssetHeatmap";
@@ -12,6 +14,7 @@ import { KpiCards, KpiSkeleton } from "../components/dashboard/KpiCards";
 import { ProjectOverview } from "../components/dashboard/ProjectOverview";
 import { RecentActivity } from "../components/dashboard/RecentActivity";
 import { RiskDistribution } from "../components/dashboard/RiskDistribution";
+import { SimpleDashboard } from "../components/dashboard/SimpleDashboard";
 import { ScanActivityWidget } from "../components/dashboard/ScanActivityWidget";
 import { ScannerHealthList } from "../components/dashboard/ScannerHealthList";
 import { TopVulnerabilities } from "../components/dashboard/TopVulnerabilities";
@@ -39,11 +42,22 @@ interface DashboardProps {
 const fmtDay = (iso: string) =>
   new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
 
+type DashboardView = "simple" | "detailed";
+const VIEW_KEY = "autoinspect.dashboard.view";
+function readView(): DashboardView {
+  try { return window.localStorage.getItem(VIEW_KEY) === "detailed" ? "detailed" : "simple"; } catch { return "simple"; }
+}
+
 export function Dashboard({ onNavigate }: DashboardProps) {
   const { navigateTo } = useNavigation();
   const { projectId, project, state: projectState, select, canBrowse } = useProject();
   const [today] = useState(() => new Date());
   const [filters, setFilters] = useState<DashboardFilterState>(DEFAULT_FILTERS);
+  const [view, setView] = useState<DashboardView>(readView);
+  const chooseView = (next: DashboardView) => {
+    setView(next);
+    try { window.localStorage.setItem(VIEW_KEY, next); } catch { /* storage unavailable: the choice lasts for this visit */ }
+  };
 
   const range = useMemo(() => resolveRange(filters, today), [filters, today]);
   const query = useMemo(() => buildDashboardQuery(filters, projectId, today), [filters, projectId, today]);
@@ -66,21 +80,37 @@ export function Dashboard({ onNavigate }: DashboardProps) {
     <div className="mx-auto w-full max-w-[1600px] space-y-5">
       <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
         <div className="min-w-0">
-          <h2 className="text-2xl font-semibold tracking-tight text-text-main">Security Overview</h2>
+          <h2 className="page-title">Security Overview</h2>
           <p className="mt-1 max-w-2xl text-sm text-text-muted">
             Risk, findings and assessment activity across {project ? <span className="text-text-main">{project.name}</span> : "your projects"}.
           </p>
         </div>
-        <p className="text-xs text-text-dim" aria-live="polite">
-          {fmtDay(range.date_from)} – {fmtDay(range.date_to)}
-          {data && <> · updated {formatDateTime(data.generated_at)}</>}
-        </p>
+        <div className="flex flex-col items-start gap-2 md:items-end">
+          <div role="group" aria-label="Dashboard view" className="inline-flex rounded-lg border border-border bg-surface-card p-0.5 text-xs">
+            {(["simple", "detailed"] as const).map((option) => (
+              <button key={option} type="button" aria-pressed={view === option} onClick={() => chooseView(option)}
+                      className={`rounded-md px-3 py-1 font-medium ${view === option ? "bg-primary text-white" : "text-text-muted hover:text-text-main"}`}>
+                {option === "simple" ? "Simplified" : "Detailed"}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-text-dim" aria-live="polite">
+            {fmtDay(range.date_from)} – {fmtDay(range.date_to)}
+            {data && <> · updated {formatDateTime(data.generated_at)}</>}
+          </p>
+        </div>
       </div>
 
       <DashboardFilterBar value={filters} onChange={setFilters} today={today}
                           projectName={project?.name ?? null} projectLoading={projectState === "loading"}
                           onClearProject={projectId && canBrowse ? () => select(null) : null} />
 
+      {view === "simple" && (
+        <SimpleDashboard {...widget} summary={summary.state} onReloadSummary={summary.reload} projectId={projectId} today={today}
+                         onOpenFindings={() => onNavigate("vulnerabilities")} />
+      )}
+
+      {view === "detailed" && <>
       {/* KPI cards */}
       <section aria-label="Key figures">
         {summary.state.kind === "loading" && <KpiSkeleton />}
@@ -127,6 +157,7 @@ export function Dashboard({ onNavigate }: DashboardProps) {
         <ScannerHealthList {...widget} />
         <RecentActivity {...widget} />
       </div>
+      </>}
     </div>
   );
 }

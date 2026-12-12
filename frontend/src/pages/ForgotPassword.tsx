@@ -60,7 +60,7 @@ export function ForgotPasswordPage({ onBack }: { onBack: () => void }) {
                    aria-invalid={fieldError ? true : undefined} aria-describedby={fieldError ? "forgot-email-error" : undefined}
                    onChange={(e) => { setEmail(e.target.value); setFieldError(null); }} className={publicInputClass} />
           </label>
-          {fieldError && <p id="forgot-email-error" role="alert" className="text-[11px] text-red-300">{fieldError}</p>}
+          {fieldError && <p id="forgot-email-error" role="alert" className="text-[11px] text-critical-fg">{fieldError}</p>}
           {error && <FormAlert>{error}</FormAlert>}
           <Button type="submit" variant="primary" className="w-full justify-center" disabled={busy || !email}
                   icon={<Mail className="h-4 w-4" aria-hidden="true" />}>
