@@ -1,0 +1,107 @@
+# Application proxy for a host where a SHARED reverse proxy already owns ports 80/443 and terminates TLS
+# (deploy/docker-compose.vps.yml). It serves plain HTTP on :8080 to that shared proxy only: the port is never
+# published, and the same routing, body limits and upstream timeouts as infra/proxy/Caddyfile apply.
+#
+# Differences from infra/proxy/Caddyfile:
+#  * upstreams are autoinspect-api / autoinspect-frontend, not api / frontend. This proxy is also on the shared
+#    network, where other products may have containers called `api` or `frontend`; Docker's DNS would then
+#    answer with THEIR address (seen on first deployment: `frontend` resolved to another product).
+#  * no TLS and no HSTS here; the shared proxy does both for the public host name
+#  * trusted_proxies: the shared proxy is on a private Docker network, so its X-Forwarded-* headers are trusted and
+#    {client_ip} is the real client address. That address is passed to the API as the only X-Forwarded-For value,
+#    because uvicorn trusts just this proxy (FORWARDED_ALLOW_IPS) and would otherwise take the shared proxy's
+#    address as the client, giving every user the same rate-limit bucket.
+{
+	admin off
+	http_port 8080
+	auto_https off
+	servers {
+		trusted_proxies static private_ranges
+		timeouts {
+			read_header 15s
+			read_body 10m
+			write 10m
+			idle 2m
+		}
+		protocols h1
+	}
+	log {
+		output stdout
+		format json
+	}
+}
+
+(security_headers) {
+	header {
+		defer
+		?Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+		?X-Content-Type-Options "nosniff"
+		?Referrer-Policy "strict-origin-when-cross-origin"
+		?X-Frame-Options "DENY"
+		?Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+		-Server
+		-X-Powered-By
+	}
+}
+
+(api_upstream) {
+	header_up X-Forwarded-For {client_ip}
+	health_uri /health
+	health_interval 30s
+	health_timeout 5s
+	transport http {
+		dial_timeout 5s
+		response_header_timeout {$VAPT360_PROXY_API_RESPONSE_TIMEOUT:180s}
+		read_timeout 10m
+		write_timeout 10m
+	}
+}
+
+http://:8080 {
+	import security_headers
+	log {
+		output stdout
+		format json
+	}
+
+	@mobile_upload path_regexp mobile ^/api/v1/assets/[^/]+/mobile-artifacts$
+	handle @mobile_upload {
+		request_body {
+			max_size {$VAPT360_PROXY_MAX_MOBILE_BODY:105MB}
+		}
+		reverse_proxy autoinspect-api:8000 {
+			import api_upstream
+		}
+	}
+
+	handle /api/* {
+		request_body {
+			max_size {$VAPT360_PROXY_MAX_API_BODY:52MB}
+		}
+		reverse_proxy autoinspect-api:8000 {
+			import api_upstream
+		}
+	}
+
+	handle {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy autoinspect-frontend:8080 {
+			health_uri /healthz
+			health_interval 30s
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 30s
+			}
+		}
+	}
+}
+
+# Container health check only (never published).
+http://:9180 {
+	bind 127.0.0.1
+	log_skip
+	respond /healthz "ok" 200
+	respond 404
+}

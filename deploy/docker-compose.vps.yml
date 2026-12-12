@@ -1,0 +1,45 @@
+# Override for a host where a SHARED reverse proxy already owns ports 80/443 (first used 2026-12-12 on a VPS that
+# runs several products behind one Caddy on an external Docker network). Use it together with the production file:
+#
+#   cd deploy
+#   docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.vps.yml config
+#   docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.vps.yml up -d
+#
+# What changes, and nothing else:
+#  * `proxy` publishes NO host port. It joins the shared proxy's network under the alias `autoinspect` and serves
+#    plain HTTP on :8080 there (infra/proxy/Caddyfile.vps). TLS, the certificate and HSTS belong to the shared proxy,
+#    whose site entry is `reverse_proxy autoinspect:8080`.
+#  * The shared network's name is VAPT360_SHARED_PROXY_NETWORK (default `web`). It must already exist.
+#
+# Still required in .env.production because the production file demands them, but unused here: VAPT360_HTTP_PORT,
+# VAPT360_HTTPS_PORT, VAPT360_TLS_MODE, and the TLS secret files (empty placeholder files are enough).
+# The ZAP and MobSF key files must NOT be empty even without the scanner profiles: the worker refuses to start on an
+# empty key file. Put a random value in each.
+# VAPT360_PUBLIC_URL must be the https URL users open, without a port, e.g. https://autoinspect.example.com.
+
+services:
+  # Names that cannot collide with another product's containers on the shared network (see Caddyfile.vps).
+  api:
+    networks:
+      web:
+        aliases:
+          - autoinspect-api
+  frontend:
+    networks:
+      web:
+        aliases:
+          - autoinspect-frontend
+
+  proxy:
+    ports: !reset []
+    volumes:
+      - ../infra/proxy/Caddyfile.vps:/etc/caddy/Caddyfile:ro
+    networks:
+      shared_proxy:
+        aliases:
+          - autoinspect
+
+networks:
+  shared_proxy:
+    external: true
+    name: ${VAPT360_SHARED_PROXY_NETWORK:-web}
