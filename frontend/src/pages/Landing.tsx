@@ -10,6 +10,9 @@ import { LandingNav } from "../components/landing/LandingNav";
 import {
   Experience, FinalCta, Governance, Hero, Intelligence, Marquee, Modules, PlatformOverview, Workflow,
 } from "../components/landing/LandingSections";
+import { CapabilitiesSection } from "../components/landing/CapabilitiesSection";
+import { FrameworksSection } from "../components/landing/FrameworksSection";
+import { TopVulnerabilitiesSection } from "../components/landing/TopVulnerabilitiesSection";
 import { useRevealOnScroll } from "../hooks/useScrollEffects";
 
 interface LandingPageProps {
@@ -45,7 +48,10 @@ export function LandingPage({ signedIn, onSignIn, onGetStarted, onEnterApp }: La
         <Marquee />
         <PlatformOverview />
         <Intelligence />
+        <CapabilitiesSection />
+        <TopVulnerabilitiesSection />
         <Modules />
+        <FrameworksSection />
         <Workflow />
         <Governance />
         <Experience onSignIn={primary} signedIn={signedIn} />

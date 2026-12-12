@@ -116,7 +116,12 @@
 /* Scroll reveal: elements start hidden and animate in when observed */
 .reveal { opacity: 0; transform: translateY(20px); transition: opacity 0.7s ease, transform 0.7s cubic-bezier(0.22, 1, 0.36, 1); }
 .reveal.is-visible { opacity: 1; transform: none; }
-.reveal-stagger > * { transition-delay: calc(var(--i, 0) * 80ms); }
+/* Children of a revealed group rise in one after another. An animation, not a transition-delay: a delay
+   on the children also delayed their hover transitions (up to about a second on the last card). */
+.is-visible.reveal-stagger > *, .is-visible .reveal-stagger > * {
+  animation: fade-up 0.5s ease backwards;
+  animation-delay: calc(var(--i, 0) * 80ms);
+}
 
 /* Tilt cards read --tx/--ty set by the pointer */
 .tilt { transform: perspective(900px) rotateX(var(--ty, 0deg)) rotateY(var(--tx, 0deg)); transition: transform 0.25s ease; will-change: transform; }
@@ -137,6 +142,7 @@
   .heat-cell, .kpi-card { transition: none; }
   .heat-cell:hover, .heat-cell:focus-visible, .kpi-card:hover { transform: none; }
   .reveal { opacity: 1; transform: none; transition: none; }
+  .reveal-stagger > * { animation: none !important; }
   .tilt { transform: none !important; }
   .animate-marquee, .animate-float, .animate-float-slow, .animate-spin-slow, .animate-spin-slower,
   .animate-ring, .animate-dash, .animate-pulse-soft, .animate-rise, .animate-scan { animation: none !important; }
