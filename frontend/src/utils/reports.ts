@@ -28,7 +28,18 @@ export interface ReportOptions {
   classification: Classification;
   /** Assessment categories; all four = no restriction. */
   modules: ReportModule[];
+  /** Indicative framework and compliance mapping section. */
+  includeFrameworkMapping: boolean;
+  /** Catalogue keys to show; null = every framework. */
+  frameworks: string[] | null;
 }
+
+export const FRAMEWORK_GROUP_LABELS = {
+  taxonomy: "Security testing categories",
+  methodology: "Testing methodologies",
+  security: "Security control frameworks",
+  compliance: "Compliance frameworks",
+} as const;
 
 export const defaultReportOptions = (): ReportOptions => ({
   severities: [...ALL_SEVERITIES],
@@ -41,9 +52,11 @@ export const defaultReportOptions = (): ReportOptions => ({
   includeStatusHistory: true,
   classification: "Confidential",
   modules: [...ALL_MODULES],
+  includeFrameworkMapping: true,
+  frameworks: null,
 });
 
-export type ReportOptionErrors = Partial<Record<"severities" | "statuses" | "assets" | "dates" | "modules", string>>;
+export type ReportOptionErrors = Partial<Record<"severities" | "statuses" | "assets" | "dates" | "modules" | "frameworks", string>>;
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const isRealDate = (v: string) => ISO_DATE.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`))
@@ -62,6 +75,9 @@ export function validateReportOptions(o: ReportOptions): ReportOptionErrors {
   const modules = o.modules;
   if (modules.length === 0) errors.modules = "Select at least one assessment category.";
   else if (modules.some((m) => !ALL_MODULES.includes(m))) errors.modules = "Unknown assessment category selected.";
+  if (o.includeFrameworkMapping && o.frameworks !== null && o.frameworks.length === 0) {
+    errors.frameworks = "Select at least one framework, or leave the mapping out.";
+  }
   const from = o.detectedFrom.trim();
   const to = o.detectedTo.trim();
   if ((from && !isRealDate(from)) || (to && !isRealDate(to))) errors.dates = "Use valid dates (YYYY-MM-DD).";
@@ -85,6 +101,8 @@ export function buildReportRequest(o: ReportOptions): ReportRequestBody {
   if (o.classification !== "Confidential") body.classification = o.classification;
   const modules = o.modules;
   if (modules.length !== ALL_MODULES.length) body.modules = ALL_MODULES.filter((m) => modules.includes(m));
+  if (!o.includeFrameworkMapping) body.include_framework_mapping = false;
+  else if (o.frameworks !== null) body.frameworks = [...new Set(o.frameworks)];
   return body;
 }
 
@@ -118,6 +136,9 @@ export function describeOptions(o: ReportOptions, assetCount: number): string[] 
     o.modules.length === ALL_MODULES.length
       ? "All assessment categories"
       : `Categories: ${ALL_MODULES.filter((m) => o.modules.includes(m)).map((m) => MODULE_LABELS[m]).join(", ")}`,
+    !o.includeFrameworkMapping ? "Framework and compliance mapping excluded"
+      : o.frameworks === null ? "Framework and compliance mapping: all frameworks (indicative)"
+        : `Framework and compliance mapping: ${o.frameworks.length} selected (indicative)`,
   ];
   return lines;
 }

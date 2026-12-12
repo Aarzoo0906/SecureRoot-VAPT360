@@ -27,8 +27,8 @@ import { ApiError } from "../services/api";
 import { MAX_ASSET_PAGE, listProjectAssets, type Asset } from "../services/assets";
 import { can } from "../utils/permissions";
 import {
-  CLASSIFICATIONS, downloadStoredReport, generateReportPdf, listOrganizationReports, listProjectReports, previewReport,
-  type Classification, type ReportRecord, type ReportScopePreview, type SupplyChainPreview,
+  CLASSIFICATIONS, downloadStoredReport, generateReportPdf, listOrganizationReports, listProjectReports, listReportFrameworks, previewReport,
+  type Classification, type FrameworkCatalogueEntry, type ReportRecord, type ReportScopePreview, type SupplyChainPreview,
 } from "../services/reports";
 import { isOrgAdmin } from "../utils/roles";
 import {
@@ -38,7 +38,7 @@ import {
 import { saveBlob } from "../utils/download";
 import { formatDateTime, severityLabel, statusLabel } from "../utils/findings";
 import {
-  ALL_MODULES, ALL_SEVERITIES, ALL_STATUSES, MODULE_LABELS, buildReportRequest, defaultReportOptions, describeOptions, hasErrors,
+  ALL_MODULES, ALL_SEVERITIES, ALL_STATUSES, FRAMEWORK_GROUP_LABELS, MODULE_LABELS, buildReportRequest, defaultReportOptions, describeOptions, hasErrors,
   safeDownloadName, supplyChainPreviewRows, toggle, validateReportOptions, type ReportOptions,
 } from "../utils/reports";
 
@@ -108,6 +108,7 @@ function Shell({ children }: { children: React.ReactNode }) {
 function ReportBuilder({ projectId, projectName, onGenerated }: { projectId: string; projectName: string; onGenerated: () => void }) {
   const toast = useToast();
   const assets = useResource<Asset[]>(`report-assets:${projectId}`, (signal) => listProjectAssets(projectId, { limit: MAX_ASSET_PAGE }, signal));
+  const frameworks = useResource<FrameworkCatalogueEntry[]>("report-frameworks", (signal) => listReportFrameworks(signal));
   const [options, setOptions] = useState<ReportOptions>(defaultReportOptions);
   const [preview, setPreview] = useState<{ key: string; data: ReportScopePreview } | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -243,6 +244,46 @@ function ReportBuilder({ projectId, projectName, onGenerated }: { projectId: str
                   {label}
                 </label>
               ))}
+            </div>
+          </Group>
+
+          <Group label="Framework and compliance mapping" error={errors.frameworks}
+                 hint="Indicative cross-reference by CWE to published categories and controls. Not an audit opinion or a statement of compliance.">
+            <div className="space-y-2">
+              <label className="flex items-center gap-1.5 text-xs text-text-main">
+                <input type="checkbox" checked={options.includeFrameworkMapping}
+                       onChange={(e) => update({ includeFrameworkMapping: e.target.checked })} />
+                Include the mapping section
+              </label>
+              {options.includeFrameworkMapping && frameworks.data && (
+                <>
+                  <label className="flex items-center gap-1.5 text-xs text-text-main">
+                    <input type="checkbox" checked={options.frameworks === null}
+                           onChange={(e) => update({ frameworks: e.target.checked ? null : frameworks.data!.map((f) => f.key) })} />
+                    All frameworks
+                  </label>
+                  {options.frameworks !== null && (Object.keys(FRAMEWORK_GROUP_LABELS) as (keyof typeof FRAMEWORK_GROUP_LABELS)[]).map((g) => {
+                    const rows = frameworks.data!.filter((f) => f.group === g);
+                    return rows.length === 0 ? null : (
+                      <div key={g} role="group" aria-label={FRAMEWORK_GROUP_LABELS[g]}>
+                        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-text-dim">{FRAMEWORK_GROUP_LABELS[g]}</p>
+                        <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                          {rows.map((f) => (
+                            <label key={f.key} className="flex items-center gap-1.5 text-xs text-text-main">
+                              <input type="checkbox" checked={options.frameworks!.includes(f.key)}
+                                     onChange={() => update({ frameworks: toggle(options.frameworks!, f.key) })} />
+                              {f.name}
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+              {options.includeFrameworkMapping && frameworks.state.kind === "error" && (
+                <p className="text-xs text-text-dim">The framework list could not be loaded; the report will include every framework.</p>
+              )}
             </div>
           </Group>
 

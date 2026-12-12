@@ -49,6 +49,21 @@ describe("report options", () => {
     assert.ok(lines.includes("All severities") && lines.includes("1 of 3 asset(s)"));
     assert.ok(lines.some((l) => l.includes("comments excluded")));
   });
+  it("sends the framework mapping options only when they differ from the default", () => {
+    const base = defaultReportOptions();
+    assert.equal(base.includeFrameworkMapping, true);
+    assert.equal(base.frameworks, null);
+    assert.deepEqual(buildReportRequest({ ...base, includeFrameworkMapping: false, frameworks: ["pci_dss"] }),
+      { include_framework_mapping: false });
+    assert.deepEqual(buildReportRequest({ ...base, frameworks: ["pci_dss", "gdpr", "pci_dss"] }), { frameworks: ["pci_dss", "gdpr"] });
+  });
+  it("needs at least one framework when the mapping is restricted", () => {
+    const base = defaultReportOptions();
+    assert.ok(validateReportOptions({ ...base, frameworks: [] }).frameworks);
+    assert.equal(validateReportOptions({ ...base, frameworks: [], includeFrameworkMapping: false }).frameworks, undefined);
+    assert.ok(describeOptions({ ...base, frameworks: ["gdpr"] }, 1).some((l) => l.includes("1 selected (indicative)")));
+    assert.ok(describeOptions({ ...base, includeFrameworkMapping: false }, 1).includes("Framework and compliance mapping excluded"));
+  });
 });
 
 describe("safeDownloadName", () => {

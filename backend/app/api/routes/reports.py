@@ -43,7 +43,7 @@ from app.models.report import Report
 from app.models.user import User
 from app.reports import context as report_context
 from app.reports import renderer
-from app.schemas.report import ReportRecord, ReportRequest, ReportScopePreview
+from app.schemas.report import FrameworkCatalogueEntry, ReportRecord, ReportRequest, ReportScopePreview
 from app.services import audit_service
 from app.services.exceptions import NotFoundError, ValidationFailed
 
@@ -136,7 +136,8 @@ def generate_pdf_report(
                   "render_seconds": seconds, "assets_selected": ctx["scope"]["assets_selected"],
                   "all_severities": ctx["filters"]["all_severities"], "all_statuses": ctx["filters"]["all_statuses"],
                   "evidence": payload.include_evidence, "comments": payload.include_comments,
-                  "history": payload.include_status_history, "window": bool(payload.detected_from or payload.detected_to)},
+                  "history": payload.include_status_history,
+                  "framework_mapping": payload.include_framework_mapping, "window": bool(payload.detected_from or payload.detected_to)},
     )
     filename = report_context.safe_filename(ctx["client"]["name"] or "client", ctx["project"]["name"] or "project", now.date())
     project = ensure_project(db, current_user, project_id, WRITE)
@@ -202,6 +203,13 @@ def list_organization_reports(current_user: User = Depends(require_admin), db: S
     if generated_to is not None:
         stmt = stmt.where(Report.generated_at <= generated_to)
     return [_record(r) for r in db.scalars(stmt.order_by(Report.generated_at.desc()).limit(limit).offset(offset))]
+
+
+@reports_router.get("/framework-catalogue", response_model=list[FrameworkCatalogueEntry])
+def framework_catalogue(current_user: User = Depends(get_current_user)):
+    """The frameworks a report's indicative mapping can show (static reference data, no tenant data)."""
+    from app.reports import frameworks as framework_data
+    return framework_data.catalogue()
 
 
 @reports_router.get("/{report_id}", response_model=ReportRecord)
