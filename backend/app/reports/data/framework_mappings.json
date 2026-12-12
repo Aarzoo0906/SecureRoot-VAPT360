@@ -1710,6 +1710,93 @@
    }
   },
   {
+   "key": "resource_consumption",
+   "label": "Resource consumption and rate limiting",
+   "cwe_ids": [
+    400,
+    405,
+    409,
+    674,
+    770,
+    776,
+    789,
+    799,
+    834,
+    835,
+    1333
+   ],
+   "controls": {
+    "iso27001": [
+     {
+      "id": "A.8.6",
+      "title": "Capacity management"
+     },
+     {
+      "id": "A.8.26",
+      "title": "Application security requirements"
+     },
+     {
+      "id": "A.8.20",
+      "title": "Networks security"
+     }
+    ],
+    "iso27701": [],
+    "iso42001": [],
+    "pci_dss": [
+     {
+      "id": "6.2.4",
+      "title": "Bespoke and custom software are developed securely"
+     },
+     {
+      "id": "6.4.2",
+      "title": "Public-facing web applications are protected against attacks"
+     }
+    ],
+    "soc2": [
+     {
+      "id": "CC6.6",
+      "title": "Logical and Physical Access Controls"
+     }
+    ],
+    "hipaa": [],
+    "gdpr": [
+     {
+      "id": "Art. 32(1)(b)",
+      "title": "Security of processing - ongoing confidentiality, integrity, availability and resilience"
+     }
+    ],
+    "nist_800_53": [
+     {
+      "id": "SC-5",
+      "title": "Denial-of-service Protection"
+     },
+     {
+      "id": "SC-5(2)",
+      "title": "Capacity, Bandwidth, and Redundancy"
+     },
+     {
+      "id": "SC-6",
+      "title": "Resource Availability"
+     },
+     {
+      "id": "SI-10",
+      "title": "Information Input Validation"
+     }
+    ],
+    "cis_v8_1": [
+     {
+      "id": "16.10",
+      "title": "Apply Secure Design Principles in Application Architectures"
+     },
+     {
+      "id": "13.10",
+      "title": "Perform Application Layer Filtering"
+     }
+    ],
+    "dpdp": []
+   }
+  },
+  {
    "key": "network_exposure",
    "label": "Network exposure",
    "cwe_ids": [],
@@ -2982,6 +3069,12 @@
   "https://cwe.mitre.org/top25/",
   "http://www.pentest-standard.org/index.php/Main_Page",
   "https://www.isecom.org/research.html",
-  "https://www.cert-in.org.in/PDF/Comprehensive_Cyber_Security_Audit_Policy_Guidelines.pdf"
+  "https://www.cert-in.org.in/PDF/Comprehensive_Cyber_Security_Audit_Policy_Guidelines.pdf",
+  "https://cwe.mitre.org/data/definitions/400.html",
+  "https://cwe.mitre.org/data/definitions/770.html",
+  "https://cwe.mitre.org/data/definitions/799.html",
+  "https://cwe.mitre.org/data/definitions/405.html",
+  "https://cwe.mitre.org/data/definitions/409.html",
+  "https://cwe.mitre.org/data/definitions/776.html"
  ]
 }
