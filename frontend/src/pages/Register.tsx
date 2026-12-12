@@ -17,6 +17,7 @@ import {
   type RegistrationErrors, type RegistrationInput,
 } from "../utils/registration";
 import { BrandLogo } from "../components/ui/BrandLogo";
+import { AuthShell } from "../components/auth/AuthShell";
 
 interface RegisterPageProps {
   onBack?: () => void;
@@ -75,20 +76,17 @@ export function RegisterPage({ onBack, onSignIn, onRegistered }: RegisterPagePro
   );
 
   return (
-    <main className="relative isolate flex min-h-screen items-center justify-center overflow-hidden bg-surface-base px-4 py-10">
-      <div className="bg-grid mask-fade-b absolute inset-0 -z-10" aria-hidden="true" />
-      <div className="animate-rise w-full max-w-sm rounded-card border border-border bg-surface-card/90 p-6 shadow-card backdrop-blur">
+    <AuthShell>
+      <div className="animate-rise w-full max-w-sm rounded-card border border-border bg-surface-card p-7 shadow-card">
         {onBack && (
           <button type="button" onClick={onBack} className="mb-4 inline-flex items-center gap-1 text-xs text-text-muted hover:text-text-main">
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Back to site
           </button>
         )}
-        <BrandLogo tone="light" className="mb-5 h-10" />
-        <div className="mb-6 flex items-center gap-3">
-          <div>
-            <h1 className="text-base font-semibold text-text-main">Create your account</h1>
-            <p className="text-xs text-text-muted">AutoInspect by SecureRoot</p>
-          </div>
+        <BrandLogo tone="light" className="mb-6 h-10 lg:hidden" />
+        <div className="mb-6">
+          <h1 className="text-xl font-semibold tracking-tight text-text-main">Create your account</h1>
+          <p className="mt-1 text-sm text-text-muted">AutoInspect by SecureRoot</p>
         </div>
 
         {status.state.kind === "loading" && <p role="status" className="text-xs text-text-muted">Checking whether sign-up is open…</p>}
@@ -131,6 +129,6 @@ export function RegisterPage({ onBack, onSignIn, onRegistered }: RegisterPagePro
           <button type="button" onClick={onSignIn} className="font-medium text-primary hover:underline">Sign in</button>
         </p>
       </div>
-    </main>
+    </AuthShell>
   );
 }

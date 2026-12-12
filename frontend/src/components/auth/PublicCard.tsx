@@ -1,7 +1,8 @@
-/** The centred card used by the public account pages (sign-in, password reset, invitations). */
+/** The card used inside AuthShell by the public account pages (sign-in, password reset, invitations). */
 import { ArrowLeft } from "lucide-react";
 import type { ReactNode } from "react";
 import { BrandLogo } from "../ui/BrandLogo";
+import { AuthShell } from "./AuthShell";
 
 export const publicInputClass =
   "mt-1 w-full rounded-lg border border-border bg-surface-card px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none aria-[invalid=true]:border-critical";
@@ -9,23 +10,21 @@ export const publicInputClass =
 export function PublicCard({ title, subtitle, onBack, backLabel = "Back to sign in", children }:
   { title: string; subtitle: string; onBack?: () => void; backLabel?: string; children: ReactNode }) {
   return (
-    <main className="relative isolate flex min-h-screen items-center justify-center overflow-hidden bg-surface-base px-4 py-10">
-      <div className="animate-rise w-full max-w-md rounded-card border border-border bg-surface-card p-6 shadow-card">
+    <AuthShell>
+      <div className="animate-rise w-full max-w-md rounded-card border border-border bg-surface-card p-7 shadow-card">
         {onBack && (
           <button type="button" onClick={onBack} className="mb-4 inline-flex items-center gap-1 text-xs text-text-muted hover:text-text-main">
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> {backLabel}
           </button>
         )}
-        <BrandLogo tone="light" className="mb-5 h-10" />
-        <div className="mb-6 flex items-center gap-3">
-          <div>
-            <h1 className="text-base font-semibold text-text-main">{title}</h1>
-            <p className="text-xs text-text-muted">{subtitle}</p>
-          </div>
+        <BrandLogo tone="light" className="mb-6 h-10 lg:hidden" />
+        <div className="mb-6">
+          <h1 className="text-xl font-semibold tracking-tight text-text-main">{title}</h1>
+          <p className="mt-1 text-sm text-text-muted">{subtitle}</p>
         </div>
         {children}
       </div>
-    </main>
+    </AuthShell>
   );
 }
 

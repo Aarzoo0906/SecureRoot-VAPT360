@@ -6,6 +6,7 @@ import { useResource } from "../hooks/useResource";
 import { ApiError } from "../services/api";
 import { getRegistrationStatus } from "../services/auth";
 import { BrandLogo } from "../components/ui/BrandLogo";
+import { AuthShell } from "../components/auth/AuthShell";
 
 interface LoginPageProps {
   /** Return to the public landing page. */
@@ -17,13 +18,6 @@ interface LoginPageProps {
   /** Open #/forgot-password. */
   onForgotPassword?: () => void;
 }
-
-/** Statements about what the platform does today (see the landing page's controls section); no claims beyond that. */
-const LOGIN_POINTS: [string, string][] = [
-  ["One record", "Assets, authorised scope, scans, findings and reports in one place"],
-  ["Scope enforced", "Assessments run only against targets with an approved authorisation"],
-  ["Audited", "Sign-ins, status changes and reports are written to an append-only log"],
-];
 
 export function LoginPage({ onBack, onSignedIn, onRegister, onForgotPassword }: LoginPageProps = {}) {
   const { login, sessionMessage } = useAuth();
@@ -54,26 +48,7 @@ export function LoginPage({ onBack, onSignedIn, onRegister, onForgotPassword }: 
   };
 
   return (
-    <main className="grid min-h-screen bg-surface-base lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
-      {/* Brand panel: desktop only; the form stands alone on small screens. */}
-      <aside className="on-navy hidden flex-col justify-between bg-surface-sidebar px-12 py-10 lg:flex" aria-label="About AutoInspect">
-        <BrandLogo tone="navy" className="h-12 self-start" />
-        <div>
-          <p className="text-3xl font-semibold leading-tight tracking-tight text-text-main">
-            See every vulnerability.<br /><span className="text-secondary">Secure every asset.</span>
-          </p>
-          <ul className="mt-8 space-y-4 text-sm text-text-muted">
-            {LOGIN_POINTS.map(([title, text]) => (
-              <li key={title} className="flex gap-3">
-                <span className="mt-1.5 h-2 w-2 shrink-0 rounded-sm bg-secondary" aria-hidden="true" />
-                <span><span className="font-semibold text-text-main">{title}.</span> {text}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-        <p className="text-xs text-text-dim">SecureRoot Risk Advisory LLP · Authorised use only. Activity is recorded in the audit log.</p>
-      </aside>
-      <div className="flex items-center justify-center px-4 py-10">
+    <AuthShell>
       <div className="animate-rise w-full max-w-sm rounded-card border border-border bg-surface-card p-7 shadow-card">
         {onBack && (
           <button type="button" onClick={onBack} className="mb-4 inline-flex items-center gap-1 text-xs text-text-muted hover:text-text-main">
@@ -145,7 +120,6 @@ export function LoginPage({ onBack, onSignedIn, onRegister, onForgotPassword }: 
           </p>
         )}
       </div>
-      </div>
-    </main>
+    </AuthShell>
   );
 }
